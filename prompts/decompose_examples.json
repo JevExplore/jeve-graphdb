@@ -1,0 +1,154 @@
+{
+  "description": "질문 분해 프롬프트 예시 (이슈 #2). 테스트 질문(tests/)과 겹치지 않게 만든다.",
+  "examples": [
+    {
+      "id": "E01",
+      "question": "최근 2년 LG유플러스 프로젝트에서 Docker 쓴 사람 몇 명?",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG유플러스"]}, "tech": {"match": "all", "texts": ["Docker"]}, "period": {"kind": "recent_years", "value": 2}}], "answer_shape": {"type": "count"}, "fallback": null}
+    },
+    {
+      "id": "E02",
+      "question": "Kafka 써본 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E03",
+      "question": "Go 할 줄 아는 사람 중에 Kafka는 잘하는 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["Go"]}}, {"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}, "min_proficiency": "중"}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E04",
+      "question": "PostgreSQL 조금 다뤄본 정도인 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["PostgreSQL"]}, "max_proficiency": "하"}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E05",
+      "question": "한국전력 프로젝트 3년 이상 한 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["한국전력"]}, "min_years": 3}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E06",
+      "question": "최근 1년 안에 KB국민은행 프로젝트 들어간 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["KB국민은행"]}, "period": {"kind": "recent_years", "value": 1}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E07",
+      "question": "PL 경력 4년 넘는 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "role": {"match": "any", "texts": ["PL"]}, "min_years": 4}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E08",
+      "question": "총 경력 20년 넘는 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "hire_period", "negate": false, "basis": "career", "min_years": 20}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E09",
+      "question": "2019년 이후 입사한 TA",
+      "expected": {"mode": "new", "blocks": [{"type": "hire_period", "negate": false, "basis": "hire", "period": {"kind": "range", "from": "2019-01-01"}}, {"type": "participation", "negate": false, "role": {"match": "any", "texts": ["TA"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E10",
+      "question": "LG화학이랑 포스코 둘 다 해본 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG화학"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["포스코"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E11",
+      "question": "한국전력이나 한전KDN 프로젝트 해본 QA",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["한국전력", "한전KDN"]}, "role": {"match": "any", "texts": ["QA"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E12",
+      "question": "통신 쪽 프로젝트는 안 해본 PM",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "role": {"match": "any", "texts": ["PM"]}}, {"type": "participation", "negate": true, "domain": {"match": "any", "texts": ["통신"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E13",
+      "question": "정우성이랑 같이 일한 적 있는 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "worked_with", "negate": false, "person": "정우성"}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E14",
+      "question": "Kafka 잘하는 사람 2명만",
+      "expected": {"mode": "new", "blocks": [{"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}, "min_proficiency": "중"}], "answer_shape": {"type": "top_n", "n": 2, "by": "project_count"}, "fallback": null}
+    },
+    {
+      "id": "E27",
+      "question": "Go 쓴 프로젝트가 제일 많은 사람 5명",
+      "expected": {"mode": "new", "blocks": [{"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["Go"]}}], "answer_shape": {"type": "top_n", "n": 5, "by": "project_count"}, "fallback": null}
+    },
+    {
+      "id": "E15",
+      "question": "KT 프로젝트 해본 사람들 평균 참여 기간",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["KT"]}}], "answer_shape": {"type": "aggregate", "func": "avg", "field": "days"}, "fallback": null}
+    },
+    {
+      "id": "E16",
+      "question": "SKT 프로젝트가 KT 프로젝트보다 많은 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["KT"]}}], "answer_shape": {"type": "find"}, "fallback": {"reason": "COMPARE"}}
+    },
+    {
+      "id": "E17",
+      "question": "정우성이랑 일한 사람들이 같이 일했던 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "worked_with", "negate": false, "person": "정우성"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "PATH"}}
+    },
+    {
+      "id": "E18",
+      "question": "KT 프로젝트 마치고 바로 LG유플러스로 간 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["KT"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG유플러스"]}}], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}
+    },
+    {
+      "id": "E19",
+      "question": "역할별 참여 기간 중앙값",
+      "expected": {"mode": "new", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "AGG"}}
+    },
+    {
+      "id": "E20",
+      "question": "인원이 제일 많은 프로젝트가 뭐야?",
+      "expected": {"mode": "new", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "OTHER"}}
+    },
+    {
+      "id": "E28",
+      "question": "연봉 6천 넘는 PM",
+      "expected": {"mode": "new", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "NO_DATA", "missing": ["연봉"]}}
+    },
+    {
+      "id": "E29",
+      "question": "Kafka 잘하는 사람 중에 연차 10년 넘는 사람은 빼고",
+      "expected": {"mode": "new", "blocks": [{"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}, "min_proficiency": "중"}, {"type": "hire_period", "negate": true, "basis": "career", "min_years": 10}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E21",
+      "previous": "E06",
+      "question": "그중에 PL만",
+      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["KB국민은행"]}, "role": {"match": "any", "texts": ["PL"]}, "period": {"kind": "recent_years", "value": 1}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E26",
+      "previous": "E05",
+      "question": "그중에 공공 쪽 경험 있는 사람만",
+      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["한국전력"]}, "min_years": 3}, {"type": "participation", "negate": false, "domain": {"match": "any", "texts": ["공공"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E22",
+      "previous": "E02",
+      "question": "Go도 써봤어야 해",
+      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}}, {"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["Go"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E23",
+      "previous": "E02",
+      "question": "PostgreSQL 할 줄 아는 사람 보여줘",
+      "expected": {"mode": "new", "blocks": [{"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["PostgreSQL"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E24",
+      "question": "2016년 이후에 들어온 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "hire_period", "negate": false, "basis": "hire", "period": {"kind": "range", "from": "2016-01-01"}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E25",
+      "question": "15년부터 18년 사이 입사한 DBA",
+      "expected": {"mode": "new", "blocks": [{"type": "hire_period", "negate": false, "basis": "hire", "period": {"kind": "range", "from": "2015-01-01", "to": "2018-12-31"}}, {"type": "participation", "negate": false, "role": {"match": "any", "texts": ["DBA"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    }
+  ]
+}
