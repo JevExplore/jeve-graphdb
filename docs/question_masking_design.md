@@ -1,7 +1,7 @@
 # 질문 속 이름 가리기 설계 (실제 운영 기준)
 
 - 작성일: 2026-11-18
-- 상태: Sub 2 가리기 구현 (`query_normalization/masking.py`), 팀 공유 전
+- 상태: Sub 2 구현 (가리기 `query_normalization/masking.py`, 코드 매칭 `query_normalization/matching.py`), 팀 공유 전
 - 관련: #1, Sub 2 (WBS 2.3.5), Sub 3 (WBS 2.3.6), `docs/condition_block_format.md`
 
 ## 1. 목표
@@ -105,7 +105,16 @@ User1이 답하면 그 이름을 확정해 가린 뒤 ③으로 간다. 답이 "
 
 - 자리표시를 원래 표현과 코드로 되돌린다. ①에서 이미 찾은 이름이라 코드가 하나면 `status: confirmed`, 여럿이면 `ask_user`다.
 - 자리표시가 글자 중간에 끼어 있으면 ("[고객사1]전자") 원래 글자("LG전자")로만 되돌리고, 코드는 매칭 단계에 맡긴다.
-- 남은 칸(기술, 역할, 도메인)은 팀 normalizer와 같은 순서로 매칭한다: master 공식 이름 → 사전 별칭 → 못 찾으면 Jev가 master 후보 중에서 판정.
+- 남은 칸(기술, 역할, 도메인)은 jeve-jev `normalizer/stages/rules.py`와 같은 순서로 매칭한다. 여러 코드로 가는 키는 쓰지 않는다.
+
+| 종류 | 순서 (`method`) |
+|---|---|
+| 기술 | master 이름 (`master_name`) → 사전 별칭 (`dictionary`) → 하이픈·점·밑줄 무시 (`loose`, "MS_SQL") → 뒤 버전 떼기 (`version`, "PostgreSQL 16") |
+| 역할 | master 이름, 영문 이름, 한글 이름 → 사전 별칭 → 사전이 정할 수 없다고 한 표기(`no_answer`, 지금 0개)는 User1에게 → 역할 약어로 끝남 (`suffix`, "인프라 PL") |
+| 도메인 | master 이름 |
+
+- 못 찾은 기술, 역할, 도메인은 `codes: []`, `status: pending`으로 두고 Sub 3에서 Jev가 master 후보 중에서 판정한다. 지금 평가 질문에서는 "오라클"(사전에 "오라클 DB"만 있음)과 "금융"(master는 제1금융, 제2금융)이 여기에 해당한다.
+- 가려지지 않고 남은 사람, 고객사, 사업, 프로젝트 표현("LG전자")은 `status: ask_user`다.
 - Jev 확신도가 기준 이상이면 `confirmed`, 낮거나 후보 밖이면 `ask_user`로 User1에게 묻는다 (기준값은 정규화 쪽과 맞춘다).
 - 사람, 고객사 이름은 Jev를 쓰지 않는다. 동명이인, 그룹명("SK")은 Jev도 구분할 정보가 없어서 User1이 고른다.
 - 결과 형식은 `condition_block_format.md`와 같다. Cypher 변환 쪽은 바뀌는 것이 없다.
@@ -125,9 +134,10 @@ User1이 답하면 그 이름을 확정해 가린 뒤 ③으로 간다. 답이 "
 | 지금 | 질문 분해 평가셋 74문제 (`scripts/eval_decompose.py`) | 가리기 → 분해 → 되돌리기를 거친 결과가 지금 정답과 같음 (정답 파일은 그대로 둔다) |
 | 지금 | 새는지 확인 (`tests/test_masking.py`) | 평가 질문 74개를 가린 뒤 남은 이름 0개 |
 | 지금 | 잘못 가리는지 확인 (`tests/test_masking.py`) | 기술, 역할, 도메인 이름 768개와 "SKT" 안의 "KT", "HP-UX" 안의 "HP"를 가리지 않음 |
+| 지금 | 코드 매칭 (`tests/test_matching.py`) | 평가 질문의 기술, 역할, 도메인 표현 25개 중 "오라클", "금융"을 뺀 23개가 코드로 확정 |
 | Sub 3 | 이름 변형 질문 | 오타, 이름만, 붙여 쓰기에서 보낸 문장에 목록 이름 0개, 의심 표현은 모두 되묻기로 감 |
 
-결과 (2026-11-19, gpt-6-luna): 가리기 → 분해 → 되돌리기로 74/74. 가리기 전 오답이던 D29(SOFA, KEPLA를 고객사로 읽음)가 맞게 됐다. 단위 테스트 88개는 API 없이 돈다.
+결과 (2026-11-19, gpt-6-luna): 가리기 → 분해 → 되돌리기로 74/74. 가리기 전 오답이던 D29(SOFA, KEPLA를 고객사로 읽음)가 맞게 됐다. 단위 테스트 101개는 API 없이 돈다.
 
 ## 10. 작업 나누기
 

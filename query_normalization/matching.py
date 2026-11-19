@@ -1,0 +1,92 @@
+import re
+import unicodedata
+from functools import cache
+
+from query_normalization.masking import TAGS, lookup_key, read
+
+MASTER_FIELDS = {"domain": ["name"], "tech": ["name"], "role": ["name", "full_name", "ko_name"]}
+VERSION = re.compile(r"^(?P<head>.*?\D)\s*v?\d+(?:\.\d+)*[a-z]?$", re.IGNORECASE)
+SPACES = r"\s*"
+
+
+def loose_key(text):
+    return re.sub(r"[-._]", "", lookup_key(text))
+
+
+def unique_index(pairs, excluded=()):
+    """키 → 코드. 여러 코드로 가는 키와 제외 키는 뺀다 (팀 normalizer와 같다)."""
+    index, ambiguous = {}, set(excluded)
+    for key, code in pairs:
+        if key and index.setdefault(key, code) != code:
+            ambiguous.add(key)
+    return {key: code for key, code in index.items() if key not in ambiguous}
+
+
+@cache
+def indexes(kind):
+    names = [(e[f], e["id"]) for e in read(f"master/{kind}.json") for f in MASTER_FIELDS[kind] if e.get(f)]
+    found = {"master_name": unique_index((lookup_key(n), code) for n, code in names)}
+    if kind == "domain":
+        return found
+    dictionary = read(f"dictionary/{kind}.json")
+    excluded = {lookup_key(t) for e in dictionary["entries"] for t in e.get("context_required") or []}
+    aliases = ((lookup_key(a), e["id"]) for e in dictionary["entries"] for a in e["aliases"])
+    found["dictionary"] = unique_index(aliases, excluded)
+    if kind == "tech":
+        found["loose"] = unique_index((loose_key(n), code) for n, code in names)
+    if kind == "role":
+        found["no_answer"] = {lookup_key(t) for t in dictionary["lookup"].get("no_answer") or []}
+        abbrs = [(r["name"], r["id"]) for r in read("master/role.json") if r["name"].isascii() and r["name"].isupper()]
+        found["abbrs"] = sorted(abbrs, key=lambda r: -len(r[0]))
+    return found
+
+
+def role_suffix(text):
+    """역할 약어로 끝나면 그 역할 ("개발 PL" → PL). 약어 바로 앞이 영문·숫자면 아니다 (DBA를 BA로 읽지 않게)."""
+    text = unicodedata.normalize("NFKC", text).strip().upper()
+    compact = re.sub(r"\s+", "", text)
+    for abbr, code in indexes("role")["abbrs"]:
+        if len(compact) > len(abbr) and re.search(rf"(?<![A-Z0-9]){SPACES.join(map(re.escape, abbr))}$", text):
+            return code
+
+
+def resolve(kind, text):
+    """(코드, 방법). 못 찾으면 (None, None), 사전이 정할 수 없다고 한 표기는 (None, "no_answer")."""
+    found, key = indexes(kind), lookup_key(text)
+    for method in ("master_name", "dictionary"):
+        if key in found.get(method, {}):
+            return found[method][key], method
+    if kind == "tech":
+        if code := found["loose"].get(loose_key(text)):
+            return code, "loose"
+        if (m := VERSION.match(unicodedata.normalize("NFKC", text).strip())) and (head := m["head"].strip()):
+            if code := found["master_name"].get(lookup_key(head)) or found["loose"].get(loose_key(head)):
+                return code, "version"
+    if kind == "role":
+        if key in found["no_answer"]:
+            return None, "no_answer"
+        if code := role_suffix(text):
+            return code, "suffix"
+    return None, None
+
+
+def matched_value(kind, text):
+    code, method = resolve(kind, text) if kind in MASTER_FIELDS else (None, None)
+    if code:
+        return {"text": text, "codes": [code], "status": "confirmed", "method": method}
+    # 사람·고객사·사업·프로젝트와 사전이 정할 수 없다고 한 역할은 User1에게, 나머지는 Sub 3의 Jev 판정으로 간다
+    status = "ask_user" if kind in TAGS or method == "no_answer" else "pending"
+    return {"text": text, "codes": [], "status": status}
+
+
+def match(result):
+    """되돌린 결과에 남은 표현(texts, 문자열 칸)을 값 객체로 바꾼다."""
+    for block in result["blocks"]:
+        for kind in (*TAGS, *MASTER_FIELDS):
+            value = block.get(kind)
+            if isinstance(value, str):
+                block[kind] = matched_value(kind, value)
+            elif isinstance(value, dict) and "texts" in value:
+                values = value.get("values", []) + [matched_value(kind, t) for t in value.pop("texts")]
+                block[kind] = {"match": value["match"], "values": values}
+    return result
