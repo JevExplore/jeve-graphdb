@@ -1,0 +1,85 @@
+import json
+from functools import cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+from openai import OpenAI
+
+ROOT = Path(__file__).resolve().parent.parent
+MODEL = "gpt-6-luna"
+SCHEMA = json.loads((ROOT / "schemas/decompose_output.schema.json").read_text(encoding="utf-8"))
+PROMPT = (ROOT / "prompts/decompose_system.md").read_text(encoding="utf-8")
+EXAMPLES = json.loads((ROOT / "prompts/decompose_examples.json").read_text(encoding="utf-8"))["examples"]
+
+
+def to_json(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def user_message(question, previous=None):
+    if not previous:
+        return f"질문: {question}"
+    previous_question, previous_result = previous
+    return f"이전 질문: {previous_question}\n이전 결과: {to_json(previous_result)}\n질문: {question}"
+
+
+def strict_schema(node):
+    if isinstance(node, list):
+        return [strict_schema(n) for n in node]
+    if not isinstance(node, dict):
+        return node
+    node = {k: strict_schema(v) for k, v in node.items() if k != "$comment"}
+    if "properties" in node:
+        required = set(node.get("required", []))
+        node["properties"] = {k: v if k in required else {"anyOf": [v, {"type": "null"}]}
+                              for k, v in node["properties"].items()}
+        node["required"] = list(node["properties"])
+    return node
+
+
+def build_system_prompt():
+    by_id = {e["id"]: e for e in EXAMPLES}
+    lines = []
+    for e in EXAMPLES:
+        prev = by_id.get(e.get("previous"))
+        message = user_message(e["question"], prev and (prev["question"], prev["expected"]))
+        lines.append(f"{message}\n출력: {to_json(e['expected'])}\n")
+    return PROMPT + "\n# 예시\n\n" + "\n".join(lines)
+
+
+SYSTEM_PROMPT = build_system_prompt()
+TEXT_FORMAT = {"format": {"type": "json_schema", "name": "decompose", "strict": True, "schema": strict_schema(SCHEMA)}}
+
+
+def is_empty(value):
+    return value in (None, "", {}) or (isinstance(value, dict) and "match" in value and not value.get("texts"))
+
+
+def clean(node):
+    if isinstance(node, list):
+        return [clean(n) for n in node]
+    if not isinstance(node, dict):
+        return node
+    cleaned = {k: clean(v) for k, v in node.items()}
+    return {k: v for k, v in cleaned.items() if not is_empty(v)}
+
+
+@cache
+def default_client():
+    load_dotenv(ROOT / ".env", override=True)
+    return OpenAI()
+
+
+def decompose(question, previous=None, model=MODEL, effort=None):
+    response = default_client().responses.create(
+        model=model,
+        instructions=SYSTEM_PROMPT,
+        input=user_message(question, previous),
+        text=TEXT_FORMAT,
+        store=False,
+        **({"reasoning": {"effort": effort}} if effort else {}),
+    )
+    result = json.loads(response.output_text)
+    result["blocks"] = clean(result["blocks"])
+    result["fallback"] = result["fallback"] and clean(result["fallback"])
+    return result, response.usage

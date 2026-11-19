@@ -1,0 +1,534 @@
+{
+  "description": "질문 분해 테스트, 실사용형 (이슈 #2). User1이 실제로 쓸 말투로 만든 질문. 데이터에 있는 조건만 쓰고, 애매한 말(시니어 등) 대신 숫자가 분명한 표현을 쓴다. 채점 질문(gold)과 겹치지 않는다. 형식은 decompose_cases.json과 같다.",
+  "version": "2026-11-18",
+  "status": "사용자 검토 완료 (2026-11-17). 팀 결정 반영 (2026-11-18)",
+  "reading_rules": {
+    "쓴, 써본, 다뤄본, 해본 + 기간(N년)": "participation 블록 tech + min_years (입사 전 포함, 달력 기간)",
+    "보유, 할 줄 아는, 잘하는, 조금 써본": "has_skill 블록 (숙련도)",
+    "기술 + 프로젝트 N개, 프로젝트가 가장 많은": "has_skill 블록 (min_project_count, top_n by project_count)",
+    "A 프로젝트에서 B 한": "한 블록 (같은 이력 선)",
+    "A 해본 사람 중에 B": "블록 둘 (같은 사람, 다른 프로젝트여도 됨). 2026-11-16 확정. 같은 프로젝트로 좁히려면 사용자가 재질의로 고친다",
+    "그중에 X만 (재질의)": "이전 블록에 칸 추가 (같은 프로젝트로 좁힘). \"그중에 X 경험 있는\"은 새 블록. 2026-11-17 확정",
+    "N년 넘게, N년 이상": "min_years N",
+    "N년 미만, N년 안 된": "max_years N (min_은 이상, max_는 이하. 연수는 경계 차이를 무시하고 N 그대로)",
+    "N개 미만, N번 넘게 (정수 칸)": "미만은 max N-1, 넘게는 min N+1",
+    "연차 N년": "hire_period basis career (총 경력). 2026-11-18 팀 확정",
+    "~제외, ~빼고": "그 블록에 negate true"
+  },
+  "cases": [
+    {
+      "id": "R01",
+      "covers": ["participation", "min_years", "tech"],
+      "question": "자바 최소 5년 이상 한 사람 알려줘",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "texts": ["자바"]},
+           "min_years": 5}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R02",
+      "covers": ["participation", "min_years", "tech"],
+      "question": "쿠버네티스 3년 넘게 다뤄본 사람 있어?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "texts": ["쿠버네티스"]},
+           "min_years": 3}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R03",
+      "covers": ["participation", "min_years", "role", "count"],
+      "question": "PM 경력 7년 이상인 사람 몇 명이야",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "texts": ["PM"]},
+           "min_years": 7}
+        ],
+        "answer_shape": {"type": "count"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R04",
+      "covers": ["two_blocks", "client", "role", "tech"],
+      "question": "KT 프로젝트에서 PL 해본 사람 중에 오라클 써본 사람",
+      "note": "'중에'로 이어지면 블록 둘 (확정). 오라클은 KT 프로젝트가 아니어도 된다",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["KT"]},
+           "role": {"match": "any", "texts": ["PL"]}},
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "texts": ["오라클"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R05",
+      "covers": ["participation", "match_all"],
+      "question": "스프링부트랑 JPA 같이 쓴 프로젝트 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "texts": ["스프링부트", "JPA"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R06",
+      "covers": ["participation", "match_any", "role"],
+      "question": "LG유플러스나 KT 프로젝트 해본 DBA",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["LG유플러스", "KT"]},
+           "role": {"match": "any", "texts": ["DBA"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R07",
+      "covers": ["two_blocks", "client"],
+      "question": "SKT랑 KT 둘 다 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SKT"]}},
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["KT"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R08",
+      "covers": ["participation", "min_years", "client"],
+      "question": "국민연금공단 프로젝트 2년 이상 한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["국민연금공단"]},
+           "min_years": 2}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R09",
+      "covers": ["participation", "period_recent", "domain", "role"],
+      "question": "최근 2년 안에 공공 프로젝트 들어갔던 AA",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "domain": {"match": "any", "texts": ["공공"]},
+           "role": {"match": "any", "texts": ["AA"]},
+           "period": {"kind": "recent_years", "value": 2}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R10",
+      "covers": ["participation", "period_range", "client", "role"],
+      "question": "22년 이후로 쿠팡 일 해본 개발자",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["쿠팡"]},
+           "role": {"match": "any", "texts": ["개발자"]},
+           "period": {"kind": "range", "from": "2022-01-01"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R11",
+      "covers": ["has_skill", "min_proficiency", "top_n"],
+      "question": "레디스 잘하는 사람 3명만 뽑아줘",
+      "note": "순서 기준이 없으면 그 기술을 쓴 프로젝트 수가 많은 순 (임시 기본값, 팀 협의 필요)",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["레디스"]},
+           "min_proficiency": "중"}
+        ],
+        "answer_shape": {"type": "top_n", "n": 3, "by": "project_count"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R12",
+      "covers": ["has_skill", "min_project_count"],
+      "question": "파이썬 쓴 프로젝트가 5개 이상인 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["파이썬"]},
+           "min_project_count": 5}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R13",
+      "covers": ["has_skill", "two_blocks", "min_proficiency"],
+      "question": "리눅스 할 줄 알고 AWS는 잘하는 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["리눅스"]}},
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["AWS"]},
+           "min_proficiency": "중"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R14",
+      "covers": ["has_skill", "max_proficiency"],
+      "question": "mysql 조금 써본 정도인 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["mysql"]},
+           "max_proficiency": "하"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R15",
+      "covers": ["worked_with"],
+      "question": "이서연이랑 같이 일했던 사람들",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "이서연"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R16",
+      "covers": ["worked_with", "min_shared_projects"],
+      "question": "이서연이랑 프로젝트 3개 이상 같이 한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "이서연",
+           "min_shared_projects": 3}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R17",
+      "covers": ["person"],
+      "question": "이서연 프로필 좀 보여줘",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "person", "negate": false, "person": "이서연"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R18",
+      "covers": ["program_all_stages"],
+      "question": "MIRAK 사업 처음부터 끝까지 다 뛴 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "program_all_stages", "negate": false, "program": "MIRAK"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R19",
+      "covers": ["pre_hire"],
+      "question": "입사 전에 LG화학 쪽 일 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "pre_hire", "negate": false,
+           "client": {"match": "any", "texts": ["LG화학"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R20",
+      "covers": ["hire_period", "range", "two_blocks"],
+      "question": "2021년 이후 입사자 중에 PM 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "hire_period", "negate": false, "basis": "hire",
+           "period": {"kind": "range", "from": "2021-01-01"}},
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "texts": ["PM"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R21",
+      "covers": ["hire_period", "career", "min_years", "two_blocks"],
+      "question": "총 경력 15년 이상인 PL",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "hire_period", "negate": false, "basis": "career", "min_years": 15},
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "texts": ["PL"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R22",
+      "covers": ["hire_period", "max_years", "two_blocks"],
+      "question": "입사 3년 안 된 사람 중에 AWS 써본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "hire_period", "negate": false, "basis": "hire", "max_years": 3},
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "texts": ["AWS"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R23",
+      "covers": ["negate", "two_blocks"],
+      "question": "제1금융 프로젝트는 안 해본 개발자",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "texts": ["개발자"]}},
+          {"type": "participation", "negate": true,
+           "domain": {"match": "any", "texts": ["제1금융"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R24",
+      "covers": ["group_count"],
+      "question": "SK하이닉스 프로젝트 해본 사람 역할별로 몇 명씩이야",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SK하이닉스"]}}
+        ],
+        "answer_shape": {"type": "group_count", "by": "role"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R25",
+      "covers": ["top_n", "domain", "tech"],
+      "question": "통신 쪽에서 자바 제일 오래 한 사람 5명",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "domain": {"match": "any", "texts": ["통신"]},
+           "tech": {"match": "all", "texts": ["자바"]}}
+        ],
+        "answer_shape": {"type": "top_n", "n": 5, "by": "days"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R26",
+      "covers": ["aggregate"],
+      "question": "이마트 프로젝트 들어갔던 사람들 평균 몇 년 했어",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["이마트"]}}
+        ],
+        "answer_shape": {"type": "aggregate", "func": "avg", "field": "days"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R27",
+      "covers": ["fallback", "ORDER"],
+      "question": "포스코 프로젝트 끝나고 바로 현대자동차 들어간 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["포스코"]}},
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["현대자동차"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "ORDER"}
+      }
+    },
+    {
+      "id": "R28",
+      "covers": ["fallback", "COMPARE"],
+      "question": "자바보다 파이썬을 더 오래 한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "texts": ["자바"]}},
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "texts": ["파이썬"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "COMPARE"}
+      }
+    },
+    {
+      "id": "R29",
+      "covers": ["requery", "add_block"],
+      "previous": "R01",
+      "question": "그중에 제2금융 경험 있는 사람만",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "texts": ["자바"]},
+           "min_years": 5},
+          {"type": "participation", "negate": false,
+           "domain": {"match": "any", "texts": ["제2금융"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R30",
+      "covers": ["requery", "replace_value"],
+      "previous": "R01",
+      "question": "7년으로 올려서 다시",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "texts": ["자바"]},
+           "min_years": 7}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R31",
+      "covers": ["requery", "replace_value"],
+      "previous": "R06",
+      "question": "DBA 말고 PL로",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["LG유플러스", "KT"]},
+           "role": {"match": "any", "texts": ["PL"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R32",
+      "covers": ["requery", "change_answer_shape"],
+      "previous": "R24",
+      "question": "그냥 명단으로 보여줘",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SK하이닉스"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "R33",
+      "covers": ["fallback", "no_data"],
+      "question": "서울 사는 자바 개발자 있어?",
+      "expected": {
+        "mode": "new",
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "NO_DATA", "missing": ["거주지"]}
+      }
+    },
+    {
+      "id": "R34",
+      "covers": ["has_skill", "hire_period", "negate", "top_n"],
+      "question": "레디스 잘하는 사람 3명 뽑아줘, 연차 20년 넘는 사람은 제외하고",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["레디스"]},
+           "min_proficiency": "중"},
+          {"type": "hire_period", "negate": true, "basis": "career", "min_years": 20}
+        ],
+        "answer_shape": {"type": "top_n", "n": 3, "by": "project_count"},
+        "fallback": null
+      }
+    }
+  ]
+}

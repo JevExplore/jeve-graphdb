@@ -1,0 +1,597 @@
+{
+  "description": "질문 분해 테스트 질문 (이슈 #2). 형식 기준은 docs/condition_block_format.md. 채점 질문(gold)과 겹치지 않게 만든 질문만 쓴다.",
+  "version": "2026-11-18",
+  "expected_format": {
+    "note": "분해 결과는 text만 비교한다. codes, status, method는 질의 정규화 단계에서 채우므로 여기서 보지 않는다. null인 칸은 생략한다.",
+    "single_value": "\"program\": \"SOFA\"  (값 객체 하나는 text 문자열로 줄여 쓴다)",
+    "value_list": "\"tech\": {\"match\": \"all\", \"texts\": [\"AWS\", \"Redis\"]}",
+    "previous": "재질의 케이스는 previous에 이전 케이스 id를 적는다. 기대 blocks는 이전 조건과 합친 전체다"
+  },
+  "cases": [
+    {
+      "id": "D01",
+      "covers": ["participation", "find"],
+      "question": "SKT 프로젝트에서 k8s 쓴 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SKT"]},
+           "tech": {"match": "all", "texts": ["k8s"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D02",
+      "covers": ["participation", "period_recent", "count"],
+      "question": "최근 3년 SKT 프로젝트에서 k8s 쓴 사람 몇 명?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SKT"]},
+           "tech": {"match": "all", "texts": ["k8s"]},
+           "period": {"kind": "recent_years", "value": 3}}
+        ],
+        "answer_shape": {"type": "count"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D03",
+      "covers": ["participation", "role_only"],
+      "question": "PM 해 본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "texts": ["PM"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D04",
+      "covers": ["participation", "domain", "role"],
+      "question": "금융 도메인에서 PL 했던 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "domain": {"match": "any", "texts": ["금융"]},
+           "role": {"match": "any", "texts": ["PL"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D05",
+      "covers": ["participation", "period_range"],
+      "question": "2020년부터 2022년 사이에 우리은행 프로젝트 한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["우리은행"]},
+           "period": {"kind": "range", "from": "2020-01-01", "to": "2022-12-31"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D06",
+      "covers": ["participation", "min_count"],
+      "question": "SKT 프로젝트를 3번 이상 한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SKT"]},
+           "min_count": 3}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D07",
+      "covers": ["participation", "match_any"],
+      "question": "Spring이나 JPA를 쓴 프로젝트에 참여한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "any", "texts": ["Spring", "JPA"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D08",
+      "covers": ["participation", "match_all"],
+      "question": "한 프로젝트에서 AWS와 Redis를 같이 쓴 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "texts": ["AWS", "Redis"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D09",
+      "covers": ["participation", "program"],
+      "question": "SOFA 사업에 참여한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "program": "SOFA"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D10",
+      "covers": ["two_blocks", "participation"],
+      "question": "SKT 프로젝트도 하고 우리은행 프로젝트도 한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SKT"]}},
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["우리은행"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D11",
+      "covers": ["has_skill"],
+      "question": "Redis 보유한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["Redis"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D12",
+      "covers": ["has_skill", "min_proficiency"],
+      "question": "Redis 잘하는 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["Redis"]},
+           "min_proficiency": "중"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D13",
+      "covers": ["has_skill", "max_proficiency"],
+      "question": "MySQL 조금 해 본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["MySQL"]},
+           "max_proficiency": "하"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D14",
+      "covers": ["has_skill", "min_project_count"],
+      "question": "Linux를 5개 프로젝트 이상에서 다뤄 본 사람",
+      "note": "참여 블록 min_count로도 볼 수 있다. 특정 고객사나 기간 없이 기술 경험 횟수만 물으면 has_skill.min_project_count로 본다 (프롬프트 규칙 8, 2026-11-17 확정)",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["Linux"]},
+           "min_project_count": 5}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D15",
+      "covers": ["worked_with"],
+      "question": "박서준과 함께 일한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "박서준"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D16",
+      "covers": ["worked_with", "min_shared_projects"],
+      "question": "박서준과 2번 이상 같이 일한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "박서준",
+           "min_shared_projects": 2}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D17",
+      "covers": ["program_all_stages"],
+      "question": "NEXOLA 사업을 처음부터 끝까지 다 한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "program_all_stages", "negate": false, "program": "NEXOLA"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D18",
+      "covers": ["pre_hire"],
+      "question": "입사 전에 LG전자 일 해 본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "pre_hire", "negate": false,
+           "client": {"match": "any", "texts": ["LG전자"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D19",
+      "covers": ["person"],
+      "question": "박서준 이력 보여 줘",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "person", "negate": false, "person": "박서준"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D20",
+      "covers": ["hire_period", "range"],
+      "question": "2020년 이후 입사한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "hire_period", "negate": false, "basis": "hire",
+           "period": {"kind": "range", "from": "2020-01-01"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D21",
+      "covers": ["hire_period", "career", "min_years"],
+      "question": "경력 10년 이상인 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "hire_period", "negate": false, "basis": "career", "min_years": 10}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D22",
+      "covers": ["hire_period", "max_years", "two_blocks"],
+      "question": "입사 5년 이하인데 PM 경험이 있는 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "hire_period", "negate": false, "basis": "hire", "max_years": 5},
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "texts": ["PM"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D23",
+      "covers": ["negate", "two_blocks"],
+      "question": "SOFA 사업에 참여했지만 Redis는 보유하지 않은 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "program": "SOFA"},
+          {"type": "has_skill", "negate": true,
+           "tech": {"match": "all", "texts": ["Redis"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D24",
+      "covers": ["negate", "participation"],
+      "question": "공공 프로젝트를 한 번도 안 해 본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": true,
+           "domain": {"match": "any", "texts": ["공공"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D25",
+      "covers": ["group_count"],
+      "question": "SKT 프로젝트 참여자를 역할별로 몇 명인지 알려 줘",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SKT"]}}
+        ],
+        "answer_shape": {"type": "group_count", "by": "role"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D26",
+      "covers": ["top_n"],
+      "question": "k8s를 쓴 프로젝트가 가장 많은 3명",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["k8s"]}}
+        ],
+        "answer_shape": {"type": "top_n", "n": 3, "by": "project_count"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D27",
+      "covers": ["aggregate"],
+      "question": "우리카드 프로젝트 참여자들의 평균 참여 기간",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["우리카드"]}}
+        ],
+        "answer_shape": {"type": "aggregate", "func": "avg", "field": "days"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D28",
+      "covers": ["combined", "participation", "has_skill", "period_recent"],
+      "question": "최근 3년 안에 공공 프로젝트에서 PM을 했고 AWS도 잘하는 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "domain": {"match": "any", "texts": ["공공"]},
+           "role": {"match": "any", "texts": ["PM"]},
+           "period": {"kind": "recent_years", "value": 3}},
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["AWS"]},
+           "min_proficiency": "중"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D29",
+      "covers": ["fallback", "ORDER"],
+      "question": "SOFA 끝나고 바로 KEPLA로 넘어간 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "program": "SOFA"},
+          {"type": "participation", "negate": false, "program": "KEPLA"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "ORDER"}
+      }
+    },
+    {
+      "id": "D30",
+      "covers": ["fallback", "PATH"],
+      "question": "박서준과 일한 사람들과 일한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "박서준"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      }
+    },
+    {
+      "id": "D31",
+      "covers": ["fallback", "COMPARE"],
+      "question": "PM 경험이 PL 경험보다 많은 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "texts": ["PM"]}},
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "texts": ["PL"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "COMPARE"}
+      }
+    },
+    {
+      "id": "D32",
+      "covers": ["fallback", "AGG"],
+      "question": "참여 기간 중앙값이 가장 긴 고객사",
+      "expected": {
+        "mode": "new",
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "AGG"}
+      }
+    },
+    {
+      "id": "D33",
+      "covers": ["fallback", "OTHER"],
+      "question": "가장 최근에 시작한 프로젝트 이름이 뭐야?",
+      "note": "사람이 아니라 프로젝트를 묻는 질문. 블록은 사람을 고르는 틀이라 맞지 않는다",
+      "expected": {
+        "mode": "new",
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "OTHER"}
+      }
+    },
+    {
+      "id": "D34",
+      "covers": ["requery", "add_condition"],
+      "previous": "D02",
+      "question": "그중에 PM만",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SKT"]},
+           "tech": {"match": "all", "texts": ["k8s"]},
+           "role": {"match": "any", "texts": ["PM"]},
+           "period": {"kind": "recent_years", "value": 3}}
+        ],
+        "answer_shape": {"type": "count"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D35",
+      "covers": ["requery", "add_block"],
+      "previous": "D12",
+      "question": "AWS도 잘해야 해",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["Redis"]},
+           "min_proficiency": "중"},
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["AWS"]},
+           "min_proficiency": "중"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D36",
+      "covers": ["requery", "replace_value"],
+      "previous": "D01",
+      "question": "SKT 말고 우리은행으로 바꿔서",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["우리은행"]},
+           "tech": {"match": "all", "texts": ["k8s"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D37",
+      "covers": ["requery", "change_answer_shape"],
+      "previous": "D01",
+      "question": "몇 명이야?",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SKT"]},
+           "tech": {"match": "all", "texts": ["k8s"]}}
+        ],
+        "answer_shape": {"type": "count"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D38",
+      "covers": ["requery", "new_topic"],
+      "previous": "D01",
+      "question": "MySQL 잘하는 사람 찾아 줘",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["MySQL"]},
+           "min_proficiency": "중"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D39",
+      "covers": ["fallback", "no_data"],
+      "question": "정보처리기사 자격증 있는 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "NO_DATA", "missing": ["자격증"]}
+      },
+      "note": "자격증 데이터가 추가되면 블록으로 바꾼다"
+    },
+    {
+      "id": "D40",
+      "covers": ["hire_period", "career", "min_years", "연차"],
+      "question": "연차 15년 이상인 PM",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "hire_period", "negate": false, "basis": "career", "min_years": 15},
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "texts": ["PM"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      },
+      "note": "연차 = 총 경력 (팀 확정 2026-11-18)"
+    }
+  ]
+}

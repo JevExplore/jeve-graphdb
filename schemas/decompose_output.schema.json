@@ -1,0 +1,318 @@
+{
+  "$comment": "질문 분해 LLM 출력 스키마 (이슈 #2). 원문 표현(text)만 담는 짧은 모양이다. codes, status, method는 질의 정규화가 붙인다. 전체 형식은 docs/condition_block_format.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mode",
+    "blocks",
+    "answer_shape",
+    "fallback"
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "new",
+        "continue"
+      ]
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/block"
+      }
+    },
+    "answer_shape": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "find"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "count"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "by"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "group_count"
+              ]
+            },
+            "by": {
+              "type": "string",
+              "enum": [
+                "role",
+                "client",
+                "domain",
+                "tech",
+                "program"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "n",
+            "by"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "top_n"
+              ]
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "by": {
+              "type": "string",
+              "enum": [
+                "project_count",
+                "days",
+                "shared_project_count"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "func",
+            "field"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "aggregate"
+              ]
+            },
+            "func": {
+              "type": "string",
+              "enum": [
+                "avg",
+                "sum"
+              ]
+            },
+            "field": {
+              "type": "string",
+              "enum": [
+                "days"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "fallback": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string",
+              "enum": [
+                "ORDER",
+                "COMPARE",
+                "AGG",
+                "PATH",
+                "OTHER",
+                "NO_DATA"
+              ]
+            },
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "value_list": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "match",
+        "texts"
+      ],
+      "properties": {
+        "match": {
+          "type": "string",
+          "enum": [
+            "all",
+            "any"
+          ]
+        },
+        "texts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "period": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "recent_years",
+            "range"
+          ]
+        },
+        "value": {
+          "type": "integer"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      }
+    },
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "negate"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "participation",
+            "has_skill",
+            "worked_with",
+            "program_all_stages",
+            "pre_hire",
+            "person",
+            "hire_period"
+          ]
+        },
+        "negate": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string"
+        },
+        "program": {
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        },
+        "client": {
+          "$ref": "#/$defs/value_list"
+        },
+        "domain": {
+          "$ref": "#/$defs/value_list"
+        },
+        "role": {
+          "$ref": "#/$defs/value_list"
+        },
+        "tech": {
+          "$ref": "#/$defs/value_list"
+        },
+        "period": {
+          "$ref": "#/$defs/period"
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "hire",
+            "career"
+          ]
+        },
+        "min_count": {
+          "type": "integer"
+        },
+        "min_years": {
+          "type": "integer"
+        },
+        "max_years": {
+          "type": "integer"
+        },
+        "min_proficiency": {
+          "type": "string",
+          "enum": [
+            "상",
+            "중",
+            "하"
+          ]
+        },
+        "max_proficiency": {
+          "type": "string",
+          "enum": [
+            "상",
+            "중",
+            "하"
+          ]
+        },
+        "min_project_count": {
+          "type": "integer"
+        },
+        "max_project_count": {
+          "type": "integer"
+        },
+        "min_shared_projects": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

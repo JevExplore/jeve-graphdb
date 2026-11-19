@@ -1,0 +1,323 @@
+# 조건 블록 JSON 형식
+
+- 작성일: 2026-11-16, 수정: 2026-11-18
+- 상태: 합의 완료 (2026-11-16). 8절 결정 확정. 숙련도 기준과 fallback 전달 방식(Text2Cypher로 바로 보내기, 확정 코드 붙이기)은 팀 확인 대기
+- 관련 이슈: #2 (자연어 질문을 조건 블록으로 분해), 부모 #1
+- 흐름: User1 질문 → **질문 분해** (LLM) → **질의 정규화** (코드 매칭) → Cypher 변환
+
+---
+
+## 1. 핵심 규칙
+
+1. **블록 하나 = 이력 한 줄의 조건.** 한 블록 안의 조건은 같은 이력 선(같은 프로젝트 참여)에서 함께 맞아야 한다.
+   예: "SKT 프로젝트에서 k8s 쓴 사람"은 참여 블록 하나다. SKT 프로젝트와 k8s를 쓴 프로젝트가 같아야 한다.
+2. **블록 여러 개 = 같은 사람에게 모두 해당 (AND).** 블록마다 다른 프로젝트여도 된다.
+   예: "SKT 프로젝트를 했고 Redis를 보유한 사람"은 참여 블록 + 기술 보유 블록이다.
+   예: "KT 프로젝트에서 PL 해본 사람 중에 오라클 써본 사람"처럼 "중에"로 이어지면 블록 둘이다. 오라클은 KT 프로젝트가 아니어도 된다. (2026-11-16 결정)
+3. **값은 원문 표현 + 코드 칸.** 질문 분해는 `text`만 채운다. 질의 정규화가 `codes`, `status`, `method`를 채운다.
+4. **오늘 날짜에 따라 바뀌는 값은 그대로 넘긴다.** "최근 3년", "입사 10년 이상"은 날짜로 바꾸지 않는다. Cypher 단계에서 `date()`로 계산한다.
+5. **되묻기는 질의 정규화 안에서 끝낸다.** 사전과 master로 못 찾으면 Jev가 master 후보 중에서 고르고, 불만족이면 User1에게 되묻는다 (`status: ask_user`). User1의 답으로 코드를 확정한 뒤에 넘긴다. 그래서 Cypher 변환이 받는 값은 모두 `status: confirmed`다.
+
+---
+
+## 2. 전체 모양
+
+```json
+{
+  "query_id": "q-0001",
+  "mode": "new",
+  "previous_query_id": null,
+  "question": "최근 3년 SKT 프로젝트에서 k8s 쓴 사람 몇 명?",
+  "blocks": [ ... ],
+  "answer_shape": {"type": "count"},
+  "fallback": null
+}
+```
+
+| 칸 | 값 | 뜻 |
+|---|---|---|
+| `query_id` | 문자열 | 질문 하나의 ID |
+| `mode` | `new` / `continue` | 새 검색인지, 이전 검색에 이어서인지 (재질의) |
+| `previous_query_id` | 문자열 또는 `null` | `continue`일 때 이어 붙일 이전 질문 |
+| `question` | 문자열 | User1 원문 질문 |
+| `blocks` | 블록 목록 | 3절 |
+| `answer_shape` | 객체 | 5절 |
+| `fallback` | `null` 또는 객체 | 6절. 블록으로 표현할 수 없는 질문 |
+
+질문 분해(LLM)는 `mode`, `blocks`, `answer_shape`, `fallback`만 낸다 (스키마 `schemas/decompose_output.schema.json`). `query_id`, `previous_query_id`, `question`은 코드가 붙인다.
+
+---
+
+## 3. 블록 공통 칸
+
+**`min_`, `max_` 칸은 경계를 포함한다 (2026-11-16 결정).** `min_`은 이상, `max_`는 이하다.
+
+- 질문이 "미만", "안 된"이면: 횟수, 개수처럼 정수인 칸은 N-1로 바꾼다 ("3개 미만" → `max_project_count: 2`). 연수(`min_years`, `max_years`)는 그대로 N을 쓴다 ("3년 안 된" → `max_years: 3`). 연수는 날 단위라 경계에 딱 맞는 경우가 거의 없다.
+- 질문이 "초과", "넘게"여도 연수는 그대로 N을 쓴다 ("3년 넘게" → `min_years: 3`). 정수 칸은 N+1로 바꾼다 ("3번 넘게" → `min_count: 4`).
+
+```json
+{"type": "participation", "negate": false, ...블록별 칸}
+```
+
+| 칸 | 값 | 뜻 |
+|---|---|---|
+| `type` | 4절의 7종 중 하나 | 블록 종류 |
+| `negate` | `true` / `false` | NOT. "~하지 않은 사람" |
+
+### 값 객체
+
+블록 안에서 코드로 바꿔야 하는 표현은 모두 이 모양이다. 질문 분해 출력에서는 `text` 문자열만 쓴다 (`"program": "SOFA"`). 질의 정규화가 이 모양으로 펼친다.
+
+```json
+{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "master_name"}
+```
+
+| 칸 | 값 | 뜻 |
+|---|---|---|
+| `text` | 문자열 | 질문에 나온 표현 그대로 |
+| `codes` | 코드 목록 | 확정된 코드. 역할 묶음("품질 담당")처럼 여러 코드로 펼쳐질 수 있어 목록이다 |
+| `status` | `pending` / `confirmed` / `ask_user` | 분해 직후는 `pending`. `ask_user`는 질의 정규화 안에서 User1에게 되묻는 중인 상태다. 다음 단계로 넘길 때는 모두 `confirmed` |
+| `method` | `master_name` / `dictionary` / `loose` / `version` / `suffix` / `jev` / `user` | 어떻게 확정했는지. jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
+
+### 값 목록
+
+값이 여러 개일 수 있는 칸은 이 모양이다. 질문 분해 출력에서는 `values` 대신 `texts`에 문자열만 쓴다 (`{"match": "all", "texts": ["AWS", "Redis"]}`).
+
+```json
+{"match": "all", "values": [값 객체, 값 객체]}
+```
+
+- `match: all` 모두 (AND). "Java와 Spring 둘 다"
+- `match: any` 하나라도 (OR). "Java나 Kotlin"
+
+### 기간
+
+```json
+{"kind": "recent_years", "value": 3}
+{"kind": "range", "from": "2020-01-01", "to": "2023-12-31"}
+```
+
+- `range`의 `from`, `to`는 하나만 있어도 된다 ("2020년 이후").
+- 참여 기간이 이 기간과 하루라도 겹치면 맞는 것으로 본다.
+
+---
+
+## 4. 블록 7종
+
+질문에 없는 칸은 뺀다 (없는 칸은 `null`과 같다). 모든 칸이 선택이지만, 블록마다 최소 하나는 있어야 한다.
+
+### 4-1. `participation` 참여 (사내 이력)
+
+그래프: `(Person)-[:PARTICIPATED_IN]->(Project)`, 프로젝트의 고객사, 도메인, 사업
+
+| 칸 | 모양 | 예 |
+|---|---|---|
+| `project` | 값 객체 | "차세대 정보계 구축" |
+| `program` | 값 객체 | "SOFA" |
+| `client` | 값 목록 | "SKT" |
+| `domain` | 값 목록 | "공공" |
+| `role` | 값 목록 | "PM" |
+| `tech` | 값 목록 | "k8s" (그 프로젝트에서 쓴 기술) |
+| `period` | 기간 | "최근 3년" |
+| `min_count` | 숫자 | "3번 이상" → 3. 조건에 맞는 참여가 몇 번 이상 |
+| `min_years`, `max_years` | 숫자 | "자바 최소 5년" → `tech: Java`, `min_years: 5`. 조건에 맞는 이력의 기간 합 |
+
+대상 없이 역할만 있어도 된다. 예: "PM 해 본 사람"은 `role`만 있다.
+
+`min_years`, `max_years` 계산 기준 (2026-11-16 결정):
+
+- **실제 달력 기간으로 센다.** 프로젝트 수와는 별개다. 같은 기간에 조건에 맞는 프로젝트 두 개를 했으면 그 기간은 한 번만 센다 (기간을 합집합으로 합친 뒤 날수를 센다).
+- **입사 전 이력을 포함한다.** `PARTICIPATED_IN`과 `PRE_HIRE_SERVED` 선 모두에서 조건(`client`, `domain`, `role`, `tech`)에 맞는 행의 기간을 합친다. `project`, `program` 조건이 있으면 입사 전 행은 맞을 수 없다 (사내 프로젝트가 아니므로).
+- 1년은 365일로 본다. (합의 필요 시 조정)
+
+### 4-2. `has_skill` 기술 보유
+
+그래프: `(Person)-[:HAS_SKILL]->(Skill)`
+
+| 칸 | 모양 | 예 |
+|---|---|---|
+| `tech` | 값 목록 | "Redis" |
+| `min_proficiency` | `상` / `중` / `하` | "Redis 잘하는" → `중` (8절) |
+| `max_proficiency` | `상` / `중` / `하` | "Redis 조금 해 본" → `하` |
+| `min_project_count` | 숫자 | "Redis를 5개 프로젝트 이상 쓴" → 5 |
+| `max_project_count` | 숫자 | "Redis를 2개 프로젝트 이하로 쓴" → 2 |
+
+"프로젝트에서 쓴 기술"은 참여 블록의 `tech`, "보유한 기술"은 이 블록이다.
+
+숙련도 기준 (팀 결정 2026-11-11): 그 기술을 쓴 서로 다른 프로젝트 수로 매긴다. 본인 신고 숙련도는 쓰지 않는다.
+
+| 숙련도 | 프로젝트 수 | 보유 선 3,277개 중 |
+|---|---|---|
+| 상 | 7개 이상 | 261 (8%) |
+| 중 | 3~6개 | 1,081 (33%) |
+| 하 | 0~2개 (본인 목록에만 있고 프로젝트에 안 나온 기술은 0개) | 1,935 (59%) |
+
+- 출처: `skeleton/README.md`, `팀 공유 데이터 안내.md`, jeve-jev `normalizer/constants.py`의 `PROFICIENCY_LEVELS`
+- 그래프 `HAS_SKILL`에 `proficiency`, `proficiency_rank` (상 3, 중 2, 하 1), `project_count`가 있다.
+- "하 이상"은 보유 전체와 같아서 조건으로 쓰지 않는다.
+
+### 4-3. `worked_with` 함께 일함
+
+그래프: `(Person)-[:WORKED_WITH]-(Person)`
+
+| 칸 | 모양 | 예 |
+|---|---|---|
+| `person` | 값 객체 | "김민수" → 사람 코드 |
+| `min_shared_projects` | 숫자 | "2번 이상 같이 한" |
+
+동명이인이면 `status: ask_user`로 되묻는다.
+
+### 4-4. `program_all_stages` 전 단계 참여
+
+그래프: `(Project)-[:IN_PROGRAM]->(Program)`의 모든 프로젝트
+
+| 칸 | 모양 | 예 |
+|---|---|---|
+| `program` | 값 객체 | "KEPLA 사업 처음부터 끝까지 한 사람" |
+
+### 4-5. `pre_hire` 입사 전 수행
+
+그래프: `(Person)-[:PRE_HIRE_SERVED]->(Client)`
+
+| 칸 | 모양 | 예 |
+|---|---|---|
+| `client` | 값 목록 | "입사 전에 삼성전자 일 해 본" |
+| `domain` | 값 목록 | |
+| `role` | 값 목록 | |
+| `tech` | 값 목록 | |
+| `period` | 기간 | |
+
+### 4-6. `person` 사람
+
+그래프: Person `name`
+
+| 칸 | 모양 | 예 |
+|---|---|---|
+| `person` | 값 객체 | "김민수 이력 보여 줘" |
+
+### 4-7. `hire_period` 입사 시기
+
+그래프: Person `ax_start_year` (입사일), `start_year` (경력 시작일)
+
+| 칸 | 모양 | 예 |
+|---|---|---|
+| `basis` | `hire` / `career` | 입사일 기준인지 경력 시작 기준인지. "경력 N년", "연차 N년"은 `career` (총 경력) |
+| `period` | 기간 (`kind: range`) | "2020년 이후 입사" |
+| `min_years`, `max_years` | 숫자 | "입사 10년 이상" → `min_years: 10` |
+
+---
+
+## 5. 답 모양 `answer_shape`
+
+블록은 누구를 고를지(`MATCH`, `WHERE`), 답 모양은 무엇을 보여 줄지(`RETURN`)다. 질의 정규화는 손대지 않고 그대로 넘긴다.
+
+| `type` | 추가 칸 | 질문 예 |
+|---|---|---|
+| `find` | 없음 | "누구야?" |
+| `count` | 없음 | "몇 명?" |
+| `group_count` | `by`: `role` / `client` / `domain` / `tech` / `program` | "역할별로 몇 명?" |
+| `top_n` | `n`, `by`: `project_count` / `days` / `shared_project_count` | "가장 많이 한 3명" |
+| `aggregate` | `func`: `avg` / `sum`, `field`: `days` | "평균 참여 기간" |
+
+`top_n`에서 질문에 순서 기준이 없으면 ("레디스 잘하는 사람 3명만") `by: project_count` (그 기술을 쓴 프로젝트 수가 많은 순)를 쓴다. 숙련도를 매기는 기준과 같아서다. `project_count`가 같으면 그 기술을 가장 최근에 쓴 사람이 앞이다 (Cypher 변환에서 `ORDER BY`에 둘째 기준으로 넣는다).
+
+---
+
+## 6. 블록에 맞지 않는 질문 `fallback`
+
+```json
+"fallback": {"reason": "PATH"}
+```
+
+| `reason` | 뜻 | 예 |
+|---|---|---|
+| `ORDER` | 순서, 연속 | "SOFA 끝나고 바로 KEPLA" |
+| `COMPARE` | 두 대상 비교 | "A와 B 중 누가 더" |
+| `AGG` | 답 모양으로 못 하는 계산 | "역할별 참여 기간 중앙값" |
+| `PATH` | 여러 단계 연결 | "정우성이랑 일한 사람들이 같이 일했던 사람" |
+| `OTHER` | 사람이 아닌 것을 묻는 질문 | "인원이 제일 많은 프로젝트" |
+| `NO_DATA` | 데이터에 없는 정보가 조건 | "서울 사는 개발자" → `missing: ["거주지"]` |
+
+`fallback`이 있으면 Text2Cypher로 넘긴다. 이때 `blocks`에는 알아낸 만큼 채우고 정규화까지 마친다. Text2Cypher는 그 코드를 쓰고, 원문 `question`을 보고 블록에 못 담은 조건(순서 등)만 만든다.
+
+`NO_DATA`는 Text2Cypher로 넘기지 않는다. 검색해도 찾을 수 없어서다. `blocks`는 비우고, `missing`에 없는 정보 이름을 담아 User1에게 바로 안내한다: "거주지 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요." 자격증은 곧 데이터에 추가될 예정이라, 추가되면 블록으로 옮긴다.
+
+---
+
+## 7. 예시
+
+### 7-1. 블록 하나 + 세기
+
+"최근 3년 SKT 프로젝트에서 k8s 쓴 사람 몇 명?"
+
+분해 직후 (LLM 출력):
+
+```json
+{
+  "mode": "new",
+  "blocks": [
+    {"type": "participation", "negate": false,
+     "client": {"match": "any", "texts": ["SKT"]},
+     "tech": {"match": "all", "texts": ["k8s"]},
+     "period": {"kind": "recent_years", "value": 3}}
+  ],
+  "answer_shape": {"type": "count"},
+  "fallback": null
+}
+```
+
+질의 정규화 뒤 (`texts`가 값 객체로 펼쳐진 칸만):
+
+```json
+"client": {"match": "any", "values": [{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "master_name"}]},
+"tech":   {"match": "all", "values": [{"text": "k8s", "codes": ["S0116"], "status": "confirmed", "method": "dictionary"}]}
+```
+
+### 7-2. 블록 둘 + NOT
+
+"SOFA 사업에 참여했고 Redis는 보유하지 않은 사람"
+
+```json
+"blocks": [
+  {"type": "participation", "negate": false, "program": "SOFA"},
+  {"type": "has_skill", "negate": true, "tech": {"match": "all", "texts": ["Redis"]}}
+],
+"answer_shape": {"type": "find"}
+```
+
+### 7-3. 재질의
+
+이전 질문 7-1 뒤에 "그중에 PM만"
+
+```json
+{
+  "query_id": "q-0002",
+  "mode": "continue",
+  "previous_query_id": "q-0001",
+  "question": "그중에 PM만",
+  "blocks": [ 7-1의 참여 블록에 "role": {"match": "any", "texts": ["PM"]} 추가 ],
+  "answer_shape": {"type": "count"},
+  "fallback": null
+}
+```
+
+`continue`면 이전 블록을 고친 결과 전체를 다시 보낸다. 바뀐 부분만 보내지 않는다.
+
+---
+
+## 8. 결정과 합의할 것
+
+| 항목 | 제안 | 상태 |
+|---|---|---|
+| 블록 안 = 같은 이력 선, 블록끼리 = 같은 사람 | 1절 그대로 | 확정 (2026-11-16) |
+| 되묻기 | 질의 정규화 안에서 User1에게 되묻고 확정까지 끝낸다. Cypher 변환은 `confirmed` 값만 받는다 (1절 5) | 확정 (2026-11-16) |
+| 기간 겹침 기준 | 하루라도 겹치면 맞음 | 확정 (2026-11-16) |
+| "잘하는"의 숙련도 기준 | `중` 이상 (3개 이상, 보유 선의 41%). `상`만(7개 이상, 8%)이면 결과가 0명인 질문이 늘 수 있다 | 확정 (2026-11-16), **팀 확인용 공유**: 말을 등급으로 바꾸는 건 우리 쪽 해석이고 결과 차이가 크다 (41% vs 8%) |
+| "조금 해 본", "경험 적은"의 기준 | `하`만 (`max_proficiency: 하`, 0~2개) | 확정 (2026-11-16), **팀 확인용 공유** |
+| `fallback`일 때 `blocks` | 알아낸 만큼 채움. 질의 정규화로 확정한 코드를 Text2Cypher가 그대로 쓰고, 블록에 못 담은 조건(순서 등)만 만든다. 코드 확정과 되묻기는 질의 정규화에서 끝낸 뒤 넘긴다 | 확정 (2026-11-16), Cypher 변환 담당 확인 완료 |
+| 칸 이름 | 영어 snake_case (normalized 데이터, 그래프 속성, jeve-jev 코드와 같은 모양) | 확정 (2026-11-16) |
+| `top_n` 순서 기준이 없을 때 | 그 기술을 쓴 프로젝트 수가 많은 순. 같으면 최근에 쓴 사람이 앞 (5절) | 확정 (2026-11-18) |
+| "연차"의 기준 | 총 경력 (`basis: career`). "~제외", "~빼고"는 `negate: true` | 확정 (2026-11-18) |
+| 연결선과 노드 이름 | 로컬 적재 기준 (`graph_load_standard.md`: `PARTICIPATED_IN`, `Skill`, `FOR_CLIENT`, `IN_PROGRAM`) | 확정 (2026-11-18) |
+| 데이터에 없는 정보 | `fallback: NO_DATA` + `missing`. Text2Cypher로 넘기지 않고 User1에게 안내 (6절) | 확정 (2026-11-17) |
+| 재질의 | 이전 조건과 합치는 일은 질문 분해(우리 쪽)에서 끝내고, 고친 결과 전체를 다시 보낸다. Cypher 변환은 새 질문과 똑같이 처리한다 | 확정 (2026-11-16) |
