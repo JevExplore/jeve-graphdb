@@ -1,7 +1,10 @@
 import pytest
 
+from query_normalization.decompose import SYSTEM_PROMPT
 from query_normalization.masking import leaked_names, mask, name_index, read, unmask
-from scripts.eval_decompose import load_cases
+from scripts.eval_decompose import load_cases, masked_request
+
+CASES = load_cases()
 
 
 def masked_names(question):
@@ -39,9 +42,13 @@ def test_longest_name_first():
     assert masked == "[사업1] 해본 사람" and names["[사업1]"][1] == ["B0012"]
 
 
-@pytest.mark.parametrize("case", load_cases().values(), ids=lambda c: c["id"])
-def test_no_leak_after_mask(case):
-    assert leaked_names(mask(case["question"])[0]) == []
+@pytest.mark.parametrize("case", CASES.values(), ids=lambda c: c["id"])
+def test_no_leak_in_request(case):
+    masked_request(case, CASES.get(case.get("previous")))
+
+
+def test_system_prompt_has_no_names():
+    assert leaked_names(SYSTEM_PROMPT) == []
 
 
 def test_terms_not_masked():
@@ -51,8 +58,10 @@ def test_terms_not_masked():
     assert mask(question) == (question, {}) and leaked_names(question) == []
 
 
-def test_guard_catches_raw_names():
-    assert {"이서연", "sk하이닉스"} <= set(leaked_names("이서연이랑 SK하이닉스 해본 사람"))
+@pytest.mark.parametrize("text", ["이서연이랑 일한 사람", "SK하이닉스 해본 사람", "LGU+ 프로젝트", "SK Telecom 프로젝트",
+                                  "E-Mart 일", "쿠팡 프로젝트", "한전 프로젝트"])
+def test_guard_catches_raw_names(text):
+    assert leaked_names(text)
 
 
 def test_unmask_moves_placeholder_to_its_slot():
@@ -65,6 +74,13 @@ def test_unmask_moves_placeholder_to_its_slot():
         {"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "master_name"}]}
     assert participation["program"]["codes"] == ["B0011"] and participation["tech"] == {"match": "all", "texts": ["k8s"]}
     assert worked_with["person"]["status"] == "ask_user" and worked_with["person"]["codes"] == ["V0067", "V0074"]
+
+
+def test_unmask_moves_placeholder_out_of_term_fields():
+    _, names = mask("SOFA 해본 PM")
+    result = {"blocks": [{"type": "participation", "negate": False, "role": {"match": "any", "texts": ["[사업1]", "PM"]}}]}
+    block = unmask(result, names)["blocks"][0]
+    assert block["program"]["codes"] == ["B0011"] and block["role"] == {"match": "any", "texts": ["PM"]}
 
 
 def test_unmask_restores_placeholder_inside_text():

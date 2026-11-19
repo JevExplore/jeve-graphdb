@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 TAGS = {"person": "사람", "client": "고객사", "program": "사업", "project": "프로젝트"}
+FIELDS = [*TAGS, "tech", "role", "domain"]
 PRIORITY = ["term", *TAGS]
 SLOTS = {tag: kind for kind, tag in TAGS.items()}
 PLACEHOLDER = re.compile(rf"\[({'|'.join(SLOTS)})\d+\]")
@@ -35,7 +36,9 @@ def is_latin(char):
 @cache
 def skeleton():
     load_dotenv(ROOT / ".env")
-    return Path(os.environ["SKELETON_DIR"])
+    if not (path := os.environ.get("SKELETON_DIR")):
+        raise RuntimeError(".env에 SKELETON_DIR(팀 공유 데이터의 skeleton 폴더 경로)을 설정하세요")
+    return Path(path)
 
 
 def read(path):
@@ -140,14 +143,8 @@ def mask(question, names=None):
 
 
 def leaked_names(text):
-    """보호 구간을 뺀 뒤, 영문 이름은 단어 단위로, 나머지는 3글자 이상을 공백 무시 부분 일치로 찾는다."""
-    for start, end, kind, _ in reversed(find_names(text)):
-        if kind == "term":
-            text = text[:start] + " " + text[end:]
-    flat = lookup_key(text)
-    words = set(re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKC", text).casefold()))
-    names = {key for kind, key in name_index() if kind != "term"}
-    return sorted(key for key in names if (key in words if key.isascii() else len(key) >= 3 and key in flat))
+    """가리기와 같은 규칙으로 찾은 이름의 조회 키. 기술·역할·도메인 구간은 뺀다."""
+    return sorted({lookup_key(text[start:end]) for start, end, kind, _ in find_names(text) if kind != "term"})
 
 
 def value_object(name):
@@ -157,17 +154,21 @@ def value_object(name):
 
 
 def unmask(result, names):
-    """자리표시를 값 객체로 되돌린다. 모델이 다른 칸에 넣었으면 종류에 맞는 칸으로 옮긴다."""
+    """자리표시를 값 객체로 되돌린다. 모델이 다른 칸에 넣었으면 종류에 맞는 칸으로 옮긴다.
+    글자 중간에 낀 자리표시("[고객사1]전자")는 원래 글자로만 되돌린다."""
+    def restore(text):
+        return PLACEHOLDER.sub(lambda m: names[m[0]]["text"] if m[0] in names else m[0], text)
+
     for block in result["blocks"]:
         match = block.get("client", {}).get("match", "any")
         found = []
-        for kind in TAGS:
-            value = block.pop(kind, None)
-            texts = [t.strip() for t in (value["texts"] if isinstance(value, dict) else [value] if value else [])]
+        for kind in FIELDS:
+            if (value := block.pop(kind, None)) is None:
+                continue
+            texts = [t.strip() for t in (value["texts"] if isinstance(value, dict) else [value])]
             found += [t for t in texts if t in names]
-            kept = [PLACEHOLDER.sub(lambda m: names.get(m[0], {}).get("text", m[0]), t) for t in texts if t not in names]
-            if kept:
-                block[kind] = {"match": match, "texts": kept} if kind == "client" else kept[0]
+            if kept := [restore(t) for t in texts if t not in names]:
+                block[kind] = {"match": value["match"], "texts": kept} if isinstance(value, dict) else kept[0]
         for tag in found:
             kind, restored = SLOTS[PLACEHOLDER.fullmatch(tag)[1]], value_object(names[tag])
             if kind == "client":

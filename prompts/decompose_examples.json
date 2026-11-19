@@ -120,13 +120,13 @@
       "id": "E21",
       "previous": "E06",
       "question": "그중에 PL만",
-      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["KB국민은행"]}, "role": {"match": "any", "texts": ["PL"]}, "period": {"kind": "recent_years", "value": 1}}], "answer_shape": {"type": "find"}, "fallback": null}
+      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}, "role": {"match": "any", "texts": ["PL"]}, "period": {"kind": "recent_years", "value": 1}}], "answer_shape": {"type": "find"}, "fallback": null}
     },
     {
       "id": "E26",
       "previous": "E05",
       "question": "그중에 공공 쪽 경험 있는 사람만",
-      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["한국전력"]}, "min_years": 3}, {"type": "participation", "negate": false, "domain": {"match": "any", "texts": ["공공"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}, "min_years": 3}, {"type": "participation", "negate": false, "domain": {"match": "any", "texts": ["공공"]}}], "answer_shape": {"type": "find"}, "fallback": null}
     },
     {
       "id": "E22",

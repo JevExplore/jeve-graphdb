@@ -6,7 +6,7 @@ from pathlib import Path
 
 from openai import OpenAIError
 
-from query_normalization.decompose import MODEL, ROOT, decompose, to_json
+from query_normalization.decompose import MODEL, ROOT, decompose, to_json, user_message
 from query_normalization.masking import leaked_names, lookup_key, mask, unmask
 
 CASE_FILES = [ROOT / "tests/decompose_cases.json", ROOT / "tests/decompose_cases_realistic.json"]
@@ -32,14 +32,6 @@ class LeakError(Exception):
     pass
 
 
-def swap(node, table):
-    if isinstance(node, list):
-        return [swap(n, table) for n in node]
-    if isinstance(node, dict):
-        return {k: swap(v, table) for k, v in node.items()}
-    return table.get(node, node) if isinstance(node, str) else node
-
-
 def as_texts(node):
     """되돌린 값 객체를 분해 출력 모양(text)으로 바꿔 정답과 비교한다."""
     if isinstance(node, list):
@@ -53,14 +45,21 @@ def as_texts(node):
     return {k: as_texts(v) for k, v in node.items()}
 
 
-def masked_call(case, prev, model, effort):
+def masked_request(case, prev):
+    """질문과 이전 대화를 가린다. OpenAI로 보낼 내용 전체에 이름이 남으면 멈춘다."""
     previous, names = None, {}
     if prev:
         question, names = mask(prev["question"])
-        previous = question, swap(prev["expected"], {n["text"]: tag for tag, n in names.items()})
+        result, names = mask(to_json(prev["expected"]), names)
+        previous = question, json.loads(result)
     question, names = mask(case["question"], names)
-    if leaked := leaked_names(question):
-        raise LeakError(f"이름 남음 {leaked}")
+    if leaked := leaked_names(user_message(question, previous)):
+        raise LeakError(f"이름 남음 {len(leaked)}건")
+    return question, previous, names
+
+
+def masked_call(case, prev, model, effort):
+    question, previous, names = masked_request(case, prev)
     got, usage = decompose(question, previous, model, effort)
     return question, as_texts(unmask(got, names)), usage
 
@@ -105,7 +104,7 @@ def main():
         except (json.JSONDecodeError, OpenAIError, LeakError) as error:
             problems = [f"오류: {error}"]
         ok, seconds = not problems, time.time() - t0
-        print(f"{'✅' if ok else '❌'} {case['id']} ({seconds:.1f}s) {masked or case['question']}", flush=True)
+        print(f"{'✅' if ok else '❌'} {case['id']} ({seconds:.1f}s) {masked or '(가리기 전 오류)'}", flush=True)
         print("".join(f"    - {p}\n" for p in problems), end="")
         results.append({"id": case["id"], "masked": masked, "ok": ok, "seconds": seconds, "tokens": tokens, "problems": problems, "got": got})
 
