@@ -1,0 +1,74 @@
+import pytest
+
+from query_normalization.masking import leaked_names, mask, name_index, read, unmask
+from scripts.eval_decompose import load_cases
+
+
+def masked_names(question):
+    masked, names = mask(question)
+    return masked, {tag: (n["text"], sorted(n["codes"])) for tag, n in names.items()}
+
+
+def test_program_aliases():
+    aliases = {key: codes for (kind, key), codes in name_index().items() if kind == "program" and key.isascii()}
+    assert {key: list(codes) for key, codes in aliases.items()} == {
+        "mirak": ["B0001"], "tidra": ["B0003"], "vekta": ["B0004"], "sofa": ["B0011"], "kepla": ["B0012"],
+        "teravo": ["B0017"], "formiq": ["B0031"], "nexola": ["B0040"], "zelva": ["B0043"]}
+
+
+@pytest.mark.parametrize("question, masked, names", [
+    ("SKT에서 PHP 써본 사람", "[고객사1]에서 PHP 써본 사람", {"[고객사1]": ("SKT", ["C0001"])}),
+    ("KT랑 SK텔레콤 둘 다", "[고객사1]랑 [고객사2] 둘 다", {"[고객사1]": ("KT", ["C0004"]), "[고객사2]": ("SK텔레콤", ["C0001"])}),
+    ("SK 텔레콤이랑 SKT", "[고객사1]이랑 [고객사1]", {"[고객사1]": ("SK 텔레콤", ["C0001"])}),
+    ("LG 프로젝트 해본 사람", "[고객사1] 프로젝트 해본 사람", {"[고객사1]": ("LG", ["C0006", "C0018"])}),
+    ("SOFA 끝나고 KEPLA", "[사업1] 끝나고 [사업2]", {"[사업1]": ("SOFA", ["B0011"]), "[사업2]": ("KEPLA", ["B0012"])}),
+    ("김민수 님이랑 일한 사람", "[사람1] 님이랑 일한 사람", {"[사람1]": ("김민수", ["V0067", "V0074"])}),
+    ("한국HP에서 HP-UX 써본 사람", "[고객사1]에서 HP-UX 써본 사람", {"[고객사1]": ("한국HP", ["C0016"])}),
+])
+def test_mask(question, masked, names):
+    assert masked_names(question) == (masked, names)
+
+
+def test_group_name_asks():
+    _, names = masked_names("SK 프로젝트 해본 사람")
+    assert len(names["[고객사1]"][1]) > 10
+
+
+def test_longest_name_first():
+    masked, names = masked_names("SK하이닉스 KEPLA 수요 공급 계획 고도화 해본 사람")
+    assert masked == "[사업1] 해본 사람" and names["[사업1]"][1] == ["B0012"]
+
+
+@pytest.mark.parametrize("case", load_cases().values(), ids=lambda c: c["id"])
+def test_no_leak_after_mask(case):
+    assert leaked_names(mask(case["question"])[0]) == []
+
+
+def test_terms_not_masked():
+    terms = [n for kind in ("tech", "role") for e in read(f"dictionary/{kind}.json")["entries"] for n in [e["name"], *e["aliases"]]]
+    terms += [d["name"] for d in read("master/domain.json")]
+    question = " ".join(terms)
+    assert mask(question) == (question, {}) and leaked_names(question) == []
+
+
+def test_guard_catches_raw_names():
+    assert {"이서연", "sk하이닉스"} <= set(leaked_names("이서연이랑 SK하이닉스 해본 사람"))
+
+
+def test_unmask_moves_placeholder_to_its_slot():
+    _, names = mask("SKT에서 SOFA 해본 김민수")
+    result = {"blocks": [{"type": "participation", "negate": False,
+                          "client": {"match": "any", "texts": ["[고객사1]", "[사업1]"]}, "tech": {"match": "all", "texts": ["k8s"]}},
+                         {"type": "worked_with", "negate": False, "person": "[사람1]"}]}
+    participation, worked_with = unmask(result, names)["blocks"]
+    assert participation["client"] == {"match": "any", "values": [
+        {"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "master_name"}]}
+    assert participation["program"]["codes"] == ["B0011"] and participation["tech"] == {"match": "all", "texts": ["k8s"]}
+    assert worked_with["person"]["status"] == "ask_user" and worked_with["person"]["codes"] == ["V0067", "V0074"]
+
+
+def test_unmask_restores_placeholder_inside_text():
+    masked, names = mask("입사 전에 LG전자 일 해 본 사람")
+    result = {"blocks": [{"type": "pre_hire", "negate": False, "client": {"match": "any", "texts": ["[고객사1]전자"]}}]}
+    assert masked == "입사 전에 [고객사1]전자 일 해 본 사람"
+    assert unmask(result, names)["blocks"][0]["client"] == {"match": "any", "texts": ["LG전자"]}
