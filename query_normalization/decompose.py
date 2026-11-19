@@ -52,7 +52,7 @@ TEXT_FORMAT = {"format": {"type": "json_schema", "name": "decompose", "strict": 
 
 
 def is_empty(value):
-    return value is None or value == {} or (isinstance(value, dict) and "match" in value and not value.get("texts"))
+    return value in (None, "", {}) or (isinstance(value, dict) and "match" in value and not value.get("texts"))
 
 
 def clean(node):
@@ -81,4 +81,5 @@ def decompose(question, previous=None, model=MODEL, effort=None):
     )
     result = json.loads(response.output_text)
     result["blocks"] = clean(result["blocks"])
+    result["fallback"] = result["fallback"] and clean(result["fallback"])
     return result, response.usage
