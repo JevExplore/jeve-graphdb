@@ -123,8 +123,22 @@ User1 질문
 - 여러 보기를 고르면 코드를 합친다. "없음" 보기(`codes`가 빈 보기)는 다른 보기와 같이 고를 수 없고, 고르면 `end`다.
 - 답이 없거나, 보기 번호가 범위 밖이거나, 하나만 고르는 질문(`multi: false`)에 여러 개가 오면 오류로 돌려보낸다.
 - `session`은 이어서 할 단계(되묻기 A 또는 B)와 자리표시 짝을 가리킨다. 우리 쪽 메모리에만 두고 로그에 남기지 않는다 (`question_masking_design.md` 8절).
-- `ready`에서 `fallback`이 있으면 `masked_question`(가린 질문)과 `placeholders`(자리표시 → 확정 코드)도 담는다. Text2Cypher 프롬프트는 Cypher 변환 쪽이 만든다 (2026-11-20 합의).
 - Text2Cypher 실패(쿼리 오류, 0명, 시간 초과)는 Cypher 변환 쪽이 "조건을 나눠서 물어봐 주세요"로 안내한다 (2026-11-20 합의). 화면에 보여 줄 모양은 화면, API 담당과 맞춘다 (6절).
+
+`ready`의 `result`는 `condition_block_format.md` 2절 모양이다. 가린 질문, 이전 가린 질문, 자리표시 코드(`placeholders`)는 늘 담고, Text2Cypher(`fallback`이 있을 때)가 쓴다 (2026-11-20 합의).
+
+```json
+{"status": "ready",
+ "result": {"mode": "continue",
+            "masked_question": "그중에 [사람1]이랑 일한 사람들이 같이 일했던 사람",
+            "previous_masked_question": "[고객사1] 프로젝트 3년 이상 한 사람",
+            "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0159"]},
+                             "[고객사1]": {"type": "Client", "codes": ["C0001"]}},
+            "blocks": ["..."], "answer_shape": {"type": "find"}, "fallback": {"reason": "PATH"}}}
+```
+
+- 기술, 역할, 도메인 코드는 `blocks`에 있다. Text2Cypher는 블록 코드를 그대로 쓰고 블록에 못 담은 조건만 만든다. 프롬프트는 Cypher 변환 쪽이 만든다.
+- 원문 질문은 넣지 않는다. 원문은 우리 쪽 세션 안에서만 쓴다. Text2Cypher도 외부 LLM을 부르고, Cypher 변환 쪽 로그에도 실명이 남으면 안 돼서다.
 
 묻는 말과 안내 문구는 이름 바로 뒤에 조사를 붙이지 않는다. "'SK'는", "'삼성'은"처럼 받침에 따라 달라져서다. "님은", "사업은", "에 맞는"처럼 고정된 말 뒤에만 붙인다.
 

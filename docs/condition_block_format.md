@@ -27,7 +27,9 @@
   "query_id": "q-0001",
   "mode": "new",
   "previous_query_id": null,
-  "question": "최근 3년 SKT 프로젝트에서 k8s 쓴 사람 몇 명?",
+  "masked_question": "최근 3년 [고객사1] 프로젝트에서 k8s 쓴 사람 몇 명?",
+  "previous_masked_question": null,
+  "placeholders": {"[고객사1]": {"type": "Client", "codes": ["C0001"]}},
   "blocks": [ ... ],
   "answer_shape": {"type": "count"},
   "fallback": null
@@ -39,12 +41,14 @@
 | `query_id` | 문자열 | 질문 하나의 ID |
 | `mode` | `new` / `continue` | 새 검색인지, 이전 검색에 이어서인지 (재질의) |
 | `previous_query_id` | 문자열 또는 `null` | `continue`일 때 이어 붙일 이전 질문 |
-| `question` | 문자열 | User1 원문 질문 |
+| `masked_question` | 문자열 | 이름을 자리표시로 가린 질문 |
+| `previous_masked_question` | 문자열 또는 `null` | `continue`일 때 이전 질문을 가린 것. 맥락 참고용이고 조건은 `blocks`가 기준이다 |
+| `placeholders` | 객체 | 자리표시 → 그래프 노드(`Person`, `Client`, `Program`, `Project`)와 확정 코드. 코드는 하나여도 목록이다 |
 | `blocks` | 블록 목록 | 3절 |
 | `answer_shape` | 객체 | 5절 |
 | `fallback` | `null` 또는 객체 | 6절. 블록으로 표현할 수 없는 질문 |
 
-질문 분해(LLM)는 `mode`, `blocks`, `answer_shape`, `fallback`만 낸다 (스키마 `schemas/decompose_output.schema.json`). `query_id`, `previous_query_id`, `question`은 코드가 붙인다.
+질문 분해(LLM)는 `mode`, `blocks`, `answer_shape`, `fallback`만 낸다 (스키마 `schemas/decompose_output.schema.json`). 나머지 칸은 코드가 붙인다. User1 원문 질문은 넣지 않는다. 원문은 질의 정규화 세션 안에서만 쓰고, Cypher 변환에는 가린 질문만 넘긴다 (`question_masking_design.md` 8절).
 
 ---
 
@@ -238,7 +242,7 @@
 | `OTHER` | 사람이 아닌 것을 묻는 질문 | "인원이 제일 많은 프로젝트" |
 | `NO_DATA` | 데이터에 없는 정보가 조건 | "서울 사는 개발자" → `missing: ["거주지"]` |
 
-`fallback`이 있으면 Text2Cypher로 넘긴다. 이때 `blocks`에는 알아낸 만큼 채우고 정규화까지 마친다. Text2Cypher는 그 코드를 쓰고, 원문 `question`을 보고 블록에 못 담은 조건(순서 등)만 만든다.
+`fallback`이 있으면 Text2Cypher로 넘긴다. 이때 `blocks`에는 알아낸 만큼 채우고 정규화까지 마친다. Text2Cypher는 그 코드를 쓰고, 가린 질문(`masked_question`, 재질의면 `previous_masked_question`도)과 자리표시 코드(`placeholders`)를 보고 블록에 못 담은 조건만 만든다 (2절). 프롬프트는 Cypher 변환 담당이 만든다.
 
 `NO_DATA`는 Text2Cypher로 넘기지 않는다. 검색해도 찾을 수 없어서다. `blocks`는 비우고, `missing`에 없는 정보 이름을 담아 User1에게 바로 안내한다: "거주지 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요." 자격증은 곧 데이터에 추가될 예정이라, 추가되면 블록으로 옮긴다.
 
@@ -294,7 +298,9 @@
   "query_id": "q-0002",
   "mode": "continue",
   "previous_query_id": "q-0001",
-  "question": "그중에 PM만",
+  "masked_question": "그중에 PM만",
+  "previous_masked_question": "최근 3년 [고객사1] 프로젝트에서 k8s 쓴 사람 몇 명?",
+  "placeholders": {"[고객사1]": {"type": "Client", "codes": ["C0001"]}},
   "blocks": [ 7-1의 참여 블록에 "role": {"match": "any", "texts": ["PM"]} 추가 ],
   "answer_shape": {"type": "count"},
   "fallback": null
@@ -321,3 +327,6 @@
 | 연결선과 노드 이름 | 로컬 적재 기준 (`graph_load_standard.md`: `PARTICIPATED_IN`, `Skill`, `FOR_CLIENT`, `IN_PROGRAM`) | 확정 (2026-11-18) |
 | 데이터에 없는 정보 | `fallback: NO_DATA` + `missing`. Text2Cypher로 넘기지 않고 User1에게 안내 (6절) | 확정 (2026-11-17) |
 | 재질의 | 이전 조건과 합치는 일은 질문 분해(우리 쪽)에서 끝내고, 고친 결과 전체를 다시 보낸다. Cypher 변환은 새 질문과 똑같이 처리한다 | 확정 (2026-11-16) |
+| Text2Cypher 입력 | 가린 질문, 재질의면 이전 가린 질문, `placeholders`(코드는 늘 목록), `blocks`. 조건은 `blocks` 기준, 이전 질문은 맥락 참고용. 프롬프트는 Cypher 변환 담당이 만든다 (6절) | 확정 (2026-11-20), Cypher 변환 담당 합의 |
+| ORDER, COMPARE | 블록으로 넘긴다. ORDER는 `participation` 블록끼리, 앞 블록과 뒤 블록 모두 `negate`가 없을 때만이고 나머지는 `fallback: ORDER`. 기본 7종 템플릿이 끝날 때까지는 지금처럼 `fallback` | 합의 (2026-11-20), 적용 전 |
+| COMPARE 기준 | `days`는 `min_years`와 같은 기준 (겹친 기간은 한 번, 입사 전 이력 포함), `count`는 서로 다른 사내 프로젝트 수 (입사 전 이력 제외) | 합의 (2026-11-20), 적용 전 |
