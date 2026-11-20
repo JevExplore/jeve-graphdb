@@ -24,6 +24,10 @@ def lookup_key(text):
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).casefold())
 
 
+def kind_of(tag):
+    return SLOTS[PLACEHOLDER.fullmatch(tag)[1]]
+
+
 def client_key(text):
     for form in LEGAL_FORMS:
         text = text.replace(form, "")
@@ -44,6 +48,11 @@ def skeleton():
 
 def read(path):
     return json.loads((skeleton() / path).read_text(encoding="utf-8"))
+
+
+@cache
+def people():
+    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted((skeleton() / "raw").glob("*.json"))]
 
 
 def program_aliases(programs, projects, terms):
@@ -73,8 +82,7 @@ def name_index():
     terms |= {lookup_key(d["name"]) for d in read("master/domain.json")}
     index.update({("term", key): {} for key in terms})
 
-    for path in sorted((skeleton() / "raw").glob("*.json")):
-        person = json.loads(path.read_text(encoding="utf-8"))
+    for person in people():
         add("person", person["person_id"], [person["person_name"]], "name")
 
     clients = [(c["id"], c.get(f), f) for c in read("master/client.json") for f in ("name", "display_name", "abbr")]
@@ -128,7 +136,7 @@ def find_names(text):
 def mask(question, names=None):
     """가린 질문과 {자리표시: {"text", "codes"}}. 재질의는 이전 names를 넘겨 같은 대상에 같은 자리표시를 쓴다."""
     question, names = unicodedata.normalize("NFC", question), dict(names or {})
-    tags = {(SLOTS[PLACEHOLDER.fullmatch(tag)[1]], frozenset(n["codes"])): tag for tag, n in names.items()}
+    tags = {(kind_of(tag), frozenset(n["codes"])): tag for tag, n in names.items()}
     counts = Counter(kind for kind, _ in tags)
     masked, last = "", 0
     for start, end, kind, codes in find_names(question):
@@ -152,8 +160,9 @@ def leaked_names(text):
 
 def value_object(name):
     codes = sorted(name["codes"])
-    status = "confirmed" if len(codes) == 1 else "ask_user"
-    return {"text": name["text"], "codes": codes, "status": status, "method": name["codes"][codes[0]]}
+    method = name["codes"][codes[0]]
+    status = "confirmed" if len(codes) == 1 or method == "user" else "ask_user"
+    return {"text": name["text"], "codes": codes, "status": status, "method": method}
 
 
 def unmask(result, names):
@@ -174,7 +183,7 @@ def unmask(result, names):
             if kept := [restore(t) for t in texts if t not in names]:
                 block[kind] = {"match": value["match"], "texts": kept} if isinstance(value, dict) else kept[0]
         for tag in found:
-            kind, restored = SLOTS[PLACEHOLDER.fullmatch(tag)[1]], value_object(names[tag])
+            kind, restored = kind_of(tag), value_object(names[tag])
             if kind == "client":
                 block.setdefault("client", {"match": match}).setdefault("values", []).append(restored)
             elif kind in block:

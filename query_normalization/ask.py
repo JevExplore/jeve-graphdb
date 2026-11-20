@@ -1,0 +1,72 @@
+from functools import cache
+
+from query_normalization.masking import kind_of, people, read
+
+COUNTS = {2: "두 ", 3: "세 ", 4: "네 "}
+
+
+@cache
+def labels():
+    """코드 → 보기 이름. 사람은 이름 · 현재 팀 · 직무로 동명이인을 구분한다."""
+    found = {}
+    for p in people():
+        team = next((r["team_name"] for r in p["career_history"] if r["end_date"] == "현재"), None)
+        jobs = ", ".join(j["skillset"] for j in p["job_profile"])
+        found[p["person_id"]] = " · ".join(filter(None, [p["person_name"], team, jobs]))
+    found |= {c["id"]: c["display_name"] for c in read("master/client.json")}
+    found |= {e["id"]: e["name"] for path in ("program", "project_master") for e in read(f"master/{path}.json")}
+    return found
+
+
+def options(text, codes):
+    """그룹 이름이면 계열 전체를 맨 위에, 이름이 똑같은 회사는 "만"을 붙여 그다음에 둔다."""
+    if "prefix" not in codes.values():
+        return [{"label": labels()[c], "codes": [c]} for c in sorted(codes)]
+    exact = sorted(c for c, method in codes.items() if method != "prefix")
+    rest = sorted(c for c, method in codes.items() if method == "prefix")
+    return ([{"label": f"{text} 계열 전체 ({len(codes)}곳)", "codes": sorted(codes)}]
+            + [{"label": f"{labels()[c]}만", "codes": [c]} for c in exact]
+            + [{"label": labels()[c], "codes": [c]} for c in rest])
+
+
+def name_questions(names):
+    """후보가 여럿인 이름마다 묻는 말. {자리표시: 질문}, 보기의 codes가 비면 "없음"이다.
+    이름 바로 뒤에는 조사를 붙이지 않는다 (받침에 따라 달라져서)."""
+    asked = {}
+    for tag, name in names.items():
+        if (n := len(name["codes"])) < 2:
+            continue
+        kind, text = kind_of(tag), name["text"]
+        if kind == "person":
+            prompt = f"'{text}'님이 {COUNTS.get(n, n)}명 있어요. 누구인가요?"
+            none = "둘 다 아니에요" if n == 2 else "모두 아니에요"
+        elif kind == "client":
+            prompt, none = f"'{text}'에 맞는 회사를 골라 주세요.", "목록에 없는 회사예요"
+        else:
+            prompt, none = f"'{text}'에 맞는 것을 골라 주세요.", "목록에 없어요"
+        asked[tag] = {"id": f"q{len(asked) + 1}", "text": prompt, "multi": kind == "client",
+                      "options": [*options(text, name["codes"]), {"label": none, "codes": []}]}
+    return asked
+
+
+def end_message(kind, text):
+    if kind == "person":
+        return f"'{text}'님을 찾을 수 없어서 검색할 수 없어요. 이름을 확인해 주세요."
+    if kind == "client":
+        return f"고객사 목록에서 '{text}'에 맞는 회사를 찾지 못해 검색할 수 없어요."
+    return f"목록에서 '{text}'에 맞는 것을 찾지 못해 검색할 수 없어요."
+
+
+def apply_answers(names, asked, answers):
+    """고른 보기로 코드를 확정한다 (방법 user). (names, None), "없음"을 고르면 (None, 안내 문구)."""
+    names = dict(names)
+    for tag, question in asked.items():
+        picked = answers.get(question["id"], [])
+        valid = picked and (question["multi"] or len(picked) == 1)
+        if not valid or not all(0 <= i < len(question["options"]) for i in picked):
+            raise ValueError(f"{question['id']}의 답이 잘못됐다: {picked}")
+        chosen = [question["options"][i] for i in picked]
+        if any(not o["codes"] for o in chosen):
+            return None, end_message(kind_of(tag), names[tag]["text"])
+        names[tag] = {**names[tag], "codes": dict.fromkeys((c for o in chosen for c in o["codes"]), "user")}
+    return names, None
