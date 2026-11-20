@@ -42,3 +42,11 @@ def test_match_after_unmask():
         ("k8s", ["S0116"], "confirmed"), ("오라클", [], "pending")]
     assert block["role"] == {"match": "any", "values": [
         {"text": "PM", "codes": ["R0001"], "status": "confirmed", "method": "name"}]}
+
+
+def test_match_after_split():
+    _, names = mask("SOFA랑 KEPLA 둘 다 해본 PM")
+    result = {"blocks": [{"type": "participation", "negate": False, "role": {"match": "any", "texts": ["[사업1]", "[사업2]", "PM"]}}]}
+    blocks = match(unmask(result, names))["blocks"]
+    assert [b["program"]["codes"] for b in blocks] == [["B0011"], ["B0012"]]
+    assert [[v["codes"] for v in b["role"]["values"]] for b in blocks] == [[["R0001"]], [["R0001"]]]

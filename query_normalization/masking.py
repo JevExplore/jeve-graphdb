@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import re
@@ -180,6 +181,6 @@ def unmask(result, names):
                 extra.append((kind, restored))
             else:
                 block[kind] = restored
-        blocks += [block, *({**block, kind: restored} for kind, restored in extra)]
+        blocks += [block, *({**copy.deepcopy(block), kind: restored} for kind, restored in extra)]
     result["blocks"] = blocks
     return result

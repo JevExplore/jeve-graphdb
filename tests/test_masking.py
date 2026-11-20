@@ -99,14 +99,6 @@ def test_unmask_moves_placeholder_out_of_term_fields():
     assert block["program"]["codes"] == ["B0011"] and block["role"] == {"match": "any", "texts": ["PM"]}
 
 
-def test_unmask_keeps_every_placeholder_in_one_slot():
-    _, names = mask("SOFA랑 KEPLA 둘 다 해본 PM")
-    result = {"blocks": [{"type": "participation", "negate": False, "role": {"match": "any", "texts": ["[사업1]", "[사업2]", "PM"]}}]}
-    blocks = unmask(result, names)["blocks"]
-    assert [b["program"]["codes"] for b in blocks] == [["B0011"], ["B0012"]]
-    assert all(b["role"] == {"match": "any", "texts": ["PM"]} for b in blocks)
-
-
 def test_unmask_restores_placeholder_inside_text():
     masked, names = mask("입사 전에 LG전자 일 해 본 사람")
     result = {"blocks": [{"type": "pre_hire", "negate": False, "client": {"match": "any", "texts": ["[고객사1]전자"]}}]}
