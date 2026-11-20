@@ -110,9 +110,11 @@ OpenAI로 보낼 내용 전체(현재 질문, 재질의의 이전 질문과 이�
 
 | 종류 | 순서 (`method`) |
 |---|---|
-| 기술 | master 이름 (`master_name`) → 사전 별칭 (`dictionary`) → 하이픈·점·밑줄 무시 (`loose`, "MS_SQL") → 뒤 버전 떼기 (`version`, "PostgreSQL 16") |
-| 역할 | master 이름, 영문 이름, 한글 이름 → 사전 별칭 → 사전이 정할 수 없다고 한 표기(`no_answer`, 지금 0개)는 User1에게 → 역할 약어로 끝남 (`suffix`, "인프라 PL") |
-| 도메인 | master 이름 |
+| 기술 | master 이름 (`name`) → 사전 별칭 (`dictionary`) → 하이픈·점·밑줄 무시 (`loose`, "MS_SQL") → 뒤 버전 떼기 (`version`, "PostgreSQL 16") |
+| 역할 | master 이름, 영문 이름, 한글 이름 (일치한 칸 `name`, `full_name`, `ko_name`) → 사전 별칭 (`dictionary`) → 사전이 정할 수 없다고 한 표기(`no_answer`, 지금 0개)는 User1에게 → 역할 약어로 끝남 (`suffix`, "인프라 PL") |
+| 도메인 | master 이름 (`name`) |
+
+- 가리기에서 찾은 이름도 같은 이름을 쓴다. 고객사는 일치한 칸(`name`, `display_name`, `abbr`)이나 `dictionary`, 그룹명 앞부분은 `prefix`, 사람·사업·프로젝트 이름은 `name`, 사업 약칭("SOFA")은 `abbr`다.
 
 - 못 찾은 기술, 역할, 도메인은 `codes: []`, `status: pending`으로 두고 Sub 3에서 Jev가 master 후보 중에서 판정한다. 지금 평가 질문에서는 "오라클"(사전에 "오라클 DB"만 있음)과 "금융"(master는 제1금융, 제2금융)이 여기에 해당한다.
 - 가려지지 않고 남은 사람, 고객사, 사업, 프로젝트 표현("LG전자")은 `status: ask_user`다.

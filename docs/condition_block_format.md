@@ -69,7 +69,7 @@
 블록 안에서 코드로 바꿔야 하는 표현은 모두 이 모양이다. 질문 분해 출력에서는 `text` 문자열만 쓴다 (`"program": "SOFA"`). 질의 정규화가 이 모양으로 펼친다.
 
 ```json
-{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "master_name"}
+{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}
 ```
 
 | 칸 | 값 | 뜻 |
@@ -77,7 +77,7 @@
 | `text` | 문자열 | 질문에 나온 표현 그대로 |
 | `codes` | 코드 목록 | 확정된 코드. 역할 묶음("품질 담당")처럼 여러 코드로 펼쳐질 수 있어 목록이다 |
 | `status` | `pending` / `confirmed` / `ask_user` | 분해 직후는 `pending`. `ask_user`는 질의 정규화 안에서 User1에게 되묻는 중인 상태다. 다음 단계로 넘길 때는 모두 `confirmed` |
-| `method` | `master_name` / `dictionary` / `loose` / `version` / `suffix` / `jev` / `user` | 어떻게 확정했는지. jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
+| `method` | `name` / `full_name` / `ko_name` / `display_name` / `abbr` / `dictionary` / `loose` / `prefix` / `version` / `suffix` / `jev` / `user` | 어떻게 확정했는지. master에서 찾으면 일치한 칸 이름("SKT" → `abbr`), `prefix`는 그룹 이름 앞부분("SK")이다. jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
 
 ### 값 목록
 
@@ -269,7 +269,7 @@
 질의 정규화 뒤 (`texts`가 값 객체로 펼쳐진 칸만):
 
 ```json
-"client": {"match": "any", "values": [{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "master_name"}]},
+"client": {"match": "any", "values": [{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}]},
 "tech":   {"match": "all", "values": [{"text": "k8s", "codes": ["S0116"], "status": "confirmed", "method": "dictionary"}]}
 ```
 

@@ -13,27 +13,28 @@ def loose_key(text):
     return re.sub(r"[-._]", "", lookup_key(text))
 
 
-def unique_index(pairs, excluded=()):
-    """키 → 코드. 여러 코드로 가는 키와 제외 키는 뺀다 (팀 normalizer와 같다)."""
+def unique_index(entries, excluded=()):
+    """키 → (코드, 방법). 여러 코드로 가는 키와 제외 키는 뺀다 (팀 normalizer와 같다)."""
     index, ambiguous = {}, set(excluded)
-    for key, code in pairs:
-        if key and index.setdefault(key, code) != code:
+    for key, code, method in entries:
+        if key and index.setdefault(key, (code, method))[0] != code:
             ambiguous.add(key)
-    return {key: code for key, code in index.items() if key not in ambiguous}
+    return {key: hit for key, hit in index.items() if key not in ambiguous}
 
 
 @cache
 def indexes(kind):
-    names = [(e[f], e["id"]) for e in read(f"master/{kind}.json") for f in MASTER_FIELDS[kind] if e.get(f)]
-    found = {"master_name": unique_index((lookup_key(n), code) for n, code in names)}
+    """master 칸은 일치한 칸 이름(name, full_name, ko_name)을 방법으로 남긴다."""
+    names = [(e[f], e["id"], f) for e in read(f"master/{kind}.json") for f in MASTER_FIELDS[kind] if e.get(f)]
+    found = {"master": unique_index((lookup_key(n), code, f) for n, code, f in names)}
     if kind == "domain":
         return found
     dictionary = read(f"dictionary/{kind}.json")
     excluded = {lookup_key(t) for e in dictionary["entries"] for t in e.get("context_required") or []}
-    aliases = ((lookup_key(a), e["id"]) for e in dictionary["entries"] for a in e["aliases"])
+    aliases = ((lookup_key(a), e["id"], "dictionary") for e in dictionary["entries"] for a in e["aliases"])
     found["dictionary"] = unique_index(aliases, excluded)
     if kind == "tech":
-        found["loose"] = unique_index((loose_key(n), code) for n, code in names)
+        found["loose"] = unique_index((loose_key(n), code, "loose") for n, code, _ in names)
     if kind == "role":
         found["no_answer"] = {lookup_key(t) for t in dictionary["lookup"].get("no_answer") or []}
         abbrs = [(r["name"], r["id"]) for r in read("master/role.json") if r["name"].isascii() and r["name"].isupper()]
@@ -53,15 +54,14 @@ def role_suffix(text):
 def resolve(kind, text):
     """(코드, 방법). 못 찾으면 (None, None), 사전이 정할 수 없다고 한 표기는 (None, "no_answer")."""
     found, key = indexes(kind), lookup_key(text)
-    for method in ("master_name", "dictionary"):
-        if key in found.get(method, {}):
-            return found[method][key], method
+    if hit := found["master"].get(key) or found.get("dictionary", {}).get(key):
+        return hit
     if kind == "tech":
-        if code := found["loose"].get(loose_key(text)):
-            return code, "loose"
+        if hit := found["loose"].get(loose_key(text)):
+            return hit
         if (m := VERSION.match(unicodedata.normalize("NFKC", text).strip())) and (head := m["head"].strip()):
-            if code := found["master_name"].get(lookup_key(head)) or found["loose"].get(loose_key(head)):
-                return code, "version"
+            if hit := found["master"].get(lookup_key(head)) or found["loose"].get(loose_key(head)):
+                return hit[0], "version"
     if kind == "role":
         if key in found["no_answer"]:
             return None, "no_answer"

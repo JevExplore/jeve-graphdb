@@ -6,16 +6,17 @@ from scripts.eval_decompose import load_cases
 
 
 @pytest.mark.parametrize("kind, text, expected", [
-    ("tech", "Kafka", ("S0050", "master_name")),
+    ("tech", "Kafka", ("S0050", "name")),
     ("tech", "k8s", ("S0116", "dictionary")),
     ("tech", "쿠버네티스", ("S0116", "dictionary")),
     ("tech", "MS_SQL", ("S0069", "loose")),
     ("tech", "PostgreSQL 16", ("S0071", "version")),
     ("tech", "오라클", (None, None)),
-    ("role", "프로젝트관리자", ("R0001", "master_name")),
+    ("role", "프로젝트관리자", ("R0001", "ko_name")),
+    ("role", "Project Manager", ("R0001", "full_name")),
     ("role", "인프라 PL", ("R0003", "suffix")),
-    ("role", "DBA", ("R0015", "master_name")),
-    ("domain", "공공", ("D0006", "master_name")),
+    ("role", "DBA", ("R0015", "name")),
+    ("domain", "공공", ("D0006", "name")),
     ("domain", "금융", (None, None)),
 ])
 def test_resolve(kind, text, expected):
@@ -40,4 +41,4 @@ def test_match_after_unmask():
     assert [(v["text"], v["codes"], v["status"]) for v in block["tech"]["values"]] == [
         ("k8s", ["S0116"], "confirmed"), ("오라클", [], "pending")]
     assert block["role"] == {"match": "any", "values": [
-        {"text": "PM", "codes": ["R0001"], "status": "confirmed", "method": "master_name"}]}
+        {"text": "PM", "codes": ["R0001"], "status": "confirmed", "method": "name"}]}

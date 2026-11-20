@@ -74,22 +74,23 @@ def name_index():
 
     for path in sorted((skeleton() / "raw").glob("*.json")):
         person = json.loads(path.read_text(encoding="utf-8"))
-        add("person", person["person_id"], [person["person_name"]], "master_name")
+        add("person", person["person_id"], [person["person_name"]], "name")
 
-    clients = [(c["id"], [c["name"], c["display_name"], c.get("abbr")], "master_name") for c in read("master/client.json")]
-    clients += [(e["id"], e["aliases"], "dictionary") for e in read("dictionary/client.json")["entries"]]
-    for code, names, method in clients:
-        add("client", code, names, method, client_key)
-    for code, names, _ in clients:
-        prefixes = [m[0] for n in filter(None, names) if (m := GROUP_PREFIX.match(n)) and len(m[0]) < len(n)]
-        add("client", code, [p for p in prefixes if lookup_key(p) not in terms], "loose")
+    clients = [(c["id"], c.get(f), f) for c in read("master/client.json") for f in ("name", "display_name", "abbr")]
+    clients += [(e["id"], a, "dictionary") for e in read("dictionary/client.json")["entries"] for a in e["aliases"]]
+    for code, name, method in clients:
+        add("client", code, [name], method, client_key)
+    for code, name, _ in clients:
+        if name and (m := GROUP_PREFIX.match(name)) and len(m[0]) < len(name) and lookup_key(m[0]) not in terms:
+            add("client", code, [m[0]], "prefix")
 
     programs, projects = read("master/program.json"), read("master/project_master.json")
     aliases = program_aliases(programs, projects, terms)
     for program in programs:
-        add("program", program["id"], [program["name"], *aliases.get(program["id"], [])], "master_name")
+        add("program", program["id"], [program["name"]], "name")
+        add("program", program["id"], aliases.get(program["id"], []), "abbr")
     for project in projects:
-        add("project", project["id"], [project["name"]], "master_name")
+        add("project", project["id"], [project["name"]], "name")
     return dict(index)
 
 
