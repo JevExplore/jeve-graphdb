@@ -4,7 +4,7 @@ import pytest
 
 from query_normalization.decompose import SYSTEM_PROMPT
 from query_normalization.masking import leaked_names, mask, name_index, read, unmask
-from scripts.eval_decompose import load_cases, masked_request
+from scripts.eval_decompose import compare, hidden, load_cases, masked_request
 
 CASES = load_cases()
 
@@ -52,6 +52,15 @@ def test_longest_name_first():
 @pytest.mark.parametrize("case", CASES.values(), ids=lambda c: c["id"])
 def test_no_leak_in_request(case):
     masked_request(case, CASES.get(case.get("previous")))
+
+
+def test_eval_output_hides_names():
+    _, names = mask("이서연이랑 일한 사람")
+    base = {"mode": "new", "answer_shape": {"type": "find"}, "fallback": None}
+    problems = compare({**base, "blocks": [{"type": "worked_with", "person": "이서연"}]},
+                       {**base, "blocks": [{"type": "worked_with", "person": "김민수"}]})
+    shown = [hidden(p, names) for p in problems]
+    assert len(shown) == 1 and "[사람1]" in shown[0] and not leaked_names(shown[0])
 
 
 def test_system_prompt_has_no_names():

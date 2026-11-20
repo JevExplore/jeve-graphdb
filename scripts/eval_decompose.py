@@ -1,4 +1,5 @@
 import argparse
+import copy
 import json
 import time
 from collections import Counter
@@ -61,7 +62,13 @@ def masked_request(case, prev):
 def masked_call(case, prev, model, effort):
     question, previous, names = masked_request(case, prev)
     got, usage = decompose(question, previous, model, effort)
-    return question, as_texts(unmask(got, names)), usage
+    return question, got, names, usage
+
+
+def hidden(text, names):
+    """출력용. 이름은 이 질문의 자리표시로 가리고, 그래도 남으면 통째로 감춘다."""
+    masked = mask(text, names)[0]
+    return "(이름 남음, 표시 안 함)" if leaked_names(masked) else masked
 
 
 def fallback_key(fallback):
@@ -95,14 +102,16 @@ def main():
     results, started = [], time.time()
     for case in targets:
         t0 = time.time()
-        got, masked, tokens = None, None, Counter()
+        got, masked, names, tokens = None, None, {}, Counter()
         try:
-            masked, got, usage = masked_call(case, cases.get(case.get("previous")), args.model, args.effort)
+            masked, got, names, usage = masked_call(case, cases.get(case.get("previous")), args.model, args.effort)
             tokens.update(input=usage.input_tokens, cached=usage.input_tokens_details.cached_tokens,
                           output=usage.output_tokens, reasoning=usage.output_tokens_details.reasoning_tokens)
-            problems = compare(case["expected"], got)
+            problems = compare(case["expected"], as_texts(unmask(copy.deepcopy(got), names)))
         except (json.JSONDecodeError, OpenAIError, LeakError) as error:
             problems = [f"오류: {error}"]
+        problems = [hidden(p, names) for p in problems]
+        got = got and hidden(to_json(got), names)
         ok, seconds = not problems, time.time() - t0
         print(f"{'✅' if ok else '❌'} {case['id']} ({seconds:.1f}s) {masked or '(가리기 전 오류)'}", flush=True)
         print("".join(f"    - {p}\n" for p in problems), end="")
