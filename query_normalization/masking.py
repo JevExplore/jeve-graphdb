@@ -155,14 +155,15 @@ def value_object(name):
 
 
 def unmask(result, names):
-    """자리표시를 값 객체로 되돌린다. 모델이 다른 칸에 넣었으면 종류에 맞는 칸으로 옮긴다.
-    글자 중간에 낀 자리표시("[고객사1]전자")는 원래 글자로만 되돌린다."""
+    """자리표시를 값 객체로 되돌린다. 모델이 다른 칸에 넣었으면 종류에 맞는 칸으로 옮기고,
+    그 칸이 이미 차 있으면 같은 블록을 하나 더 만든다. 글자 중간에 낀 자리표시("[고객사1]전자")는 원래 글자로만 되돌린다."""
     def restore(text):
         return PLACEHOLDER.sub(lambda m: names[m[0]]["text"] if m[0] in names else m[0], text)
 
+    blocks = []
     for block in result["blocks"]:
         match = block.get("client", {}).get("match", "any")
-        found = []
+        found, extra = [], []
         for kind in FIELDS:
             if (value := block.pop(kind, None)) is None:
                 continue
@@ -174,6 +175,10 @@ def unmask(result, names):
             kind, restored = SLOTS[PLACEHOLDER.fullmatch(tag)[1]], value_object(names[tag])
             if kind == "client":
                 block.setdefault("client", {"match": match}).setdefault("values", []).append(restored)
+            elif kind in block:
+                extra.append((kind, restored))
             else:
                 block[kind] = restored
+        blocks += [block, *({**block, kind: restored} for kind, restored in extra)]
+    result["blocks"] = blocks
     return result
