@@ -1,3 +1,5 @@
+import unicodedata
+
 import pytest
 
 from query_normalization.decompose import SYSTEM_PROMPT
@@ -30,6 +32,11 @@ def test_program_aliases():
 ])
 def test_mask(question, masked, names):
     assert masked_names(question) == (masked, names)
+
+
+def test_decomposed_hangul():
+    question = unicodedata.normalize("NFD", "이서연이랑 일한 사람")
+    assert mask(question)[0] == "[사람1]이랑 일한 사람" and leaked_names(question)
 
 
 def test_group_name_asks():

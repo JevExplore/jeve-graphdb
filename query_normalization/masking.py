@@ -125,7 +125,7 @@ def find_names(text):
 
 def mask(question, names=None):
     """가린 질문과 {자리표시: {"text", "codes"}}. 재질의는 이전 names를 넘겨 같은 대상에 같은 자리표시를 쓴다."""
-    names = dict(names or {})
+    question, names = unicodedata.normalize("NFC", question), dict(names or {})
     tags = {(SLOTS[PLACEHOLDER.fullmatch(tag)[1]], frozenset(n["codes"])): tag for tag, n in names.items()}
     counts = Counter(kind for kind, _ in tags)
     masked, last = "", 0
@@ -144,6 +144,7 @@ def mask(question, names=None):
 
 def leaked_names(text):
     """가리기와 같은 규칙으로 찾은 이름의 조회 키. 기술·역할·도메인 구간은 뺀다."""
+    text = unicodedata.normalize("NFC", text)
     return sorted({lookup_key(text[start:end]) for start, end, kind, _ in find_names(text) if kind != "term"})
 
 
