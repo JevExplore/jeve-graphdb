@@ -1,7 +1,7 @@
 # 조건 블록 JSON 형식
 
 - 작성일: 2026-11-16, 수정: 2026-11-18
-- 상태: 합의 완료 (2026-11-16). 8절 결정 확정. 숙련도 기준과 fallback 전달 방식(Text2Cypher로 바로 보내기, 확정 코드 붙이기)은 팀 확인 대기
+- 상태: 합의 완료 (2026-11-16). 8절 결정 확정. fallback 처리는 Text2Cypher 담당과 협의 중
 - 관련 이슈: #2 (자연어 질문을 조건 블록으로 분해), 부모 #1
 - 흐름: User1 질문 → **질문 분해** (LLM) → **질의 정규화** (코드 매칭) → Cypher 변환
 
@@ -69,7 +69,7 @@
 블록 안에서 코드로 바꿔야 하는 표현은 모두 이 모양이다. 질문 분해 출력에서는 `text` 문자열만 쓴다 (`"program": "SOFA"`). 질의 정규화가 이 모양으로 펼친다.
 
 ```json
-{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "master_name"}
+{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}
 ```
 
 | 칸 | 값 | 뜻 |
@@ -77,7 +77,7 @@
 | `text` | 문자열 | 질문에 나온 표현 그대로 |
 | `codes` | 코드 목록 | 확정된 코드. 역할 묶음("품질 담당")처럼 여러 코드로 펼쳐질 수 있어 목록이다 |
 | `status` | `pending` / `confirmed` / `ask_user` | 분해 직후는 `pending`. `ask_user`는 질의 정규화 안에서 User1에게 되묻는 중인 상태다. 다음 단계로 넘길 때는 모두 `confirmed` |
-| `method` | `master_name` / `dictionary` / `loose` / `version` / `suffix` / `jev` / `user` | 어떻게 확정했는지. jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
+| `method` | `name` / `full_name` / `ko_name` / `display_name` / `abbr` / `dictionary` / `loose` / `prefix` / `version` / `suffix` / `jev` / `user` | 어떻게 확정했는지. master에서 찾으면 일치한 칸 이름("SKT" → `abbr`), `prefix`는 우리 쪽에만 있는 그룹 이름 앞부분("SK")이다. 나머지는 jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
 
 ### 값 목록
 
@@ -269,7 +269,7 @@
 질의 정규화 뒤 (`texts`가 값 객체로 펼쳐진 칸만):
 
 ```json
-"client": {"match": "any", "values": [{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "master_name"}]},
+"client": {"match": "any", "values": [{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}]},
 "tech":   {"match": "all", "values": [{"text": "k8s", "codes": ["S0116"], "status": "confirmed", "method": "dictionary"}]}
 ```
 
@@ -312,7 +312,7 @@
 | 블록 안 = 같은 이력 선, 블록끼리 = 같은 사람 | 1절 그대로 | 확정 (2026-11-16) |
 | 되묻기 | 질의 정규화 안에서 User1에게 되묻고 확정까지 끝낸다. Cypher 변환은 `confirmed` 값만 받는다 (1절 5) | 확정 (2026-11-16) |
 | 기간 겹침 기준 | 하루라도 겹치면 맞음 | 확정 (2026-11-16) |
-| "잘하는"의 숙련도 기준 | `중` 이상 (3개 이상, 보유 선의 41%). `상`만(7개 이상, 8%)이면 결과가 0명인 질문이 늘 수 있다 | 확정 (2026-11-16), **팀 확인용 공유**: 말을 등급으로 바꾸는 건 우리 쪽 해석이고 결과 차이가 크다 (41% vs 8%) |
+| "잘하는"의 숙련도 기준 | `중` 이상 (3개 이상, 보유 선의 41%). `상`만(7개 이상, 8%)이면 결과가 0명인 질문이 늘 수 있다 | 확정 (2026-11-16), 팀 확인 (2026-11-19, 우선 적용) |
 | "조금 해 본", "경험 적은"의 기준 | `하`만 (`max_proficiency: 하`, 0~2개) | 확정 (2026-11-16), **팀 확인용 공유** |
 | `fallback`일 때 `blocks` | 알아낸 만큼 채움. 질의 정규화로 확정한 코드를 Text2Cypher가 그대로 쓰고, 블록에 못 담은 조건(순서 등)만 만든다. 코드 확정과 되묻기는 질의 정규화에서 끝낸 뒤 넘긴다 | 확정 (2026-11-16), Cypher 변환 담당 확인 완료 |
 | 칸 이름 | 영어 snake_case (normalized 데이터, 그래프 속성, jeve-jev 코드와 같은 모양) | 확정 (2026-11-16) |

@@ -1,0 +1,186 @@
+import copy
+import json
+import os
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from functools import cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+TAGS = {"person": "사람", "client": "고객사", "program": "사업", "project": "프로젝트"}
+FIELDS = [*TAGS, "tech", "role", "domain"]
+PRIORITY = ["term", *TAGS]
+SLOTS = {tag: kind for kind, tag in TAGS.items()}
+PLACEHOLDER = re.compile(rf"\[({'|'.join(SLOTS)})\d+\]")
+LEGAL_FORMS = ("주식회사", "유한회사", "(주)", "(유)", "(사)", "(학)")
+PROGRAM_ALIAS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
+GROUP_PREFIX = re.compile(r"[A-Za-z]{2,}(?![A-Za-z0-9])")
+
+
+def lookup_key(text):
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).casefold())
+
+
+def client_key(text):
+    for form in LEGAL_FORMS:
+        text = text.replace(form, "")
+    return lookup_key(text)
+
+
+def is_latin(char):
+    return char.isascii() and char.isalnum()
+
+
+@cache
+def skeleton():
+    load_dotenv(ROOT / ".env")
+    if not (path := os.environ.get("SKELETON_DIR")):
+        raise RuntimeError(".env에 SKELETON_DIR(팀 공유 데이터의 skeleton 폴더 경로)을 설정하세요")
+    return Path(path)
+
+
+def read(path):
+    return json.loads((skeleton() / path).read_text(encoding="utf-8"))
+
+
+def program_aliases(programs, projects, terms):
+    """사업 이름 속 영문 단어 중 다른 사업과 그 사업 밖 프로젝트 이름에 없는 것."""
+    project_names = {p["id"]: p["name"] for p in projects}
+    aliases = {}
+    for program in programs:
+        outside = [p["name"] for p in programs if p is not program]
+        outside += [name for pid, name in project_names.items() if pid not in program["project_ids"]]
+        for word in PROGRAM_ALIAS.findall(program["name"]):
+            if lookup_key(word) not in terms and not any(word in name for name in outside):
+                aliases.setdefault(program["id"], []).append(word)
+    return aliases
+
+
+@cache
+def name_index():
+    """(종류, 조회 키) → {코드: 방법}. 먼저 넣은 방법이 남는다. term(기술·역할·도메인)은 가리지 않는 보호 구간이다."""
+    index = defaultdict(dict)
+
+    def add(kind, code, names, method, key=lookup_key):
+        for name in filter(None, names):
+            index[kind, key(name)].setdefault(code, method)
+
+    terms = {lookup_key(n) for kind in ("tech", "role") for e in read(f"dictionary/{kind}.json")["entries"]
+             for n in [e["name"], *e["aliases"]]}
+    terms |= {lookup_key(d["name"]) for d in read("master/domain.json")}
+    index.update({("term", key): {} for key in terms})
+
+    for path in sorted((skeleton() / "raw").glob("*.json")):
+        person = json.loads(path.read_text(encoding="utf-8"))
+        add("person", person["person_id"], [person["person_name"]], "name")
+
+    clients = [(c["id"], c.get(f), f) for c in read("master/client.json") for f in ("name", "display_name", "abbr")]
+    clients += [(e["id"], a, "dictionary") for e in read("dictionary/client.json")["entries"] for a in e["aliases"]]
+    for code, name, method in clients:
+        add("client", code, [name], method, client_key)
+    for code, name, _ in clients:
+        if name and (m := GROUP_PREFIX.match(name)) and len(m[0]) < len(name) and lookup_key(m[0]) not in terms:
+            add("client", code, [m[0]], "prefix")
+
+    programs, projects = read("master/program.json"), read("master/project_master.json")
+    aliases = program_aliases(programs, projects, terms)
+    for program in programs:
+        add("program", program["id"], [program["name"]], "name")
+        add("program", program["id"], aliases.get(program["id"], []), "abbr")
+    for project in projects:
+        add("project", project["id"], [project["name"]], "name")
+    return dict(index)
+
+
+def bounded(text, start, end):
+    left = start == 0 or not (is_latin(text[start - 1]) and is_latin(text[start]))
+    right = end == len(text) or not (is_latin(text[end - 1]) and is_latin(text[end]))
+    return left and right
+
+
+def find_names(text):
+    """긴 이름부터, 겹치지 않게 (시작, 끝, 종류, {코드: 방법})."""
+    flat, origin = "", []
+    for i, char in enumerate(text):
+        piece = lookup_key(char)
+        flat += piece
+        origin += [i] * len(piece)
+
+    found = []
+    for (kind, key), codes in name_index().items():
+        at = flat.find(key)
+        while at != -1:
+            start, end = origin[at], origin[at + len(key) - 1] + 1
+            if bounded(text, start, end):
+                found.append((start, end, kind, codes))
+            at = flat.find(key, at + 1)
+
+    chosen = []
+    for span in sorted(found, key=lambda s: (s[0] - s[1], PRIORITY.index(s[2]))):
+        if all(span[1] <= c[0] or c[1] <= span[0] for c in chosen):
+            chosen.append(span)
+    return sorted(chosen)
+
+
+def mask(question, names=None):
+    """가린 질문과 {자리표시: {"text", "codes"}}. 재질의는 이전 names를 넘겨 같은 대상에 같은 자리표시를 쓴다."""
+    question, names = unicodedata.normalize("NFC", question), dict(names or {})
+    tags = {(SLOTS[PLACEHOLDER.fullmatch(tag)[1]], frozenset(n["codes"])): tag for tag, n in names.items()}
+    counts = Counter(kind for kind, _ in tags)
+    masked, last = "", 0
+    for start, end, kind, codes in find_names(question):
+        if kind == "term":
+            continue
+        identity = (kind, frozenset(codes))
+        if identity not in tags:
+            counts[kind] += 1
+            tags[identity] = f"[{TAGS[kind]}{counts[kind]}]"
+            names[tags[identity]] = {"text": question[start:end], "codes": codes}
+        masked += question[last:start] + tags[identity]
+        last = end
+    return masked + question[last:], names
+
+
+def leaked_names(text):
+    """가리기와 같은 규칙으로 찾은 이름의 조회 키. 기술·역할·도메인 구간은 뺀다."""
+    text = unicodedata.normalize("NFC", text)
+    return sorted({lookup_key(text[start:end]) for start, end, kind, _ in find_names(text) if kind != "term"})
+
+
+def value_object(name):
+    codes = sorted(name["codes"])
+    status = "confirmed" if len(codes) == 1 else "ask_user"
+    return {"text": name["text"], "codes": codes, "status": status, "method": name["codes"][codes[0]]}
+
+
+def unmask(result, names):
+    """자리표시를 값 객체로 되돌린다. 모델이 다른 칸에 넣었으면 종류에 맞는 칸으로 옮기고,
+    그 칸이 이미 차 있으면 같은 블록을 하나 더 만든다. 글자 중간에 낀 자리표시("[고객사1]전자")는 원래 글자로만 되돌린다."""
+    def restore(text):
+        return PLACEHOLDER.sub(lambda m: names[m[0]]["text"] if m[0] in names else m[0], text)
+
+    blocks = []
+    for block in result["blocks"]:
+        match = block.get("client", {}).get("match", "any")
+        found, extra = [], []
+        for kind in FIELDS:
+            if (value := block.pop(kind, None)) is None:
+                continue
+            texts = [t.strip() for t in (value["texts"] if isinstance(value, dict) else [value])]
+            found += [t for t in texts if t in names]
+            if kept := [restore(t) for t in texts if t not in names]:
+                block[kind] = {"match": value["match"], "texts": kept} if isinstance(value, dict) else kept[0]
+        for tag in found:
+            kind, restored = SLOTS[PLACEHOLDER.fullmatch(tag)[1]], value_object(names[tag])
+            if kind == "client":
+                block.setdefault("client", {"match": match}).setdefault("values", []).append(restored)
+            elif kind in block:
+                extra.append((kind, restored))
+            else:
+                block[kind] = restored
+        blocks += [block, *({**copy.deepcopy(block), kind: restored} for kind, restored in extra)]
+    result["blocks"] = blocks
+    return result
