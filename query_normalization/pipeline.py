@@ -14,23 +14,29 @@ SESSIONS = {}
 def ask(question, previous_id=None):
     """새 질문. 재질의면 이전 ready의 session을 previous_id로 넘긴다. 결과는 ask, end, ready 중 하나다."""
     prior = SESSIONS.get(previous_id, {})
-    if previous_id and "decomposed" not in prior:
-        raise ValueError(f"{previous_id}는 결과가 나온 검색이 아니다")
+    if previous_id and not prior:
+        raise ValueError(f"{previous_id}는 없거나 만료된 검색이다")
+    if prior and "decomposed" not in prior:
+        raise ValueError(f"{previous_id}는 아직 결과가 나오지 않은 검색이다")
     masked, names = mask(question, prior.get("names"))
     sid = str(uuid.uuid4())
     SESSIONS[sid] = {"masked": masked, "names": names, "previous_id": previous_id, "asked": None}
-    return proceed(sid)
+    try:
+        return proceed(sid)
+    except Exception:
+        SESSIONS.pop(sid, None)
+        raise
 
 
 def reply(sid, answers):
-    """되묻기 답 ({"q1": [0]})을 반영하고 이어서 처리한다."""
+    """되묻기 답 ({"q1": [0]})을 반영하고 이어서 처리한다. 분해나 Jev가 실패하면 같은 답으로 다시 부를 수 있다."""
     session = SESSIONS[sid]
     if not session["asked"]:
         raise ValueError(f"{sid}에는 답할 질문이 없다")
     names, message = apply_answers(session["names"], session["asked"], answers)
     if message:
         return end(sid, message)
-    session.update(names=names, asked=None)
+    session["names"] = names
     return proceed(sid)
 
 
@@ -57,14 +63,14 @@ def proceed(sid):
             return end(sid, GUARD_MESSAGE)
         answers = jev.ask(state, questions)
         for qid, (_, value) in zip(questions, pending):
-            if code := jev.decided(answers[qid]):
+            if code := jev.decided(answers.get(qid, {})):
                 value.update(codes=[code], status="confirmed", method="jev")
     # 되묻기 B가 붙기 전까지 확정 못 한 값은 안내하고 끝낸다
     if hit := next(unresolved(result), None):
         kind, value = hit
         return end(sid, end_message(kind, value["text"]))
 
-    session["decomposed"] = decomposed
+    session.update(decomposed=decomposed, asked=None)
     prior = prior if result["mode"] == "continue" else {}
     used = session["masked"] + prior.get("masked", "") + to_json(decomposed)
     return {"status": "ready", "session": sid, "result": {

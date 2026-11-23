@@ -89,8 +89,10 @@ def test_placeholders_only_in_use(model):
 
 def test_previous_must_be_ready(model):
     first = pipeline.ask("김민수님이랑 일한 사람")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="아직 결과가"):
         pipeline.ask("그중에 PL만", previous_id=first["session"])
+    with pytest.raises(ValueError, match="없거나 만료된"):
+        pipeline.ask("그중에 PL만", previous_id="없는-id")
 
 
 def test_none_answer_ends(model):
@@ -131,17 +133,37 @@ def test_jev_guard(model):
     assert pipeline.ask("SKT 프로젝트에서 클라우드 쓴 사람")["message"] == pipeline.GUARD_MESSAGE
 
 
-def test_jev_failure_is_not_ready(model, monkeypatch):
+def test_failed_ask_leaves_no_session(model, monkeypatch):
     _, outputs = model
     outputs.append(output(ORACLE))
+
     def fail(*_):
         raise RuntimeError("Jev 요청 실패")
 
     monkeypatch.setattr(jev, "ask", fail)
+    before = set(pipeline.SESSIONS)
     with pytest.raises(RuntimeError):
         pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")
+    assert set(pipeline.SESSIONS) == before
+
+
+def test_reply_retry_after_failure(model):
+    _, outputs = model
+    first = pipeline.ask("김민수님이랑 일한 사람")
+    with pytest.raises(IndexError):
+        pipeline.reply(first["session"], {"q1": [1]})
+    outputs.append(output({"type": "worked_with", "person": "[사람1]"}))
+    ready = pipeline.reply(first["session"], {"q1": [1]})
+    assert ready["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": ["V0074"]}}
     with pytest.raises(ValueError):
-        pipeline.ask("그중에 PL만", previous_id=list(pipeline.SESSIONS)[-1])
+        pipeline.reply(first["session"], {"q1": [1]})
+
+
+def test_jev_missing_answer_ends(model, monkeypatch):
+    _, outputs = model
+    outputs.append(output(ORACLE))
+    monkeypatch.setattr(jev, "ask", lambda *_: {})
+    assert pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")["message"].startswith("'오라클'에 맞는 항목이")
 
 
 def test_guard_stops_before_sending(model, monkeypatch):
