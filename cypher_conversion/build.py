@@ -56,10 +56,20 @@ SPAN = f"[r.start, {END}]"
 HAS_START = "r.start IS NOT NULL"
 
 
+def months(years):
+    """연수를 개월 수로 (반올림). 1.5년 = 18개월."""
+    return round(years * 12)
+
+
+def ago(years, params):
+    """오늘에서 N년 전 (달력 기준, 소수 연수는 개월로)."""
+    return f"date() - duration({{months: {params.add(months(years))}}})"
+
+
 def period_conditions(period, params):
     """이력 선 r의 기간이 주어진 기간과 하루라도 겹치는지 (2026-11-16 결정)."""
     if period["kind"] == "recent_years":
-        return [f"{END} >= date() - duration({{years: {params.add(period['value'])}}})"]
+        return [f"{END} >= {ago(period['value'], params)}"]
     out = []
     if period.get("from"):
         out.append(f"{END} >= date({params.add(period['from'])})")
@@ -142,18 +152,23 @@ def participation(block, params):
     exists = f"EXISTS {{ MATCH {IN_HOUSE}{where(in_house)} }}"
     out = [exists]
 
-    if block.get("min_count") is not None:
-        # 프로젝트 수: 사내 프로젝트 + 입사 전 이력 줄 (입사 전은 코드가 없지만 한 줄이 프로젝트 하나, 2026-11-23 합의)
-        count = project_count(in_house, pre_hire_conditions(block, params))
-        out.append(f"{count} >= {params.add(block['min_count'])}")
+    counted = block.get("min_count") is not None
+    timed = block.get("min_years") is not None or block.get("max_years") is not None
+    pre = pre_hire_conditions(block, params) if counted or timed else None
 
-    if block.get("min_years") is not None or block.get("max_years") is not None:
-        # 기간 합: 겹친 기간은 한 번만, 입사 전 이력 포함, 1년 = 365일 (4-1, 2026-11-16 결정)
-        days = merged_days(f"({intervals_expr(in_house, pre_hire_conditions(block, params))})")
+    if counted:
+        # 프로젝트 수: 사내 프로젝트 + 입사 전 이력 줄 (입사 전은 코드가 없지만 한 줄이 프로젝트 하나, 2026-11-23 합의)
+        out.append(f"{project_count(in_house, pre)} >= {params.add(block['min_count'])}")
+
+    if timed:
+        # 기간 합: 겹친 기간은 한 번만, 입사 전 이력 포함, 1년 = 365일 (4-1, 2026-11-16 결정). 한 번만 계산해 d로 비교한다
+        limits = []
         if block.get("min_years") is not None:
-            out.append(f"{days} >= {params.add(block['min_years'] * DAYS_PER_YEAR)}")
+            limits.append(f"d >= {params.add(block['min_years'] * DAYS_PER_YEAR)}")
         if block.get("max_years") is not None:
-            out.append(f"{days} <= {params.add(block['max_years'] * DAYS_PER_YEAR)}")
+            limits.append(f"d <= {params.add(block['max_years'] * DAYS_PER_YEAR)}")
+        days = merged_days(f"({intervals_expr(in_house, pre)})")
+        out.append(f"all(d IN [{days}] WHERE {' AND '.join(limits)})")
     return " AND ".join(out)
 
 
@@ -201,9 +216,11 @@ def worked_with(block, params):
 
 
 def program_all_stages(block, params):
-    """사업에 속한 프로젝트 중 이 사람이 빠진 것이 하나도 없다."""
+    """사업에 속한 프로젝트 중 이 사람이 빠진 것이 하나도 없다. 프로젝트가 하나도 없는 사업에는 아무도 맞지 않는다."""
+    staged = "EXISTS { MATCH (:Project)-[:IN_PROGRAM]->(g) }"
     missing = "EXISTS { MATCH (pj:Project)-[:IN_PROGRAM]->(g) WHERE NOT (p)-[:PARTICIPATED_IN]->(pj) }"
-    return f"EXISTS {{ MATCH (g:Program) WHERE g.id IN {params.add(codes(block['program']))} AND NOT {missing} }}"
+    return (f"EXISTS {{ MATCH (g:Program) WHERE g.id IN {params.add(codes(block['program']))} "
+            f"AND {staged} AND NOT {missing} }}")
 
 
 def pre_hire(block, params):
@@ -225,21 +242,22 @@ def hire_period(block, params):
     """입사일(hire) 또는 경력 시작일(career). N년 이상 = 그 날짜가 오늘에서 N년 전이거나 그 전.
 
     날짜가 없는 사람은 조건에 맞지 않는 것으로 본다. NOT이면 ("연차 20년 넘는 사람 제외") 남는다.
+    연수는 달력 기준이고 소수면 개월로 바꾼다 (1.5년 = 18개월). 경력 기간 합(1년 = 365일)과는 다른 기준이다.
     """
     day = HIRE_BASIS[block.get("basis") or "hire"]
     out = [f"{day} IS NOT NULL"]
     period = block.get("period")
     if period and period["kind"] == "recent_years":
-        out.append(f"{day} >= date() - duration({{years: {params.add(period['value'])}}})")
+        out.append(f"{day} >= {ago(period['value'], params)}")
     elif period:
         if period.get("from"):
             out.append(f"{day} >= date({params.add(period['from'])})")
         if period.get("to"):
             out.append(f"{day} <= date({params.add(period['to'])})")
     if block.get("min_years") is not None:
-        out.append(f"{day} <= date() - duration({{years: {params.add(block['min_years'])}}})")
+        out.append(f"{day} <= {ago(block['min_years'], params)}")
     if block.get("max_years") is not None:
-        out.append(f"{day} >= date() - duration({{years: {params.add(block['max_years'])}}})")
+        out.append(f"{day} >= {ago(block['max_years'], params)}")
     return " AND ".join(out)
 
 
@@ -265,20 +283,107 @@ FIELDS = {
     "hire_period": {"basis", "period", "min_years", "max_years"},
 }
 COMMON_FIELDS = {"type", "negate"}
+REQUIRED = {"worked_with": {"person"}, "program_all_stages": {"program"}, "person": {"person"}}
+
+ONE_VALUE = {"project", "program", "person"}           # 값 객체 하나
+VALUE_LIST = {"client", "domain", "role", "tech"}      # {"match", "values"}
+NUMBERS = {"min_count", "min_years", "max_years", "min_project_count", "max_project_count", "min_shared_projects"}
+CHOICES = {"min_proficiency": set(PROFICIENCY_RANK), "max_proficiency": set(PROFICIENCY_RANK), "basis": set(HIRE_BASIS)}
+PERIOD_KINDS = {"recent_years", "range"}
+
+
+def one_of(x, options):
+    return isinstance(x, str) and x in options
+
+
+def is_number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def check_value(name, value):
+    if not isinstance(value, dict):
+        raise ValueError(f"{name}의 값 모양이 아니다: {value!r}")
+    codes(value)
+
+
+def check_period(period):
+    if not isinstance(period, dict) or not one_of(period.get("kind"), PERIOD_KINDS):
+        raise ValueError(f"기간 kind는 {sorted(PERIOD_KINDS)} 중 하나여야 한다: {period!r}")
+    if period["kind"] == "recent_years" and not (is_number(period.get("value")) and period["value"] > 0):
+        raise ValueError(f"recent_years의 value는 0보다 큰 수여야 한다: {period!r}")
+    for key in ("from", "to"):
+        if period.get(key) is not None and not isinstance(period[key], str):
+            raise ValueError(f"기간 {key}는 날짜 문자열이어야 한다: {period!r}")
+
+
+def check_block(block):
+    """블록 모양 검사. 잘못된 블록은 조건이 빠지거나 KeyError로 새지 않게 ValueError로 멈춘다."""
+    if not isinstance(block, dict) or "type" not in block:
+        raise ValueError(f"블록 종류(type)가 없다: {block!r}")
+    kind = block["type"]
+    if not one_of(kind, BLOCKS):
+        raise ValueError(f"모르는 블록 종류: {kind!r}")
+    unknown = set(block) - COMMON_FIELDS - FIELDS[kind]
+    if unknown:
+        raise ValueError(f"{kind} 블록에 모르는 칸: {sorted(unknown)}")
+    missing = {f for f in REQUIRED.get(kind, ()) if not block.get(f)}
+    if missing:
+        raise ValueError(f"{kind} 블록에 꼭 있어야 하는 칸이 없다: {sorted(missing)}")
+    for name, field in block.items():
+        if field is None or name in COMMON_FIELDS:
+            continue
+        if name in ONE_VALUE:
+            check_value(name, field)
+        elif name in VALUE_LIST:
+            if (not isinstance(field, dict) or not one_of(field.get("match", "any"), ("any", "all"))
+                    or not isinstance(field.get("values"), list) or not field["values"]):
+                raise ValueError(f"{name}은 match(any/all)와 값이 하나 이상인 values가 있어야 한다: {field!r}")
+            for value in field["values"]:
+                check_value(name, value)
+        elif name in NUMBERS:
+            if not is_number(field) or field < 0:
+                raise ValueError(f"{name}은 0 이상의 수여야 한다: {field!r}")
+        elif name in CHOICES:
+            if not one_of(field, CHOICES[name]):
+                raise ValueError(f"{name}은 {sorted(CHOICES[name])} 중 하나여야 한다: {field!r}")
+        elif name == "period":
+            check_period(field)
+
+
+def check_shape(query):
+    shape = query.get("answer_shape")
+    if not isinstance(shape, dict) or not one_of(shape.get("type"), SHAPES):
+        raise ValueError(f"모르는 결과 형태: {shape!r}")
+    kind = shape["type"]
+    if kind == "group_count" and not one_of(shape.get("by"), GROUP_KEYS):
+        raise ValueError(f"group_count의 by는 {sorted(GROUP_KEYS)} 중 하나여야 한다: {shape.get('by')!r}")
+    if kind == "top_n":
+        n = shape.get("n")
+        if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+            raise ValueError(f"top_n의 n은 1 이상의 정수여야 한다: {n!r}")
+        if shape.get("by") is not None and not one_of(shape["by"], MEASURES):
+            raise ValueError(f"top_n의 by는 {MEASURES} 중 하나여야 한다: {shape['by']!r}")
+    if kind == "aggregate" and (shape.get("field") != "days" or not one_of(shape.get("func"), AGGREGATES)):
+        raise ValueError(f"모르는 계산: {shape}")
+
+
+def check_query(query):
+    if not isinstance(query, dict):
+        raise ValueError(f"조건 블록 결과가 아니다: {query!r}")
+    if query.get("fallback"):
+        raise ValueError(f"fallback 질문은 Text2Cypher로 처리한다: {query['fallback']}")
+    if not isinstance(query.get("blocks"), list):
+        raise ValueError(f"blocks 목록이 없다: {query.get('blocks')!r}")
+    for b in query["blocks"]:
+        check_block(b)
+    check_shape(query)
 
 
 # ---------------------------------------------------------------- 조합과 결과 형태
 
 def block_condition(block, params):
-    if "type" not in block:
-        raise ValueError(f"블록 종류(type)가 없다: {block}")
-    build = BLOCKS.get(block["type"])
-    if build is None:
-        raise NotImplementedError(f"아직 만들지 않은 블록: {block['type']}")
-    unknown = set(block) - COMMON_FIELDS - FIELDS[block["type"]]
-    if unknown:
-        raise ValueError(f"{block['type']} 블록에 모르는 칸: {sorted(unknown)}")
-    condition = build(block, params)
+    check_block(block)
+    condition = BLOCKS[block["type"]](block, params)
     return f"NOT ({condition})" if block.get("negate") else f"({condition})"
 
 
@@ -322,6 +427,8 @@ def intervals_expr(in_house, pre):
     return out
 
 
+MEASURES = ("project_count", "days", "shared_project_count")
+
 LATEST = "reduce(m = null, x IN iv | CASE WHEN m IS NULL OR x[1] > m THEN x[1] ELSE m END)"
 
 
@@ -362,20 +469,17 @@ def group_count(query, params):
     기준 블록이 그 칸을 조건으로 가졌으면 ("Java나 Python 쓴 사람 기술별") 그 값들만 보여 준다.
     """
     by = query["answer_shape"]["by"]
-    if by not in GROUP_KEYS:
-        raise ValueError(f"모르는 묶음 기준: {by}")
     in_key, pre_key, label = GROUP_KEYS[by]
     b = anchor(query)
+    if b is not None and b["type"] == "has_skill" and by == "tech":
+        # 기술 보유 기준을 기술별로: 보유 선 조건(숙련도 등)에 맞는 그 기술들
+        lines = [f"MATCH (p)-[h:HAS_SKILL]->(s:Skill) WHERE {skill_edge_conditions(b, params, 's.id IN ' + params.add(tech_codes(b)))}",
+                 "WITH p, s.id AS key"]
+        return lines + group_tail(label)
+    # top_n, aggregate와 같은 이력 줄 (참여 기준이면 그 조건, 기술 보유 기준이면 그 기술을 쓴 이력)
+    in_house, pre = measured_rows(query, params)
     keep = None
-    if b is not None and b["type"] == "has_skill":
-        if by == "tech":
-            lines = [f"MATCH (p)-[h:HAS_SKILL]->(s:Skill) WHERE {skill_edge_conditions(b, params, 's.id IN ' + params.add(tech_codes(b)))}",
-                     "WITH p, s.id AS key"]
-            return lines + group_tail(label)
-        b = None
-    in_house = in_house_conditions(b, params) if b is not None else []
-    pre = pre_hire_conditions(b, params) if b is not None else []
-    if b is not None and b.get(by):
+    if b is not None and b["type"] == "participation" and b.get(by):
         field = b[by]
         keep = sorted({c for v in field["values"] for c in codes(v)}) if "values" in field else codes(field)
     keys = f"MATCH {IN_HOUSE}{where(in_house)} {in_key} RETURN key"
@@ -393,13 +497,15 @@ def group_tail(label):
             "RETURN key, k.name AS name, count ORDER BY count DESC, key"]
 
 
+# 값이 큰 순, 같으면 최근에 한 사람 먼저, 그래도 같으면 사람 코드 순 (5절).
+# 기간을 아는 이력이 없어 latest가 없으면 동점 중 맨 뒤 (Neo4j는 DESC에서 null을 맨 앞에 두므로 따로 건다).
+TOP_ORDER = "value DESC, latest IS NULL, latest DESC, id"
+
+
 def top_n(query, params):
     shape = query["answer_shape"]
-    n = shape.get("n")
-    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
-        raise ValueError(f"top_n의 n은 1 이상의 정수여야 한다: {n!r}")
     return measure(query, shape.get("by") or "project_count", params) + [
-        f"RETURN p.id AS id, p.name AS name, value ORDER BY value DESC, latest DESC, id LIMIT {params.add(n)}"]
+        f"RETURN p.id AS id, p.name AS name, value ORDER BY {TOP_ORDER} LIMIT {params.add(shape['n'])}"]
 
 
 AGGREGATES = {"avg": "avg", "sum": "sum"}
@@ -408,8 +514,6 @@ AGGREGATES = {"avg": "avg", "sum": "sum"}
 def aggregate(query, params):
     """사람마다 잰 값(field)의 평균이나 합. 지금 field는 days(참여 기간 합, 4-1 기준)뿐이다."""
     shape = query["answer_shape"]
-    if shape.get("field") != "days" or shape.get("func") not in AGGREGATES:
-        raise ValueError(f"모르는 계산: {shape}")
     return measure(query, "days", params) + [f"RETURN {AGGREGATES[shape['func']]}(value) AS value, count(p) AS people"]
 
 
@@ -423,12 +527,12 @@ SHAPES = {
 
 
 def build_cypher(query):
-    """조건 블록 결과 → (cypher, params). fallback이 있는 질문은 Text2Cypher 몫이라 받지 않는다."""
-    if query.get("fallback"):
-        raise ValueError(f"fallback 질문은 Text2Cypher로 처리한다: {query['fallback']}")
+    """조건 블록 결과 → (cypher, params). fallback이 있는 질문은 Text2Cypher 몫이라 받지 않는다.
+
+    모양이 잘못된 입력은 실행 전에 모두 ValueError로 멈춘다 (호출부는 ValueError 하나만 잡으면 된다).
+    """
+    check_query(query)
     shape = query["answer_shape"]["type"]
-    if shape not in SHAPES:
-        raise ValueError(f"모르는 결과 형태: {shape}")
     params = Params()
     conditions = [block_condition(b, params) for b in query["blocks"]]
     lines = ["MATCH (p:Person)"]

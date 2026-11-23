@@ -56,11 +56,13 @@ def list_ok(field, have):
 
 
 def years_ago(n):
+    """오늘에서 N년 전. 소수 연수는 개월로 반올림하고, 없는 날(2월 29일, 31일)은 그 달 마지막 날 (Neo4j duration과 같게)."""
     today = date.today()
-    try:
-        return today.replace(year=today.year - n)
-    except ValueError:          # 2월 29일
-        return today.replace(year=today.year - n, day=28)
+    total = today.year * 12 + today.month - 1 - round(n * 12)
+    year, month = divmod(total, 12)
+    month += 1
+    last = (date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)).day
+    return date(year, month, min(today.day, last))
 
 
 def end_of(row):
@@ -189,7 +191,8 @@ def program_all_stages(block, person):
     _, rows = data()
     mine = {r["project"] for r in rows if r["person"] == person and not r["pre_hire"]}
     programs = {g["id"]: set(g["project_ids"]) for g in read("master/program.json")}
-    return any(programs[g] <= mine for g in block["program"]["codes"])
+    # 프로젝트가 없는 사업(또는 모르는 사업)에는 아무도 맞지 않는다
+    return any(programs.get(g) and programs[g] <= mine for g in block["program"]["codes"])
 
 
 def pre_hire(block, person):
@@ -281,7 +284,7 @@ def group_count(query, found):
     by = query["answer_shape"]["by"]
     # 그래프의 고객사 이름은 표시 이름(display_name)이다
     names = {x["id"]: x.get("display_name") or x["name"] for x in read(f"master/{GROUP_MASTER[by]}.json")}
-    people, rows = data()
+    people, _ = data()
     b = anchor(query)
     groups = {}
     if b is not None and b["type"] == "has_skill" and by == "tech":
@@ -290,14 +293,9 @@ def group_count(query, found):
                 if skill_ok(b, p, t):
                     groups.setdefault(t, set()).add(p)
     else:
-        if b is not None and b["type"] == "has_skill":
-            b = None
-        keep = all_codes(b[by]) if b is not None and b.get(by) else None
-        found = set(found)
-        for r in rows:
-            # 입사 전 이력도 센다. 입사 전 줄의 programs는 비어 있어 사업별에는 저절로 빠진다
-            if r["person"] not in found or (b is not None and not row_ok(b, r)):
-                continue
+        # top_n, aggregate와 같은 이력 줄. 입사 전 이력도 센다 (입사 전 줄의 programs는 비어 있어 사업별에는 저절로 빠진다)
+        keep = all_codes(b[by]) if b is not None and b["type"] == "participation" and b.get(by) else None
+        for r in (r for p in found for r in measured(query, p)):
             keys = {"role": r["role_ids"], "tech": r["tech_ids"], "client": {r["client"]},
                     "domain": {r["domain"]}, "program": r["programs"]}[by]
             for k in keys:
