@@ -108,6 +108,14 @@ def where(conditions):
     return f" WHERE {' AND '.join(conditions)}" if conditions else ""
 
 
+def project_count(in_house, pre):
+    """사내 프로젝트 수 + 입사 전 이력 줄 수. pre가 None이면 입사 전 이력은 세지 않는다."""
+    out = f"size(COLLECT {{ MATCH {IN_HOUSE}{where(in_house)} RETURN DISTINCT pj.id }})"
+    if pre is not None:
+        out += f" + COUNT {{ MATCH {PRE_HIRE}{where(pre)} }}"
+    return out
+
+
 def merged_days(intervals):
     """[시작, 끝] 목록을 겹치는 구간끼리 합친 뒤 날수를 센다 (시작일, 종료일 포함).
 
@@ -127,8 +135,9 @@ def participation(block, params):
     out = [exists]
 
     if block.get("min_count"):
-        # 한 사람이 같은 프로젝트를 두 줄 가진 경우가 없어 줄 수 = 프로젝트 수지만, 뜻대로 프로젝트를 센다
-        out.append(f"size(COLLECT {{ MATCH {IN_HOUSE}{where(in_house)} RETURN DISTINCT pj.id }}) >= {params.add(block['min_count'])}")
+        # 프로젝트 수: 사내 프로젝트 + 입사 전 이력 줄 (입사 전은 코드가 없지만 한 줄이 프로젝트 하나, 2026-11-23 합의)
+        count = project_count(in_house, pre_hire_conditions(block, params))
+        out.append(f"{count} >= {params.add(block['min_count'])}")
 
     if block.get("min_years") is not None or block.get("max_years") is not None:
         # 기간 합: 겹친 기간은 한 번만, 입사 전 이력 포함, 1년 = 365일 (4-1, 2026-11-16 결정)
@@ -149,8 +158,12 @@ def participation(block, params):
 PROFICIENCY_RANK = {"상": 3, "중": 2, "하": 1}
 
 
-def has_skill(block, params):
-    """보유 기술 선 HAS_SKILL. 숙련도, 프로젝트 수 조건은 그 기술 선 하나에 함께 건다."""
+def skill_edge_conditions(block, params, *first):
+    """기술 보유 선 h 하나에 거는 숙련도, 프로젝트 수 조건 (앞에 first 조건을 붙여 WHERE 뒤 문장으로)."""
+    return " AND ".join([*first, *skill_edge(block, params)]) or "true"
+
+
+def skill_edge(block, params):
     edge = []
     if block.get("min_proficiency"):
         edge.append(f"h.proficiency_rank >= {params.add(PROFICIENCY_RANK[block['min_proficiency']])}")
@@ -160,6 +173,12 @@ def has_skill(block, params):
         edge.append(f"h.project_count >= {params.add(block['min_project_count'])}")
     if block.get("max_project_count") is not None:
         edge.append(f"h.project_count <= {params.add(block['max_project_count'])}")
+    return edge
+
+
+def has_skill(block, params):
+    """보유 기술 선 HAS_SKILL. 숙련도, 프로젝트 수 조건은 그 기술 선 하나에 함께 건다."""
+    edge = skill_edge(block, params)
 
     def skill(param):
         return f"EXISTS {{ MATCH (p)-[h:HAS_SKILL]->(s:Skill){where([f's.id IN {param}', *edge])} }}"
@@ -238,7 +257,7 @@ FIELDS = {
 COMMON_FIELDS = {"type", "negate"}
 
 
-# ---------------------------------------------------------------- 조합과 답 모양
+# ---------------------------------------------------------------- 조합과 결과 형태
 
 def block_condition(block, params):
     build = BLOCKS.get(block["type"])
@@ -251,9 +270,139 @@ def block_condition(block, params):
     return f"NOT ({condition})" if block.get("negate") else f"({condition})"
 
 
-RETURNS = {
-    "find": "RETURN p.id AS id, p.name AS name ORDER BY id",
-    "count": "RETURN count(p) AS count",
+# ---------------------------------------------------------------- 결과 형태
+#
+# group_count, top_n, aggregate는 "무엇을 재는지"가 필요하다. 첫 번째 블록(NOT 아닌 참여 또는 기술 보유)의
+# 조건에 맞는 이력 줄을 잰다. 예: "SKT 참여자 역할별" → SKT 프로젝트에서 맡은 역할, "자바 제일 오래" → 자바를 쓴 이력 기간.
+# 그런 블록이 없으면 그 사람의 이력 전체를 잰다.
+
+def tech_codes(block):
+    return sorted({c for v in block["tech"]["values"] for c in codes(v)})
+
+
+def anchor(query):
+    """재는 기준 블록. 없으면 None."""
+    for b in query["blocks"]:
+        if b.get("negate"):
+            continue
+        if b["type"] == "participation" or (b["type"] == "has_skill" and b.get("tech")):
+            return b
+    return None
+
+
+def measured_rows(query, params):
+    """(사내 이력 조건, 입사 전 이력 조건 또는 None). 입사 전 이력도 함께 잰다 (2026-11-23 합의)."""
+    b = anchor(query)
+    if b is None:
+        return [], []
+    if b["type"] == "participation":
+        return in_house_conditions(b, params), pre_hire_conditions(b, params)
+    # 기술 보유: 그 기술을 쓴 이력. 보유 선의 project_count(숙련도 기준)와 같은 기준이다
+    used = has_any("r.tech_ids")(params.add(tech_codes(b)))
+    return [used], [used]
+
+
+def intervals_expr(in_house, pre):
+    out = f"COLLECT {{ MATCH {IN_HOUSE}{where(in_house)} RETURN [r.start, r.end] }}"
+    if pre is not None:
+        out += f" + COLLECT {{ MATCH {PRE_HIRE}{where(pre)} RETURN [r.start, r.end] }}"
+    return out
+
+
+LATEST = "reduce(m = null, x IN iv | CASE WHEN m IS NULL OR x[1] > m THEN x[1] ELSE m END)"
+
+
+def measure(query, by, params):
+    """사람마다 잴 값. (WITH 줄 목록, 값 이름 value, 둘째 정렬 기준 latest)."""
+    if by == "shared_project_count":
+        b = next((b for b in query["blocks"] if b["type"] == "worked_with" and not b.get("negate")), None)
+        if b is None:
+            raise ValueError("shared_project_count는 함께 일함 블록이 있어야 잴 수 있다")
+        shared = (f"COLLECT {{ MATCH (p)-[w:WORKED_WITH]-(o:Person) WHERE o.id IN {params.add(codes(b['person']))} "
+                  f"RETURN w.shared_project_count }}")
+        return [f"WITH p, reduce(m = 0, x IN {shared} | CASE WHEN x > m THEN x ELSE m END) AS value, null AS latest"]
+    in_house, pre = measured_rows(query, params)
+    lines = [f"WITH p, {intervals_expr(in_house, pre)} AS iv"]
+    if by == "days":
+        value = merged_days("iv")
+    elif by == "project_count":
+        value = project_count(in_house, pre)
+    else:
+        raise ValueError(f"모르는 기준: {by}")
+    lines.append(f"WITH p, {value} AS value, {LATEST} AS latest")
+    return lines
+
+
+# by마다 (사내 이력 줄에서 값 꺼내기, 입사 전 이력 줄에서 값 꺼내기 또는 None, 이름을 찾을 노드)
+GROUP_KEYS = {
+    "role": ("UNWIND r.role_ids AS key", "UNWIND r.role_ids AS key", "Role"),
+    "tech": ("UNWIND r.tech_ids AS key", "UNWIND r.tech_ids AS key", "Skill"),
+    "client": ("MATCH (pj)-[:FOR_CLIENT]->(k0:Client) WITH k0.id AS key", "WITH c.id AS key", "Client"),
+    "domain": ("MATCH (pj)-[:IN_DOMAIN]->(k0:Domain) WITH k0.id AS key", "WITH r.domain_id AS key", "Domain"),
+    "program": ("MATCH (pj)-[:IN_PROGRAM]->(k0:Program) WITH k0.id AS key", None, "Program"),  # 입사 전 이력엔 사업이 없다
+}
+
+
+def group_count(query, params):
+    """기준 블록에 맞는 이력 줄(입사 전 포함)에서 by 값을 꺼내 값마다 사람 수를 센다. 한 사람이 여러 값에 들어갈 수 있다.
+
+    기준 블록이 그 칸을 조건으로 가졌으면 ("Java나 Python 쓴 사람 기술별") 그 값들만 보여 준다.
+    """
+    by = query["answer_shape"]["by"]
+    if by not in GROUP_KEYS:
+        raise ValueError(f"모르는 묶음 기준: {by}")
+    in_key, pre_key, label = GROUP_KEYS[by]
+    b = anchor(query)
+    keep = None
+    if b is not None and b["type"] == "has_skill":
+        if by == "tech":
+            lines = [f"MATCH (p)-[h:HAS_SKILL]->(s:Skill) WHERE {skill_edge_conditions(b, params, 's.id IN ' + params.add(tech_codes(b)))}",
+                     "WITH p, s.id AS key"]
+            return lines + group_tail(label)
+        b = None
+    in_house = in_house_conditions(b, params) if b is not None else []
+    pre = pre_hire_conditions(b, params) if b is not None else []
+    if b is not None and b.get(by):
+        field = b[by]
+        keep = sorted({c for v in field["values"] for c in codes(v)}) if "values" in field else codes(field)
+    keys = f"MATCH {IN_HOUSE}{where(in_house)} {in_key} RETURN key"
+    if pre is not None and pre_key is not None:
+        keys += f" UNION MATCH {PRE_HIRE}{where(pre)} {pre_key} RETURN key"
+    lines = [f"CALL (p) {{ {keys} }}"]
+    if keep is not None:
+        lines.append(f"WITH p, key WHERE key IN {params.add(keep)}")
+    return lines + group_tail(label)
+
+
+def group_tail(label):
+    return ["WITH key, count(DISTINCT p) AS count",
+            f"OPTIONAL MATCH (k:{label} {{id: key}})",
+            "RETURN key, k.name AS name, count ORDER BY count DESC, key"]
+
+
+def top_n(query, params):
+    shape = query["answer_shape"]
+    return measure(query, shape.get("by") or "project_count", params) + [
+        f"RETURN p.id AS id, p.name AS name, value ORDER BY value DESC, latest DESC, id LIMIT {params.add(shape['n'])}"]
+
+
+AGGREGATES = {"avg": "avg", "sum": "sum"}
+
+
+def aggregate(query, params):
+    """사람마다 잰 값(field)의 평균이나 합. 지금 field는 days(참여 기간 합, 4-1 기준)뿐이다."""
+    shape = query["answer_shape"]
+    if shape.get("field") != "days" or shape.get("func") not in AGGREGATES:
+        raise ValueError(f"모르는 계산: {shape}")
+    return measure(query, "days", params) + [f"RETURN {AGGREGATES[shape['func']]}(value) AS value, count(p) AS people"]
+
+
+SHAPES = {
+    "find": lambda query, params: ["RETURN p.id AS id, p.name AS name ORDER BY id"],
+    "count": lambda query, params: ["RETURN count(p) AS count"],
+    "group_count": group_count,
+    "top_n": top_n,
+    "aggregate": aggregate,
 }
 
 
@@ -262,12 +411,12 @@ def build_cypher(query):
     if query.get("fallback"):
         raise ValueError(f"fallback 질문은 Text2Cypher로 처리한다: {query['fallback']}")
     shape = query["answer_shape"]["type"]
-    if shape not in RETURNS:
-        raise NotImplementedError(f"아직 만들지 않은 답 모양: {shape}")
+    if shape not in SHAPES:
+        raise ValueError(f"모르는 결과 형태: {shape}")
     params = Params()
     conditions = [block_condition(b, params) for b in query["blocks"]]
     lines = ["MATCH (p:Person)"]
     if conditions:
         lines.append("WHERE " + "\n  AND ".join(conditions))
-    lines.append(RETURNS[shape])
+    lines += SHAPES[shape](query, params)
     return "\n".join(lines), params.values
