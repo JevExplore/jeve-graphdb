@@ -1,6 +1,6 @@
 from functools import cache
 
-from query_normalization.masking import kind_of, people, read
+from query_normalization.masking import TAGS, kind_of, people, read
 
 COUNTS = {2: "두 ", 3: "세 ", 4: "네 "}
 
@@ -30,11 +30,11 @@ def options(text, codes):
 
 
 def name_questions(names):
-    """후보가 여럿인 이름마다 묻는 말. {자리표시: 질문}, 보기의 codes가 비면 "없음"이다.
+    """후보가 여럿이고 아직 고르지 않은 이름마다 묻는 말. {자리표시: 질문}, 보기의 codes가 비면 "없음"이다.
     이름 바로 뒤에는 조사를 붙이지 않는다 (받침에 따라 달라져서)."""
     asked = {}
     for tag, name in names.items():
-        if (n := len(name["codes"])) < 2:
+        if "chosen" in name or (n := len(name["codes"])) < 2:
             continue
         kind, text = kind_of(tag), name["text"]
         if kind == "person":
@@ -54,19 +54,21 @@ def end_message(kind, text):
         return f"'{text}'님을 찾을 수 없어서 검색할 수 없어요. 이름을 확인해 주세요."
     if kind == "client":
         return f"고객사 목록에서 '{text}'에 맞는 회사를 찾지 못해 검색할 수 없어요."
-    return f"목록에서 '{text}'에 맞는 것을 찾지 못해 검색할 수 없어요."
+    if kind in TAGS:
+        return f"목록에서 '{text}'에 맞는 것을 찾지 못해 검색할 수 없어요."
+    return f"'{text}'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요."
 
 
 def apply_answers(names, asked, answers):
-    """고른 보기로 코드를 확정한다 (방법 user). (names, None), "없음"을 고르면 (None, 안내 문구)."""
+    """고른 보기의 코드를 chosen에 담는다. (names, None), "없음"을 고르면 (None, 안내 문구)."""
     names = dict(names)
     for tag, question in asked.items():
         picked = answers.get(question["id"], [])
         valid = picked and (question["multi"] or len(picked) == 1)
         if not valid or not all(0 <= i < len(question["options"]) for i in picked):
             raise ValueError(f"{question['id']}의 답이 잘못됐다: {picked}")
-        chosen = [question["options"][i] for i in picked]
-        if any(not o["codes"] for o in chosen):
+        selected = [question["options"][i] for i in picked]
+        if any(not o["codes"] for o in selected):
             return None, end_message(kind_of(tag), names[tag]["text"])
-        names[tag] = {**names[tag], "codes": dict.fromkeys((c for o in chosen for c in o["codes"]), "user")}
+        names[tag] = {**names[tag], "chosen": sorted({c for o in selected for c in o["codes"]})}
     return names, None

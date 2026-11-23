@@ -1,7 +1,7 @@
 # User1 되묻기 설계
 
 - 작성일: 2026-11-20
-- 상태: 구현 중 (#7, WBS 2.3.6). 동명이인, 그룹 이름 보기와 답 반영 `query_normalization/ask.py`
+- 상태: 구현 중 (#7, WBS 2.3.6). 동명이인, 그룹 이름 보기와 답 반영 `query_normalization/ask.py`, 질문부터 결과까지 잇는 흐름 `query_normalization/pipeline.py`
 - 관련: `docs/question_masking_design.md` (가리기, 의심 표현), `docs/condition_block_format.md` (블록 형식, NO_DATA)
 
 ## 1. 목표
@@ -76,6 +76,7 @@ User1 질문
 - Jev가 "해당 없음"이나 "판단 불가"를 고르면 추천 없이 목록을 보여 준다.
 - 사전이 "이 표기만으로 정할 수 없다"고 한 역할 표기(`no_answer`, 예: 팀장. 지금 0개)는 Jev 없이 바로 역할 목록을 보여 준다.
 - 사람, 고객사 이름에는 Jev를 쓰지 않는다 (`question_masking_design.md` 7절).
+- 지금은 Jev와 되묻기 B를 붙이기 전이라, 목록·사전에서 확정하지 못한 표현을 Jev에 보내지 않고 경우 4 안내 문구로 끝낸다 (`pipeline.py`).
 
 ```text
 '금융'에 맞는 분야를 골라 주세요.
@@ -122,7 +123,7 @@ User1 질문
 - 화면은 고른 보기 번호만 보낸다. 코드는 우리 쪽이 정한다. 고른 값은 `method: user`, `status: confirmed`가 된다 (계열 전체처럼 코드가 여럿이어도).
 - 여러 보기를 고르면 코드를 합친다. "없음" 보기(`codes`가 빈 보기)는 다른 보기와 같이 고를 수 없고, 고르면 `end`다.
 - 답이 없거나, 보기 번호가 범위 밖이거나, 하나만 고르는 질문(`multi: false`)에 여러 개가 오면 오류로 돌려보낸다.
-- `session`은 이어서 할 단계(되묻기 A 또는 B)와 자리표시 짝을 가리킨다. 우리 쪽 메모리에만 두고 로그에 남기지 않는다 (`question_masking_design.md` 8절).
+- `session`은 이어서 할 단계(되묻기 A 또는 B)와 자리표시 짝을 가리킨다. 우리 쪽 메모리에만 두고 로그에 남기지 않는다 (`question_masking_design.md` 8절). 저장 위치와 보관 기간은 백엔드와 정한다.
 - Text2Cypher 실패(쿼리 오류, 0명, 시간 초과)는 Cypher 변환 쪽이 "조건을 나눠서 물어봐 주세요"로 안내한다 (2026-11-20 합의). 화면에 보여 줄 모양은 화면, API 담당과 맞춘다 (6절).
 
 `ready`의 `result`는 `condition_block_format.md` 2절 모양이다. 가린 질문, 이전 가린 질문, 자리표시 코드(`placeholders`)는 늘 담고, Text2Cypher(`fallback`이 있을 때)가 쓴다 (2026-11-20 합의).

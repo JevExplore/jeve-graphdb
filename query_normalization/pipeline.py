@@ -1,0 +1,83 @@
+import copy
+import uuid
+
+from query_normalization.ask import apply_answers, end_message, name_questions
+from query_normalization.decompose import decompose, to_json, user_message
+from query_normalization.masking import FIELDS, kind_of, leaked_names, mask, unmask, value_object
+from query_normalization.matching import match
+
+GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
+SESSIONS = {}
+
+
+def ask(question, previous_id=None):
+    """새 질문. 재질의면 이전 ready의 session을 previous_id로 넘긴다. 결과는 ask, end, ready 중 하나다."""
+    prior = SESSIONS.get(previous_id, {})
+    if previous_id and "decomposed" not in prior:
+        raise ValueError(f"{previous_id}는 결과가 나온 검색이 아니다")
+    masked, names = mask(question, prior.get("names"))
+    sid = str(uuid.uuid4())
+    SESSIONS[sid] = {"masked": masked, "names": names, "previous_id": previous_id, "asked": None}
+    return proceed(sid)
+
+
+def reply(sid, answers):
+    """되묻기 답 ({"q1": [0]})을 반영하고 이어서 처리한다."""
+    session = SESSIONS[sid]
+    if not session["asked"]:
+        raise ValueError(f"{sid}에는 답할 질문이 없다")
+    names, message = apply_answers(session["names"], session["asked"], answers)
+    if message:
+        return end(sid, message)
+    session.update(names=names, asked=None)
+    return proceed(sid)
+
+
+def proceed(sid):
+    session = SESSIONS[sid]
+    if asked := name_questions(session["names"]):
+        session["asked"] = asked
+        return {"status": "ask", "session": sid, "questions": list(asked.values())}
+
+    prior = SESSIONS.get(session["previous_id"], {})
+    previous = (prior["masked"], prior["decomposed"]) if prior else None
+    if leaked_names(user_message(session["masked"], previous)):
+        return end(sid, GUARD_MESSAGE)
+    got, _ = decompose(session["masked"], previous)
+    if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
+        missing = ", ".join(fallback.get("missing") or ["그"])
+        return end(sid, f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
+
+    session["decomposed"] = copy.deepcopy(got)
+    result = match(unmask(got, session["names"]))
+    # Jev와 되묻기 B가 붙기 전까지 확정 못 한 값은 안내하고 끝낸다
+    if hit := next(unresolved(result), None):
+        return end(sid, end_message(*hit))
+
+    prior = prior if result["mode"] == "continue" else {}
+    used = session["masked"] + prior.get("masked", "") + to_json(session["decomposed"])
+    return {"status": "ready", "session": sid, "result": {
+        "query_id": sid,
+        "mode": result["mode"],
+        "previous_query_id": session["previous_id"] if prior else None,
+        "masked_question": session["masked"],
+        "previous_masked_question": prior.get("masked"),
+        "placeholders": {tag: {"type": kind_of(tag).capitalize(), "codes": value_object(name)["codes"]}
+                         for tag, name in session["names"].items() if tag in used},
+        "blocks": result["blocks"],
+        "answer_shape": result["answer_shape"],
+        "fallback": result["fallback"],
+    }}
+
+
+def unresolved(result):
+    """확정되지 않은 값의 (종류, 글자)."""
+    for block in result["blocks"]:
+        for kind in FIELDS:
+            if value := block.get(kind):
+                yield from ((kind, v["text"]) for v in value.get("values", [value]) if v["status"] != "confirmed")
+
+
+def end(sid, message):
+    SESSIONS.pop(sid)
+    return {"status": "end", "message": message}
