@@ -2,7 +2,10 @@ import copy
 
 import pytest
 
-from query_normalization import pipeline
+from query_normalization import jev, pipeline
+
+ORACLE = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]},
+          "tech": {"match": "all", "texts": ["오라클"]}}
 
 
 def output(*blocks, mode="new", fallback=None):
@@ -11,7 +14,7 @@ def output(*blocks, mode="new", fallback=None):
 
 @pytest.fixture
 def model(monkeypatch):
-    """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다."""
+    """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다."""
     calls, outputs = [], []
 
     def fake(question, previous=None):
@@ -19,7 +22,21 @@ def model(monkeypatch):
         return copy.deepcopy(outputs.pop(0)), None
 
     monkeypatch.setattr(pipeline, "decompose", fake)
+    monkeypatch.setattr(jev, "ask", lambda *_: pytest.fail("Jev를 부르면 안 된다"))
     return calls, outputs
+
+
+@pytest.fixture
+def judge(model, monkeypatch):
+    """Jev 대신 정해 둔 답을 차례로 돌려주고, 받은 요청을 judged에 남긴다."""
+    judged, answers = [], []
+
+    def fake(state, questions):
+        judged.append((state, questions))
+        return {qid: answers.pop(0) for qid in questions}
+
+    monkeypatch.setattr(jev, "ask", fake)
+    return judged, answers
 
 
 def test_ready(model):
@@ -90,11 +107,41 @@ def test_no_data_ends(model):
         "status": "end", "message": "거주지 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요."}
 
 
-def test_unresolved_ends(model):
-    _, outputs = model
-    outputs.append(output({"type": "has_skill", "tech": {"match": "all", "texts": ["오라클"]}}))
-    assert pipeline.ask("오라클 해 본 사람")["message"] == (
+def test_jev_confirms(model, judge):
+    (_, outputs), (judged, answers) = model, judge
+    outputs.append(output(ORACLE))
+    answers.append({"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.93}})
+    got = pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")
+    assert judged[0][0]["질문"] == "[고객사1] 프로젝트에서 오라클 쓴 사람"
+    assert got["result"]["blocks"][0]["tech"]["values"] == [
+        {"text": "오라클", "codes": ["S0067"], "status": "confirmed", "method": "jev"}]
+
+
+def test_jev_unsure_ends(model, judge):
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(ORACLE))
+    answers.append({"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.7}})
+    assert pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")["message"] == (
         "'오라클'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")
+
+
+def test_jev_guard(model):
+    _, outputs = model
+    outputs.append(output({**ORACLE, "tech": {"match": "all", "texts": ["[고객사1] 클라우드"]}}))
+    assert pipeline.ask("SKT 프로젝트에서 클라우드 쓴 사람")["message"] == pipeline.GUARD_MESSAGE
+
+
+def test_jev_failure_is_not_ready(model, monkeypatch):
+    _, outputs = model
+    outputs.append(output(ORACLE))
+    def fail(*_):
+        raise RuntimeError("Jev 요청 실패")
+
+    monkeypatch.setattr(jev, "ask", fail)
+    with pytest.raises(RuntimeError):
+        pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")
+    with pytest.raises(ValueError):
+        pipeline.ask("그중에 PL만", previous_id=list(pipeline.SESSIONS)[-1])
 
 
 def test_guard_stops_before_sending(model, monkeypatch):

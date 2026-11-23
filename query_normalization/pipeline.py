@@ -1,6 +1,7 @@
 import copy
 import uuid
 
+from query_normalization import jev
 from query_normalization.ask import apply_answers, end_message, name_questions
 from query_normalization.decompose import decompose, to_json, user_message
 from query_normalization.masking import FIELDS, kind_of, leaked_names, mask, unmask, value_object
@@ -48,14 +49,24 @@ def proceed(sid):
         missing = ", ".join(fallback.get("missing") or ["그"])
         return end(sid, f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
 
-    session["decomposed"] = copy.deepcopy(got)
+    decomposed = copy.deepcopy(got)
     result = match(unmask(got, session["names"]))
-    # Jev와 되묻기 B가 붙기 전까지 확정 못 한 값은 안내하고 끝낸다
+    if pending := [(kind, value) for kind, value in unresolved(result) if value["status"] == "pending"]:
+        state, questions = jev.request(session["masked"], [(kind, value["text"]) for kind, value in pending])
+        if leaked_names(to_json([state, [q["instructions"] for q in questions.values()]])):
+            return end(sid, GUARD_MESSAGE)
+        answers = jev.ask(state, questions)
+        for qid, (_, value) in zip(questions, pending):
+            if code := jev.decided(answers[qid]):
+                value.update(codes=[code], status="confirmed", method="jev")
+    # 되묻기 B가 붙기 전까지 확정 못 한 값은 안내하고 끝낸다
     if hit := next(unresolved(result), None):
-        return end(sid, end_message(*hit))
+        kind, value = hit
+        return end(sid, end_message(kind, value["text"]))
 
+    session["decomposed"] = decomposed
     prior = prior if result["mode"] == "continue" else {}
-    used = session["masked"] + prior.get("masked", "") + to_json(session["decomposed"])
+    used = session["masked"] + prior.get("masked", "") + to_json(decomposed)
     return {"status": "ready", "session": sid, "result": {
         "query_id": sid,
         "mode": result["mode"],
@@ -71,11 +82,11 @@ def proceed(sid):
 
 
 def unresolved(result):
-    """확정되지 않은 값의 (종류, 글자)."""
+    """확정되지 않은 (종류, 값 객체)."""
     for block in result["blocks"]:
         for kind in FIELDS:
             if value := block.get(kind):
-                yield from ((kind, v["text"]) for v in value.get("values", [value]) if v["status"] != "confirmed")
+                yield from ((kind, v) for v in value.get("values", [value]) if v["status"] != "confirmed")
 
 
 def end(sid, message):
