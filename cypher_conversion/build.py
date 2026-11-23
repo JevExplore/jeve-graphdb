@@ -144,12 +144,96 @@ def participation(block, params):
     return " AND ".join(out)
 
 
-BLOCKS = {"participation": participation}
+# ---------------------------------------------------------------- 나머지 블록
+
+PROFICIENCY_RANK = {"상": 3, "중": 2, "하": 1}
+
+
+def has_skill(block, params):
+    """보유 기술 선 HAS_SKILL. 숙련도, 프로젝트 수 조건은 그 기술 선 하나에 함께 건다."""
+    edge = []
+    if block.get("min_proficiency"):
+        edge.append(f"h.proficiency_rank >= {params.add(PROFICIENCY_RANK[block['min_proficiency']])}")
+    if block.get("max_proficiency"):
+        edge.append(f"h.proficiency_rank <= {params.add(PROFICIENCY_RANK[block['max_proficiency']])}")
+    if block.get("min_project_count") is not None:
+        edge.append(f"h.project_count >= {params.add(block['min_project_count'])}")
+    if block.get("max_project_count") is not None:
+        edge.append(f"h.project_count <= {params.add(block['max_project_count'])}")
+
+    def skill(param):
+        return f"EXISTS {{ MATCH (p)-[h:HAS_SKILL]->(s:Skill){where([f's.id IN {param}', *edge])} }}"
+
+    if not block.get("tech"):
+        return f"EXISTS {{ MATCH (p)-[h:HAS_SKILL]->(s:Skill){where(edge)} }}"
+    return " AND ".join(value_list(block["tech"], skill, params))
+
+
+def worked_with(block, params):
+    """함께 일함 선 WORKED_WITH. 한 방향으로만 적재돼 있어 방향 없이 찾는다."""
+    conditions = [f"o.id IN {params.add(codes(block['person']))}"]
+    if block.get("min_shared_projects") is not None:
+        conditions.append(f"w.shared_project_count >= {params.add(block['min_shared_projects'])}")
+    return f"EXISTS {{ MATCH (p)-[w:WORKED_WITH]-(o:Person){where(conditions)} }}"
+
+
+def program_all_stages(block, params):
+    """사업에 속한 프로젝트 중 이 사람이 빠진 것이 하나도 없다."""
+    missing = "EXISTS { MATCH (pj:Project)-[:IN_PROGRAM]->(g) WHERE NOT (p)-[:PARTICIPATED_IN]->(pj) }"
+    return f"EXISTS {{ MATCH (g:Program) WHERE g.id IN {params.add(codes(block['program']))} AND NOT {missing} }}"
+
+
+def pre_hire(block, params):
+    """입사 전 이력 선 PRE_HIRE_SERVED 하나에서 모든 칸이 함께 맞는다."""
+    return f"EXISTS {{ MATCH {PRE_HIRE}{where(pre_hire_conditions(block, params))} }}"
+
+
+def person(block, params):
+    return f"p.id IN {params.add(codes(block['person']))}"
+
+
+HIRE_BASIS = {"hire": "p.ax_start_year", "career": "p.start_year"}
+
+
+def hire_period(block, params):
+    """입사일(hire) 또는 경력 시작일(career). N년 이상 = 그 날짜가 오늘에서 N년 전이거나 그 전."""
+    day = HIRE_BASIS[block.get("basis") or "hire"]
+    out = []
+    period = block.get("period")
+    if period and period["kind"] == "recent_years":
+        out.append(f"{day} >= date() - duration({{years: {params.add(period['value'])}}})")
+    elif period:
+        if period.get("from"):
+            out.append(f"{day} >= date({params.add(period['from'])})")
+        if period.get("to"):
+            out.append(f"{day} <= date({params.add(period['to'])})")
+    if block.get("min_years") is not None:
+        out.append(f"{day} <= date() - duration({{years: {params.add(block['min_years'])}}})")
+    if block.get("max_years") is not None:
+        out.append(f"{day} >= date() - duration({{years: {params.add(block['max_years'])}}})")
+    return " AND ".join(out) or "true"
+
+
+BLOCKS = {
+    "participation": participation,
+    "has_skill": has_skill,
+    "worked_with": worked_with,
+    "program_all_stages": program_all_stages,
+    "pre_hire": pre_hire,
+    "person": person,
+    "hire_period": hire_period,
+}
 
 # 블록 종류별로 받는 칸 (docs/condition_block_format.md 4절). 모르는 칸은 조건이 빠진 채 실행되지 않게 멈춘다.
 FIELDS = {
     "participation": {"project", "program", "client", "domain", "role", "tech", "period",
                       "min_count", "min_years", "max_years"},
+    "has_skill": {"tech", "min_proficiency", "max_proficiency", "min_project_count", "max_project_count"},
+    "worked_with": {"person", "min_shared_projects"},
+    "program_all_stages": {"program"},
+    "pre_hire": {"client", "domain", "role", "tech", "period"},
+    "person": {"person"},
+    "hire_period": {"basis", "period", "min_years", "max_years"},
 }
 COMMON_FIELDS = {"type", "negate"}
 

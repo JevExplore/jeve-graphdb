@@ -26,13 +26,17 @@ def part(**fields):
     return {"type": "participation", "negate": False, **fields}
 
 
+def block(kind, **fields):
+    return {"type": kind, "negate": False, **fields}
+
+
 def query(*blocks, shape="find"):
     return {"mode": "new", "blocks": list(blocks), "answer_shape": {"type": shape}, "fallback": None}
 
 
 SKT, SK_INNO = "C0001", "C0009"
 PM, PL = "R0001", "R0003"
-JAVA, SPRING, K8S = "S0036", "S0041", "S0116"
+JAVA, PYTHON, SPRING, REDIS, K8S = "S0036", "S0037", "S0041", "S0074", "S0116"
 PUBLIC = "D0006"
 
 CASES = {
@@ -53,6 +57,35 @@ CASES = {
     "블록 둘 (다른 프로젝트여도 됨)": query(part(client=any_of(v(SKT))), part(tech=all_of(v(K8S)))),
     "블록 둘 + NOT": query(part(program=v("B0011")), {**part(tech=all_of(v(JAVA))), "negate": True}),
     "세기": query(part(client=any_of(v(SKT)), tech=all_of(v(K8S))), shape="count"),
+
+    "보유 기술": query(block("has_skill", tech=any_of(v(REDIS)))),
+    "보유 기술 + 숙련도 중 이상": query(block("has_skill", tech=any_of(v(REDIS)), min_proficiency="중")),
+    "보유 기술 둘 다 중 이상": query(block("has_skill", tech=all_of(v(JAVA), v(SPRING)), min_proficiency="중")),
+    "보유 기술 숙련도 하만": query(block("has_skill", tech=any_of(v(JAVA)), max_proficiency="하")),
+    "보유 기술 프로젝트 5개 이상": query(block("has_skill", tech=any_of(v(PYTHON)), min_project_count=5)),
+    "기술 상관없이 숙련도 상": query(block("has_skill", min_proficiency="상")),
+
+    "함께 일함": query(block("worked_with", person=v("V0001"))),
+    "함께 일함 3번 이상": query(block("worked_with", person=v("V0001"), min_shared_projects=3)),
+
+    "사업 전 단계 (프로젝트 3개)": query(block("program_all_stages", program=v("B0012"))),
+    "사업 전 단계 (프로젝트 7개)": query(block("program_all_stages", program=v("B0003"))),
+
+    "입사 전 고객사": query(block("pre_hire", client=any_of(v("C0014")))),
+    "입사 전 도메인 + 역할": query(block("pre_hire", domain=any_of(v("D0005")), role=any_of(v("R0013")))),
+    "입사 전 기술 + 기간": query(block("pre_hire", tech=all_of(v("S0054")), period={"kind": "range", "to": "2005-12-31"})),
+
+    "사람": query(block("person", person=v("V0001"))),
+
+    "입사 2020년 이후": query(block("hire_period", basis="hire", period={"kind": "range", "from": "2020-01-01"})),
+    "입사 기간 범위": query(block("hire_period", basis="hire", period={"kind": "range", "from": "2010-01-01", "to": "2014-12-31"})),
+    "입사 15년 이상": query(block("hire_period", basis="hire", min_years=15)),
+    "입사 5년 이하": query(block("hire_period", basis="hire", max_years=5)),
+    "경력 25년 이상": query(block("hire_period", basis="career", min_years=25)),
+
+    "참여 + 보유 기술": query(part(client=any_of(v(SKT))), block("has_skill", tech=any_of(v(REDIS)), min_proficiency="중")),
+    "입사 시기 + 입사 전 이력 없음": query(block("hire_period", min_years=15), {**block("pre_hire", client=any_of(v("C0014"))), "negate": True}),
+    "함께 일함 + 세기": query(block("worked_with", person=v("V0001")), part(tech=all_of(v(JAVA))), shape="count"),
 }
 
 
@@ -103,6 +136,22 @@ def test_unknown_field_rejected():
     """칸 이름이 바뀌거나 틀리면 그 조건을 빼고 실행하지 않고 멈춘다."""
     with pytest.raises(ValueError, match="clients"):
         build_cypher(query(part(clients=any_of(v(SKT)))))
+
+
+def test_worked_with_either_direction():
+    """WORKED_WITH는 한 방향으로만 적재돼 있어 방향 없이 찾아야 한다."""
+    cypher, _ = build_cypher(CASES["함께 일함"])
+    assert "-[w:WORKED_WITH]-(" in cypher
+
+
+def test_skill_all_checks_each_skill():
+    cypher, _ = build_cypher(CASES["보유 기술 둘 다 중 이상"])
+    assert cypher.count("HAS_SKILL") == 2
+
+
+def test_unknown_field_rejected_for_every_block():
+    with pytest.raises(ValueError, match="client"):
+        build_cypher(query(block("has_skill", client=any_of(v(SKT)))))
 
 
 def test_fallback_rejected():
