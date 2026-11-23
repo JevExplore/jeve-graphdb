@@ -30,13 +30,13 @@ def block(kind, **fields):
     return {"type": kind, "negate": False, **fields}
 
 
-def query(*blocks, shape="find"):
-    return {"mode": "new", "blocks": list(blocks), "answer_shape": {"type": shape}, "fallback": None}
+def query(*blocks, shape="find", **shape_fields):
+    return {"mode": "new", "blocks": list(blocks), "answer_shape": {"type": shape, **shape_fields}, "fallback": None}
 
 
 SKT, SK_INNO = "C0001", "C0009"
-PM, PL = "R0001", "R0003"
-JAVA, PYTHON, SPRING, REDIS, K8S = "S0036", "S0037", "S0041", "S0074", "S0116"
+PM, PL, DEVELOPER = "R0001", "R0003", "R0013"
+JAVA, PYTHON, SPRING, ORACLE, REDIS, K8S = "S0036", "S0037", "S0041", "S0067", "S0074", "S0116"
 PUBLIC = "D0006"
 
 CASES = {
@@ -86,6 +86,26 @@ CASES = {
     "참여 + 보유 기술": query(part(client=any_of(v(SKT))), block("has_skill", tech=any_of(v(REDIS)), min_proficiency="중")),
     "입사 시기 + 입사 전 이력 없음": query(block("hire_period", min_years=15), {**block("pre_hire", client=any_of(v("C0014"))), "negate": True}),
     "함께 일함 + 세기": query(block("worked_with", person=v("V0001")), part(tech=all_of(v(JAVA))), shape="count"),
+
+    "역할별 몇 명": query(part(client=any_of(v(SKT))), shape="group_count", by="role"),
+    "고객사별 몇 명 (조건 고객사만)": query(part(client=any_of(v(SKT), v(SK_INNO))), shape="group_count", by="client"),
+    "사업별 몇 명": query(part(tech=all_of(v(K8S))), shape="group_count", by="program"),
+    "도메인별 몇 명 (기준 블록 없음)": query(block("hire_period", max_years=5), shape="group_count", by="domain"),
+    "보유 기술별 몇 명": query(block("has_skill", tech=any_of(v(JAVA), v(PYTHON), v(REDIS)), min_proficiency="중"),
+                         shape="group_count", by="tech"),
+    "잘하는 사람 3명 (기준 없음 → 프로젝트 수)": query(block("has_skill", tech=any_of(v(REDIS)), min_proficiency="중"),
+                                          shape="top_n", n=3),
+    "프로젝트 제일 많이 한 5명": query(part(client=any_of(v(SKT))), shape="top_n", n=5, by="project_count"),
+    "제일 오래 한 5명": query(part(domain=any_of(v(PUBLIC)), tech=all_of(v(JAVA))), shape="top_n", n=5, by="days"),
+    "같이 제일 많이 한 3명": query(block("worked_with", person=v("V0001")), shape="top_n", n=3, by="shared_project_count"),
+    "경력 많은 순 10명 (이력 전체)": query(block("hire_period", basis="career", min_years=25), shape="top_n", n=10, by="days"),
+    # 입사 전 이력이 결과를 바꾸는 경우 (2026-11-23 합의: 프로젝트 수, 묶어 세기 모두 입사 전 포함)
+    "프로젝트 수에 입사 전 포함 (사내만이면 27명)": query(part(tech=all_of(v(ORACLE)), min_count=3)),
+    "묶어 세기에 입사 전 고객사 포함": query(part(role=any_of(v(DEVELOPER))), shape="group_count", by="client"),
+    "사업별은 사내만": query(part(role=any_of(v(DEVELOPER))), shape="group_count", by="program"),
+    "프로젝트 수 순위에 입사 전 포함": query(part(tech=all_of(v(ORACLE))), shape="top_n", n=10, by="project_count"),
+    "평균 참여 기간": query(part(client=any_of(v(SKT))), shape="aggregate", func="avg", field="days"),
+    "참여 기간 합": query(block("has_skill", tech=any_of(v(K8S))), shape="aggregate", func="sum", field="days"),
 }
 
 
@@ -154,6 +174,11 @@ def test_unknown_field_rejected_for_every_block():
         build_cypher(query(block("has_skill", client=any_of(v(SKT)))))
 
 
+def test_shared_count_needs_worked_with():
+    with pytest.raises(ValueError):
+        build_cypher(query(part(client=any_of(v(SKT))), shape="top_n", n=3, by="shared_project_count"))
+
+
 def test_fallback_rejected():
     with pytest.raises(ValueError):
         build_cypher({**CASES["고객사"], "fallback": {"reason": "PATH"}})
@@ -175,4 +200,7 @@ def run_cypher():
 def test_same_as_reference(run_cypher, name):
     got = run_cypher(*build_cypher(CASES[name]))
     expected = reference.answer(CASES[name])
-    assert got == expected
+    if CASES[name]["answer_shape"]["type"] == "aggregate":  # 평균은 소수 계산 순서에 따라 끝자리가 다를 수 있다
+        assert len(got) == 1 and got[0] == pytest.approx(expected[0])
+    else:
+        assert got == expected
