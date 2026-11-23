@@ -23,7 +23,10 @@ def data():
     people, rows = {}, []
     for path in sorted((skeleton() / "normalized").glob("*.json")):
         person = read(f"normalized/{path.name}")
-        people[person["person_id"]] = person["person_name"]
+        people[person["person_id"]] = {"name": person["person_name"],
+                                       "hire": to_date(person["ax_start_year"]),
+                                       "career": to_date(person["start_year"]),
+                                       "held": {h["tech_id"] for h in person["held_tech"]}}
         for r in person["project"]:
             row = {"person": person["person_id"], "pre_hire": r["pre_hire"], "project": r["project_id"],
                    "role_ids": set(r["role_ids"]), "tech_ids": set(r["tech_ids"]),
@@ -109,7 +112,97 @@ def participation(block, person):
     return True
 
 
-BLOCKS = {"participation": participation}
+# ---------------------------------------------------------------- 나머지 블록
+
+def rank(project_count):
+    """숙련도 기준 (팀 결정 2026-11-11): 기술을 쓴 이력 줄 수. 7 이상 상, 3~6 중, 0~2 하."""
+    return 3 if project_count >= 7 else 2 if project_count >= 3 else 1
+
+
+def has_skill(block, person):
+    people, rows = data()
+    mine = [r for r in rows if r["person"] == person]
+    ranks = {"상": 3, "중": 2, "하": 1}
+
+    def ok(tech):
+        n = sum(tech in r["tech_ids"] for r in mine)
+        return ((not block.get("min_proficiency") or rank(n) >= ranks[block["min_proficiency"]])
+                and (not block.get("max_proficiency") or rank(n) <= ranks[block["max_proficiency"]])
+                and (block.get("min_project_count") is None or n >= block["min_project_count"])
+                and (block.get("max_project_count") is None or n <= block["max_project_count"]))
+
+    held = people[person]["held"]
+    if not block.get("tech"):
+        return any(ok(t) for t in held)
+    return list_ok(block["tech"], lambda g: any(ok(t) for t in held & g))
+
+
+@cache
+def coworkers():
+    """같은 사내 프로젝트에서 기간이 하루라도 겹친 쌍 → 함께한 프로젝트 집합."""
+    _, rows = data()
+    by_project = {}
+    for r in rows:
+        if not r["pre_hire"]:
+            by_project.setdefault(r["project"], []).append(r)
+    shared = {}
+    for project, rs in by_project.items():
+        for a in rs:
+            for b in rs:
+                if a["person"] != b["person"] and a["start"] <= b["end"] and b["start"] <= a["end"]:
+                    shared.setdefault((a["person"], b["person"]), set()).add(project)
+    return shared
+
+
+def worked_with(block, person):
+    shared = coworkers()
+    return any(len(shared.get((person, o), ())) >= (block.get("min_shared_projects") or 1)
+               for o in block["person"]["codes"])
+
+
+def program_all_stages(block, person):
+    _, rows = data()
+    mine = {r["project"] for r in rows if r["person"] == person and not r["pre_hire"]}
+    programs = {g["id"]: set(g["project_ids"]) for g in read("master/program.json")}
+    return any(programs[g] <= mine for g in block["program"]["codes"])
+
+
+def pre_hire(block, person):
+    _, rows = data()
+    return any(r["person"] == person and r["pre_hire"] and row_ok(block, r) for r in rows)
+
+
+def person_block(block, person):
+    return person in block["person"]["codes"]
+
+
+def hire_period(block, person):
+    people, _ = data()
+    day = people[person][block.get("basis") or "hire"]
+    period = block.get("period")
+    if period and period["kind"] == "recent_years" and day < years_ago(period["value"]):
+        return False
+    if period and period["kind"] == "range":
+        if period.get("from") and day < date.fromisoformat(period["from"]):
+            return False
+        if period.get("to") and day > date.fromisoformat(period["to"]):
+            return False
+    if block.get("min_years") is not None and day > years_ago(block["min_years"]):
+        return False
+    if block.get("max_years") is not None and day < years_ago(block["max_years"]):
+        return False
+    return True
+
+
+BLOCKS = {
+    "participation": participation,
+    "has_skill": has_skill,
+    "worked_with": worked_with,
+    "program_all_stages": program_all_stages,
+    "pre_hire": pre_hire,
+    "person": person_block,
+    "hire_period": hire_period,
+}
 
 
 def matches(block, person):
@@ -122,4 +215,4 @@ def answer(query):
     shape = query["answer_shape"]["type"]
     if shape == "count":
         return [{"count": len(found)}]
-    return [{"id": p, "name": people[p]} for p in found]
+    return [{"id": p, "name": people[p]["name"]} for p in found]
