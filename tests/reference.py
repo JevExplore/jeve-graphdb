@@ -10,6 +10,8 @@ from query_normalization.masking import read, skeleton
 
 
 def to_date(text):
+    if not text:
+        return None
     return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
 
 
@@ -61,11 +63,21 @@ def years_ago(n):
         return today.replace(year=today.year - n, day=28)
 
 
+def end_of(row):
+    """종료일이 없으면 진행 중으로 보고 오늘."""
+    return row["end"] or date.today()
+
+
+def spans(rows):
+    """기간을 아는 줄(시작일 있음)의 (시작일, 종료일)."""
+    return [(r["start"], end_of(r)) for r in rows if r["start"]]
+
+
 def period_ok(period, row):
     if period["kind"] == "recent_years":
-        return row["end"] >= years_ago(period["value"])
-    return ((not period.get("from") or row["end"] >= date.fromisoformat(period["from"]))
-            and (not period.get("to") or row["start"] <= date.fromisoformat(period["to"])))
+        return end_of(row) >= years_ago(period["value"])
+    return ((not period.get("from") or end_of(row) >= date.fromisoformat(period["from"]))
+            and (not period.get("to") or (row["start"] is not None and row["start"] <= date.fromisoformat(period["to"]))))
 
 
 def row_ok(block, row):
@@ -109,7 +121,7 @@ def participation(block, person):
     if block.get("min_count") and count_projects(mine) < block["min_count"]:
         return False
     if block.get("min_years") is not None or block.get("max_years") is not None:
-        days = merged_days([(r["start"], r["end"]) for r in mine])
+        days = merged_days(spans(mine))
         if block.get("min_years") is not None and days < block["min_years"] * DAYS_PER_YEAR:
             return False
         if block.get("max_years") is not None and days > block["max_years"] * DAYS_PER_YEAR:
@@ -161,7 +173,8 @@ def coworkers():
     for project, rs in by_project.items():
         for a in rs:
             for b in rs:
-                if a["person"] != b["person"] and a["start"] <= b["end"] and b["start"] <= a["end"]:
+                if (a["person"] != b["person"] and a["start"] and b["start"]
+                        and a["start"] <= end_of(b) and b["start"] <= end_of(a)):
                     shared.setdefault((a["person"], b["person"]), set()).add(project)
     return shared
 
@@ -191,6 +204,8 @@ def person_block(block, person):
 def hire_period(block, person):
     people, _ = data()
     day = people[person][block.get("basis") or "hire"]
+    if day is None:
+        return False
     period = block.get("period")
     if period and period["kind"] == "recent_years" and day < years_ago(period["value"]):
         return False
@@ -252,9 +267,10 @@ def measure(query, person, by):
         b = next(b for b in query["blocks"] if b["type"] == "worked_with" and not b.get("negate"))
         return max([len(coworkers().get((person, o), ())) for o in b["person"]["codes"]] + [0]), None
     mine = measured(query, person)
-    latest = max((r["end"] for r in mine), default=None)
+    known = spans(mine)
+    latest = max((e for _, e in known), default=None)
     if by == "days":
-        return merged_days([(r["start"], r["end"]) for r in mine]), latest
+        return merged_days(known), latest
     return count_projects(mine), latest
 
 

@@ -4,8 +4,11 @@
 - Neo4j가 있으면: 실행 결과를 normalized 데이터로 직접 계산한 결과(tests/reference.py)와 비교한다.
   접속 정보(.env의 NEO4J_*)가 없거나 접속이 안 되면 건너뛴다.
 """
+from datetime import date, timedelta
+
 import pytest
 
+from cypher_conversion import build
 from cypher_conversion.build import build_cypher
 from tests import reference
 
@@ -179,6 +182,26 @@ def test_shared_count_needs_worked_with():
         build_cypher(query(part(client=any_of(v(SKT))), shape="top_n", n=3, by="shared_project_count"))
 
 
+def test_pre_hire_block_never_drops_project_condition():
+    """칸 검사를 거치지 않고 불려도 사내 프로젝트 조건을 빼고 실행하지 않는다."""
+    with pytest.raises(ValueError):
+        build.pre_hire(block("pre_hire", program=v("B0011")), build.Params())
+
+
+@pytest.mark.parametrize("bad", [
+    {"negate": False, "client": any_of(v(SKT))},                                        # type 없음
+])
+def test_block_without_type_rejected(bad):
+    with pytest.raises(ValueError):
+        build_cypher(query(bad))
+
+
+@pytest.mark.parametrize("n", [None, 0, -1, 2.5, "3", True])
+def test_top_n_needs_positive_int(n):
+    with pytest.raises(ValueError):
+        build_cypher(query(part(client=any_of(v(SKT))), shape="top_n", n=n))
+
+
 def test_fallback_rejected():
     with pytest.raises(ValueError):
         build_cypher({**CASES["고객사"], "fallback": {"reason": "PATH"}})
@@ -204,3 +227,72 @@ def test_same_as_reference(run_cypher, name):
         assert len(got) == 1 and got[0] == pytest.approx(expected[0])
     else:
         assert got == expected
+
+
+# ---------------------------------------------------------------- 날짜 규칙 (지금 데이터와 무관하게)
+#
+# 그래프 대신 값을 직접 넣어 Neo4j에서 계산하고, 같은 규칙의 Python 계산과 비교한다.
+# 종료일 없음 = 진행 중(오늘까지), 시작일 없음 = 기간을 모름.
+
+TODAY = date.today()
+D = date.fromisoformat
+
+INTERVALS = {
+    "떨어짐": [(D("2020-01-01"), D("2020-01-31")), (D("2020-03-01"), D("2020-03-10"))],
+    "겹침": [(D("2020-01-01"), D("2020-12-31")), (D("2020-06-01"), D("2021-06-30"))],
+    "안에 들어감": [(D("2020-01-01"), D("2020-12-31")), (D("2020-03-01"), D("2020-03-31"))],
+    "바로 이어짐": [(D("2020-01-01"), D("2020-01-31")), (D("2020-02-01"), D("2020-02-29"))],
+    "같은 기간": [(D("2021-01-01"), D("2021-01-10"))] * 3,
+    "순서 섞임": [(D("2022-05-01"), D("2022-05-31")), (D("2020-01-01"), D("2020-01-10")), (D("2022-04-20"), D("2022-05-05"))],
+    "셋이 이어서 겹침": [(D("2020-01-01"), D("2020-01-20")), (D("2020-03-01"), D("2020-03-20")), (D("2020-01-15"), D("2020-03-05"))],
+    "하루": [(D("2020-01-01"), D("2020-01-01"))],
+    "없음": [],
+}
+
+
+@pytest.mark.parametrize("name", INTERVALS)
+def test_merged_days_rule(run_cypher, name):
+    got = run_cypher(f"RETURN {build.merged_days('$iv')} AS days", {"iv": [list(x) for x in INTERVALS[name]]})
+    assert got[0]["days"] == reference.merged_days(INTERVALS[name])
+
+
+ROWS = {
+    "기간 있음": {"start": D("2019-01-01"), "end": D("2021-06-30")},
+    "종료일 없음 (진행 중)": {"start": D("2019-01-01"), "end": None},
+    "시작일 없음": {"start": None, "end": D("2021-06-30")},
+    "둘 다 없음": {"start": None, "end": None},
+}
+PERIODS = {
+    "최근 3년": {"kind": "recent_years", "value": 3},
+    "~부터": {"kind": "range", "from": "2022-01-01"},
+    "~까지": {"kind": "range", "to": "2020-12-31"},
+    "범위": {"kind": "range", "from": "2020-01-01", "to": "2020-12-31"},
+}
+
+
+@pytest.mark.parametrize("row", ROWS)
+@pytest.mark.parametrize("period", PERIODS)
+def test_period_rule_with_missing_dates(run_cypher, row, period):
+    params = build.Params()
+    conditions = build.period_conditions(PERIODS[period], params)
+    got = run_cypher(f"WITH $row AS r RETURN coalesce({' AND '.join(conditions)}, false) AS ok",
+                     {**params.values, "row": ROWS[row]})
+    assert got[0]["ok"] == reference.period_ok(PERIODS[period], ROWS[row])
+
+
+def test_ongoing_row_counts_until_today(run_cypher):
+    start = TODAY - timedelta(days=99)
+    got = run_cypher(f"WITH $row AS r RETURN {build.merged_days(f'[{build.SPAN}]')} AS days",
+                     {"row": {"start": start, "end": None}})
+    assert got[0]["days"] == 100
+
+
+@pytest.mark.parametrize("negate", [False, True])
+def test_unknown_hire_date(run_cypher, negate):
+    """입사일을 모르면 '입사 15년 이상'에 들지 않고, NOT('15년 이상 제외')이면 남는다."""
+    b = {**block("hire_period", min_years=15), "negate": negate}
+    params = build.Params()
+    condition = build.block_condition(b, params)
+    got = run_cypher(f"WITH {{ax_start_year: null, start_year: null}} AS p RETURN coalesce({condition}, false) AS ok",
+                     params.values)
+    assert got[0]["ok"] == negate

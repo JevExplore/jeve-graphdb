@@ -48,13 +48,21 @@ def has_any(list_expr):
     return lambda param: f"any(x IN {list_expr} WHERE x IN {param})"
 
 
+# 이력 기간에 빈 값이 올 수 있다.
+# - 종료일이 없으면 진행 중으로 보고 오늘까지 친다.
+# - 시작일이 없으면 기간을 알 수 없어 기간 합에서 빼고, 시작일이 필요한 비교("~까지")에서는 맞지 않는 것으로 본다.
+END = "coalesce(r.end, date())"
+SPAN = f"[r.start, {END}]"
+HAS_START = "r.start IS NOT NULL"
+
+
 def period_conditions(period, params):
     """이력 선 r의 기간이 주어진 기간과 하루라도 겹치는지 (2026-11-16 결정)."""
     if period["kind"] == "recent_years":
-        return [f"r.end >= date() - duration({{years: {params.add(period['value'])}}})"]
+        return [f"{END} >= date() - duration({{years: {params.add(period['value'])}}})"]
     out = []
     if period.get("from"):
-        out.append(f"r.end >= date({params.add(period['from'])})")
+        out.append(f"{END} >= date({params.add(period['from'])})")
     if period.get("to"):
         out.append(f"r.start <= date({params.add(period['to'])})")
     return out
@@ -134,18 +142,14 @@ def participation(block, params):
     exists = f"EXISTS {{ MATCH {IN_HOUSE}{where(in_house)} }}"
     out = [exists]
 
-    if block.get("min_count"):
+    if block.get("min_count") is not None:
         # 프로젝트 수: 사내 프로젝트 + 입사 전 이력 줄 (입사 전은 코드가 없지만 한 줄이 프로젝트 하나, 2026-11-23 합의)
         count = project_count(in_house, pre_hire_conditions(block, params))
         out.append(f"{count} >= {params.add(block['min_count'])}")
 
     if block.get("min_years") is not None or block.get("max_years") is not None:
         # 기간 합: 겹친 기간은 한 번만, 입사 전 이력 포함, 1년 = 365일 (4-1, 2026-11-16 결정)
-        intervals = f"COLLECT {{ MATCH {IN_HOUSE}{where(in_house)} RETURN [r.start, r.end] }}"
-        pre = pre_hire_conditions(block, params)
-        if pre is not None:
-            intervals += f" + COLLECT {{ MATCH {PRE_HIRE}{where(pre)} RETURN [r.start, r.end] }}"
-        days = merged_days(f"({intervals})")
+        days = merged_days(f"({intervals_expr(in_house, pre_hire_conditions(block, params))})")
         if block.get("min_years") is not None:
             out.append(f"{days} >= {params.add(block['min_years'] * DAYS_PER_YEAR)}")
         if block.get("max_years") is not None:
@@ -204,7 +208,10 @@ def program_all_stages(block, params):
 
 def pre_hire(block, params):
     """입사 전 이력 선 PRE_HIRE_SERVED 하나에서 모든 칸이 함께 맞는다."""
-    return f"EXISTS {{ MATCH {PRE_HIRE}{where(pre_hire_conditions(block, params))} }}"
+    conditions = pre_hire_conditions(block, params)
+    if conditions is None:  # 사내 프로젝트, 사업 조건은 입사 전 이력에 걸 수 없다. 조건을 빼고 실행하지 않는다
+        raise ValueError(f"입사 전 이력 블록에 사내 프로젝트, 사업 조건이 있다: {block}")
+    return f"EXISTS {{ MATCH {PRE_HIRE}{where(conditions)} }}"
 
 
 def person(block, params):
@@ -215,9 +222,12 @@ HIRE_BASIS = {"hire": "p.ax_start_year", "career": "p.start_year"}
 
 
 def hire_period(block, params):
-    """입사일(hire) 또는 경력 시작일(career). N년 이상 = 그 날짜가 오늘에서 N년 전이거나 그 전."""
+    """입사일(hire) 또는 경력 시작일(career). N년 이상 = 그 날짜가 오늘에서 N년 전이거나 그 전.
+
+    날짜가 없는 사람은 조건에 맞지 않는 것으로 본다. NOT이면 ("연차 20년 넘는 사람 제외") 남는다.
+    """
     day = HIRE_BASIS[block.get("basis") or "hire"]
-    out = []
+    out = [f"{day} IS NOT NULL"]
     period = block.get("period")
     if period and period["kind"] == "recent_years":
         out.append(f"{day} >= date() - duration({{years: {params.add(period['value'])}}})")
@@ -230,7 +240,7 @@ def hire_period(block, params):
         out.append(f"{day} <= date() - duration({{years: {params.add(block['min_years'])}}})")
     if block.get("max_years") is not None:
         out.append(f"{day} >= date() - duration({{years: {params.add(block['max_years'])}}})")
-    return " AND ".join(out) or "true"
+    return " AND ".join(out)
 
 
 BLOCKS = {
@@ -260,6 +270,8 @@ COMMON_FIELDS = {"type", "negate"}
 # ---------------------------------------------------------------- 조합과 결과 형태
 
 def block_condition(block, params):
+    if "type" not in block:
+        raise ValueError(f"블록 종류(type)가 없다: {block}")
     build = BLOCKS.get(block["type"])
     if build is None:
         raise NotImplementedError(f"아직 만들지 않은 블록: {block['type']}")
@@ -303,9 +315,10 @@ def measured_rows(query, params):
 
 
 def intervals_expr(in_house, pre):
-    out = f"COLLECT {{ MATCH {IN_HOUSE}{where(in_house)} RETURN [r.start, r.end] }}"
+    """기간을 아는 이력 줄의 [시작일, 종료일] 목록. pre가 None이면 입사 전 이력은 넣지 않는다."""
+    out = f"COLLECT {{ MATCH {IN_HOUSE}{where([*in_house, HAS_START])} RETURN {SPAN} }}"
     if pre is not None:
-        out += f" + COLLECT {{ MATCH {PRE_HIRE}{where(pre)} RETURN [r.start, r.end] }}"
+        out += f" + COLLECT {{ MATCH {PRE_HIRE}{where([*pre, HAS_START])} RETURN {SPAN} }}"
     return out
 
 
@@ -382,8 +395,11 @@ def group_tail(label):
 
 def top_n(query, params):
     shape = query["answer_shape"]
+    n = shape.get("n")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise ValueError(f"top_n의 n은 1 이상의 정수여야 한다: {n!r}")
     return measure(query, shape.get("by") or "project_count", params) + [
-        f"RETURN p.id AS id, p.name AS name, value ORDER BY value DESC, latest DESC, id LIMIT {params.add(shape['n'])}"]
+        f"RETURN p.id AS id, p.name AS name, value ORDER BY value DESC, latest DESC, id LIMIT {params.add(n)}"]
 
 
 AGGREGATES = {"avg": "avg", "sum": "sum"}
