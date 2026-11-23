@@ -107,6 +107,12 @@ CASES = {
     "묶어 세기에 입사 전 고객사 포함": query(part(role=any_of(v(DEVELOPER))), shape="group_count", by="client"),
     "사업별은 사내만": query(part(role=any_of(v(DEVELOPER))), shape="group_count", by="program"),
     "프로젝트 수 순위에 입사 전 포함": query(part(tech=all_of(v(ORACLE))), shape="top_n", n=10, by="project_count"),
+    "보유 기술 기준 역할별 (그 기술 쓴 이력에서)": query(block("has_skill", tech=any_of(v(JAVA))), shape="group_count", by="role"),
+    "보유 기술 기준 고객사별 (그 기술 쓴 이력에서)": query(block("has_skill", tech=any_of(v(REDIS)), min_proficiency="중"),
+                                          shape="group_count", by="client"),
+    "블록 없음 (전원)": query(shape="count"),
+    "입사 1.5년 이상 (소수 연수)": query(block("hire_period", min_years=1.5), shape="count"),
+    "최근 0.5년 참여": query(part(client=any_of(v(SKT)), period={"kind": "recent_years", "value": 0.5}), shape="count"),
     "평균 참여 기간": query(part(client=any_of(v(SKT))), shape="aggregate", func="avg", field="days"),
     "참여 기간 합": query(block("has_skill", tech=any_of(v(K8S))), shape="aggregate", func="sum", field="days"),
 }
@@ -200,6 +206,60 @@ def test_block_without_type_rejected(bad):
 def test_top_n_needs_positive_int(n):
     with pytest.raises(ValueError):
         build_cypher(query(part(client=any_of(v(SKT))), shape="top_n", n=n))
+
+
+def test_no_blocks_means_everyone():
+    cypher, params = build_cypher(query(shape="count"))
+    assert cypher == "MATCH (p:Person)\nRETURN count(p) AS count" and params == {}
+
+
+def test_years_and_count_built_once():
+    cypher, params = build_cypher(query(part(client=any_of(v(SKT)), min_count=2, min_years=1, max_years=5)))
+    assert cypher.count("reduce(n = 0") == 1
+    assert len(params) == 5  # SKT(사내), SKT(입사 전), min_count, min_years, max_years. 입사 전 조건은 한 번만
+
+
+SKT_ANY = any_of(v(SKT))
+BAD_QUERIES = {
+    "조건 블록 결과가 아님": None,
+    "blocks 없음": {"answer_shape": {"type": "find"}},
+    "blocks가 목록이 아님": {"blocks": {}, "answer_shape": {"type": "find"}},
+    "answer_shape 없음": {"blocks": []},
+    "결과 형태 type 없음": query(shape=None),
+    "모르는 결과 형태": query(shape="median"),
+    "group_count by 없음": query(part(client=SKT_ANY), shape="group_count"),
+    "group_count 모르는 by": query(part(client=SKT_ANY), shape="group_count", by="team"),
+    "top_n 모르는 by": query(part(client=SKT_ANY), shape="top_n", n=3, by="salary"),
+    "aggregate 모르는 func": query(part(client=SKT_ANY), shape="aggregate", func="max", field="days"),
+    "블록이 dict가 아님": query("participation"),
+    "모르는 블록 종류": query(block("team")),
+    "type이 문자열이 아님": query(block(["participation"])),
+    "기간 kind 없음": query(part(client=SKT_ANY, period={"from": "2020-01-01"})),
+    "기간 모르는 kind": query(part(client=SKT_ANY, period={"kind": "since"})),
+    "recent_years value 없음": query(part(client=SKT_ANY, period={"kind": "recent_years"})),
+    "recent_years value 0": query(part(client=SKT_ANY, period={"kind": "recent_years", "value": 0})),
+    "모르는 숙련도": query(block("has_skill", tech=any_of(v(JAVA)), min_proficiency="최상")),
+    "모르는 입사 기준": query(block("hire_period", basis="birth", min_years=1)),
+    "함께 일함 상대 없음": query(block("worked_with", min_shared_projects=2)),
+    "사업 전 단계 사업 없음": query(block("program_all_stages")),
+    "사람 블록 사람 없음": query(block("person")),
+    "빈 값 목록": query(part(client=any_of())),
+    "values 없음": query(part(client={"match": "any"})),
+    "모르는 match": query(part(client={"match": "some", "values": [v(SKT)]})),
+    "값 목록 자리에 값 하나": query(part(client=v(SKT))),
+    "값 자리에 문자열": query(part(project="P0815")),
+    "값 목록 안에 문자열": query(part(client={"match": "any", "values": [SKT]})),
+    "숫자 칸에 문자열": query(part(client=SKT_ANY, min_count="3")),
+    "숫자 칸에 음수": query(part(client=SKT_ANY, min_years=-1)),
+    "숫자 칸에 True": query(part(client=SKT_ANY, min_count=True)),
+}
+
+
+@pytest.mark.parametrize("name", BAD_QUERIES)
+def test_bad_input_is_value_error(name):
+    """잘못된 입력은 KeyError, TypeError로 새지 않고 모두 ValueError로 멈춘다."""
+    with pytest.raises(ValueError):
+        build_cypher(BAD_QUERIES[name])
 
 
 def test_fallback_rejected():
@@ -296,3 +356,46 @@ def test_unknown_hire_date(run_cypher, negate):
     got = run_cypher(f"WITH {{ax_start_year: null, start_year: null}} AS p RETURN coalesce({condition}, false) AS ok",
                      params.values)
     assert got[0]["ok"] == negate
+
+
+@pytest.mark.parametrize("years", [1, 3, 15, 0.5, 1.5, 2.25])
+def test_years_ago_rule(run_cypher, years):
+    """N년 전: 달력 기준, 소수 연수는 개월로 (1.5년 = 18개월)."""
+    params = build.Params()
+    got = run_cypher(f"RETURN {build.ago(years, params)} AS day", params.values)
+    assert got[0]["day"].to_native() == reference.years_ago(years)
+
+
+def test_top_n_tie_without_latest_goes_last(run_cypher):
+    """값이 같으면 최근에 한 사람 먼저, 기간을 아는 이력이 없는 사람(latest 없음)은 동점 중 맨 뒤."""
+    rows = [{"id": "V3", "value": 2, "latest": None},
+            {"id": "V1", "value": 2, "latest": D("2020-01-01")},
+            {"id": "V2", "value": 2, "latest": D("2023-01-01")},
+            {"id": "V0", "value": 1, "latest": D("2025-01-01")},
+            {"id": "V4", "value": 2, "latest": None}]
+    got = run_cypher(f"UNWIND $rows AS x WITH x.id AS id, x.value AS value, x.latest AS latest "
+                     f"RETURN id ORDER BY {build.TOP_ORDER}", {"rows": rows})
+    expected = sorted(rows, key=lambda x: (-x["value"], -(x["latest"].toordinal() if x["latest"] else 0), x["id"]))
+    assert [r["id"] for r in got] == [r["id"] for r in expected] == ["V2", "V1", "V3", "V4", "V0"]
+
+
+def test_program_without_projects_matches_nobody(run_cypher):
+    """프로젝트가 하나도 없는 사업이면 '전 단계 참여'에 아무도 맞지 않는다.
+
+    그래프에 그런 사업을 잠깐 만들어야 해서 쓰기 트랜잭션을 열고 끝에 되돌린다 (아무것도 남지 않는다).
+    공용 서버에서는 돌지 않게 로컬 접속일 때만 실행한다.
+    """
+    import os
+    from cypher_conversion import run
+    if not any(h in os.environ.get("NEO4J_URI", "") for h in ("localhost", "127.0.0.1")):
+        pytest.skip("로컬 Neo4j에서만 실행 (되돌리는 쓰기 트랜잭션을 쓴다)")
+    params = build.Params()
+    condition = build.block_condition(block("program_all_stages", program=v("__TEST_EMPTY_PROGRAM")), params)
+    with run.driver().session() as session:
+        tx = session.begin_transaction()
+        try:
+            tx.run("CREATE (:Program {id: '__TEST_EMPTY_PROGRAM'}), (:Person {id: '__TEST_PERSON'})")
+            got = tx.run(f"MATCH (p:Person {{id: '__TEST_PERSON'}}) RETURN {condition} AS ok", params.values).single()
+        finally:
+            tx.rollback()
+    assert got["ok"] is False
