@@ -17,7 +17,10 @@ TIMEOUT_SECONDS = 10
 @cache
 def driver():
     load_dotenv(ROOT / ".env")
-    return GraphDatabase.driver(os.environ.get("NEO4J_URI", "bolt://127.0.0.1:17687"),
+    missing = [k for k in ("NEO4J_URI", "NEO4J_PASSWORD") if not os.environ.get(k)]
+    if missing:
+        raise RuntimeError(f".env에 {', '.join(missing)}가 없다 (예: NEO4J_URI=bolt://localhost:7687)")
+    return GraphDatabase.driver(os.environ["NEO4J_URI"],
                                 auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
 
 
