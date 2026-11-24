@@ -299,7 +299,7 @@ def group_count(query, found):
             keys = {"role": r["role_ids"], "tech": r["tech_ids"], "client": {r["client"]},
                     "domain": {r["domain"]}, "program": r["programs"]}[by]
             for k in keys:
-                if keep is None or k in keep:
+                if k is not None and (keep is None or k in keep):  # 입사 전 이력의 빈 도메인은 세지 않는다
                     groups.setdefault(k, set()).add(r["person"])
     out = [{"key": k, "name": names.get(k), "count": len(ps)} for k, ps in groups.items()]
     return sorted(out, key=lambda x: (-x["count"], x["key"]))
