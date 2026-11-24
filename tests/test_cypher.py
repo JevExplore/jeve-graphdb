@@ -4,6 +4,7 @@
 - Neo4j가 있으면: 실행 결과를 normalized 데이터로 직접 계산한 결과(tests/reference.py)와 비교한다.
   접속 정보(.env의 NEO4J_*)가 없거나 접속이 안 되면 건너뛴다.
 """
+from contextlib import contextmanager
 from datetime import date, timedelta
 
 import pytest
@@ -213,6 +214,12 @@ def test_no_blocks_means_everyone():
     assert cypher == "MATCH (p:Person)\nRETURN count(p) AS count" and params == {}
 
 
+def test_group_keys_from_pre_hire_never_null():
+    """입사 전 이력에서 꺼낸 도메인이 빈 값이면 key가 null인 줄로 세지 않는다 (사내 쪽은 MATCH로 저절로 빠진다)."""
+    cypher, _ = build_cypher(query(part(role=any_of(v(DEVELOPER))), shape="group_count", by="domain"))
+    assert "WITH r.domain_id AS key WHERE key IS NOT NULL" in cypher
+
+
 def test_years_and_count_built_once():
     cypher, params = build_cypher(query(part(client=any_of(v(SKT)), min_count=2, min_years=1, max_years=5)))
     assert cypher.count("reduce(n = 0") == 1
@@ -236,6 +243,14 @@ BAD_QUERIES = {
     "type이 문자열이 아님": query(block(["participation"])),
     "기간 kind 없음": query(part(client=SKT_ANY, period={"from": "2020-01-01"})),
     "기간 모르는 kind": query(part(client=SKT_ANY, period={"kind": "since"})),
+    "기간 from이 연도만": query(part(client=SKT_ANY, period={"kind": "range", "from": "2024"})),
+    "기간 to가 말": query(part(client=SKT_ANY, period={"kind": "range", "to": "작년"})),
+    "기간 from이 월까지만": query(part(client=SKT_ANY, period={"kind": "range", "from": "2024-01"})),
+    "기간 없는 날짜": query(part(client=SKT_ANY, period={"kind": "range", "from": "2024-02-30"})),
+    "기간 주 단위 날짜": query(part(client=SKT_ANY, period={"kind": "range", "from": "2024-W01-1"})),
+    "기간 from이 숫자": query(part(client=SKT_ANY, period={"kind": "range", "from": 2024})),
+    "입사 기간 from이 연도만": query(block("hire_period", period={"kind": "range", "from": "2020"})),
+    "입사 전 기간 to가 말": query(block("pre_hire", client=SKT_ANY, period={"kind": "range", "to": "작년"})),
     "recent_years value 없음": query(part(client=SKT_ANY, period={"kind": "recent_years"})),
     "recent_years value 0": query(part(client=SKT_ANY, period={"kind": "recent_years", "value": 0})),
     "모르는 숙련도": query(block("has_skill", tech=any_of(v(JAVA)), min_proficiency="최상")),
@@ -379,23 +394,39 @@ def test_top_n_tie_without_latest_goes_last(run_cypher):
     assert [r["id"] for r in got] == [r["id"] for r in expected] == ["V2", "V1", "V3", "V4", "V0"]
 
 
-def test_program_without_projects_matches_nobody(run_cypher):
-    """프로젝트가 하나도 없는 사업이면 '전 단계 참여'에 아무도 맞지 않는다.
+@contextmanager
+def rolled_back_tx():
+    """그래프에 시험용 노드를 잠깐 만들 쓰기 트랜잭션. 끝에 되돌려 아무것도 남지 않는다.
 
-    그래프에 그런 사업을 잠깐 만들어야 해서 쓰기 트랜잭션을 열고 끝에 되돌린다 (아무것도 남지 않는다).
     공용 서버에서는 돌지 않게 로컬 접속일 때만 실행한다.
     """
     import os
     from cypher_conversion import run
     if not any(h in os.environ.get("NEO4J_URI", "") for h in ("localhost", "127.0.0.1")):
         pytest.skip("로컬 Neo4j에서만 실행 (되돌리는 쓰기 트랜잭션을 쓴다)")
-    params = build.Params()
-    condition = build.block_condition(block("program_all_stages", program=v("__TEST_EMPTY_PROGRAM")), params)
     with run.driver().session() as session:
         tx = session.begin_transaction()
         try:
-            tx.run("CREATE (:Program {id: '__TEST_EMPTY_PROGRAM'}), (:Person {id: '__TEST_PERSON'})")
-            got = tx.run(f"MATCH (p:Person {{id: '__TEST_PERSON'}}) RETURN {condition} AS ok", params.values).single()
+            yield tx
         finally:
             tx.rollback()
+
+
+def test_program_without_projects_matches_nobody(run_cypher):
+    """프로젝트가 하나도 없는 사업이면 '전 단계 참여'에 아무도 맞지 않는다."""
+    params = build.Params()
+    condition = build.block_condition(block("program_all_stages", program=v("__TEST_EMPTY_PROGRAM")), params)
+    with rolled_back_tx() as tx:
+        tx.run("CREATE (:Program {id: '__TEST_EMPTY_PROGRAM'}), (:Person {id: '__TEST_PERSON'})")
+        got = tx.run(f"MATCH (p:Person {{id: '__TEST_PERSON'}}) RETURN {condition} AS ok", params.values).single()
     assert got["ok"] is False
+
+
+def test_group_by_domain_skips_pre_hire_without_domain(run_cypher):
+    """도메인이 없는 입사 전 이력은 도메인별 세기에서 빠진다 (key가 null인 줄이 나오지 않는다)."""
+    cypher, params = build_cypher(query(part(client=any_of(v("__TEST_CLIENT"))), shape="group_count", by="domain"))
+    with rolled_back_tx() as tx:
+        tx.run("CREATE (:Person {id: '__TEST_PERSON'})-[:PRE_HIRE_SERVED {role_ids: [], tech_ids: []}]->"
+               "(:Client {id: '__TEST_CLIENT'})")
+        got = tx.run(cypher, params).data()
+    assert got == []

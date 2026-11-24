@@ -9,6 +9,8 @@
 
 블록 하나는 사람 p에 대한 조건식 하나가 된다. 값은 문장에 넣지 않고 모두 $파라미터로 넘긴다.
 """
+import re
+from datetime import date
 
 DAYS_PER_YEAR = 365
 
@@ -300,6 +302,17 @@ def is_number(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
+def is_date(x):
+    """YYYY-MM-DD 형식의 있는 날짜인지. "2024", "작년", "2024-02-30"은 Neo4j date()에서 실행 중에 터지므로 미리 막는다."""
+    if not isinstance(x, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", x):
+        return False
+    try:
+        date.fromisoformat(x)
+    except ValueError:
+        return False
+    return True
+
+
 def check_value(name, value):
     if not isinstance(value, dict):
         raise ValueError(f"{name}의 값 모양이 아니다: {value!r}")
@@ -312,8 +325,8 @@ def check_period(period):
     if period["kind"] == "recent_years" and not (is_number(period.get("value")) and period["value"] > 0):
         raise ValueError(f"recent_years의 value는 0보다 큰 수여야 한다: {period!r}")
     for key in ("from", "to"):
-        if period.get(key) is not None and not isinstance(period[key], str):
-            raise ValueError(f"기간 {key}는 날짜 문자열이어야 한다: {period!r}")
+        if period.get(key) is not None and not is_date(period[key]):
+            raise ValueError(f"기간 {key}는 YYYY-MM-DD 날짜여야 한다: {period!r}")
 
 
 def check_block(block):
@@ -458,7 +471,9 @@ GROUP_KEYS = {
     "role": ("UNWIND r.role_ids AS key", "UNWIND r.role_ids AS key", "Role"),
     "tech": ("UNWIND r.tech_ids AS key", "UNWIND r.tech_ids AS key", "Skill"),
     "client": ("MATCH (pj)-[:FOR_CLIENT]->(k0:Client) WITH k0.id AS key", "WITH c.id AS key", "Client"),
-    "domain": ("MATCH (pj)-[:IN_DOMAIN]->(k0:Domain) WITH k0.id AS key", "WITH r.domain_id AS key", "Domain"),
+    # 입사 전 이력은 도메인이 속성이라 빈 값이 올 수 있다. 사내 쪽(MATCH)처럼 빼서 key가 null인 줄을 만들지 않는다
+    "domain": ("MATCH (pj)-[:IN_DOMAIN]->(k0:Domain) WITH k0.id AS key",
+               "WITH r.domain_id AS key WHERE key IS NOT NULL", "Domain"),
     "program": ("MATCH (pj)-[:IN_PROGRAM]->(k0:Program) WITH k0.id AS key", None, "Program"),  # 입사 전 이력엔 사업이 없다
 }
 
