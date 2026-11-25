@@ -8,8 +8,11 @@ ORACLE = {"type": "participation", "client": {"match": "any", "texts": ["[고객
           "tech": {"match": "all", "texts": ["오라클"]}}
 
 
-def output(*blocks, mode="new", fallback=None):
-    return {"mode": mode, "blocks": list(blocks), "answer_shape": {"type": "find"}, "fallback": fallback}
+SHARED = {"type": "top_n", "n": 3, "by": "shared_project_count"}
+
+
+def output(*blocks, mode="new", fallback=None, shape=None):
+    return {"mode": mode, "blocks": list(blocks), "answer_shape": shape or {"type": "find"}, "fallback": fallback}
 
 
 @pytest.fixture
@@ -107,6 +110,22 @@ def test_no_data_ends(model):
     outputs.append(output(fallback={"reason": "NO_DATA", "missing": ["거주지"]}))
     assert pipeline.ask("서울 사는 개발자") == {
         "status": "end", "message": "거주지 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요."}
+
+
+@pytest.mark.parametrize("blocks, first, fallback", [
+    ([{"type": "participation"}, {"type": "worked_with", "person": "[사람1]"}], "worked_with", None),
+    ([{"type": "participation"}, {"type": "worked_with", "negate": True}], "participation", {"reason": "AGG"}),
+])
+def test_check_shared(blocks, first, fallback):
+    got = output(*blocks, shape=SHARED)
+    pipeline.check_shared(got)
+    assert got["blocks"][0]["type"] == first and got["fallback"] == fallback
+
+
+def test_shared_without_partner_falls_back(model):
+    _, outputs = model
+    outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]}}, shape=SHARED))
+    assert pipeline.ask("SKT 해 본 사람 중 같이 한 프로젝트 제일 많은 3명")["result"]["fallback"] == {"reason": "AGG"}
 
 
 def test_jev_confirms(model, judge):

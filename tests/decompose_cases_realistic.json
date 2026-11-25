@@ -1,6 +1,6 @@
 {
   "description": "질문 분해 테스트, 실사용형 (이슈 #2). User1이 실제로 쓸 말투로 만든 질문. 데이터에 있는 조건만 쓰고, 애매한 말(시니어 등) 대신 숫자가 분명한 표현을 쓴다. 채점 질문(gold)과 겹치지 않는다. 형식은 decompose_cases.json과 같다.",
-  "version": "2026-11-18",
+  "version": "2026-11-25",
   "status": "사용자 검토 완료 (2026-11-17). 팀 결정 반영 (2026-11-18)",
   "reading_rules": {
     "쓴, 써본, 다뤄본, 해본 + 기간(N년)": "participation 블록 tech + min_years (입사 전 포함, 달력 기간)",
@@ -13,7 +13,8 @@
     "N년 미만, N년 안 된": "max_years N (min_은 이상, max_는 이하. 연수는 경계 차이를 무시하고 N 그대로)",
     "N개 미만, N번 넘게 (정수 칸)": "미만은 max N-1, 넘게는 min N+1",
     "연차 N년": "hire_period basis career (총 경력). 2026-11-18 팀 확정",
-    "~제외, ~빼고": "그 블록에 negate true"
+    "~제외, ~빼고": "그 블록에 negate true",
+    "top_n, group_count, aggregate": "재는 대상 블록이 맨 앞. 대상이 없으면 재는 말의 동사와 짝인 조건 (없으면 가장 가까운 조건), group_count는 by 칸을 가진 블록 (2026-11-23 결정)"
   },
   "cases": [
     {
@@ -529,6 +530,42 @@
         "answer_shape": {"type": "top_n", "n": 3, "by": "project_count"},
         "fallback": null
       }
+    },
+    {
+      "id": "R35",
+      "covers": ["top_n", "days", "재는 대상", "동사 짝"],
+      "question": "이마트 프로젝트 해본 사람 중에 자바 잘하는 사람, 오래 한 순으로 3명",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["이마트"]}},
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["자바"]},
+           "min_proficiency": "중"}
+        ],
+        "answer_shape": {"type": "top_n", "n": 3, "by": "days"},
+        "fallback": null
+      },
+      "note": "\"오래 한\"은 \"프로젝트 해본\"과 짝이라 이마트 블록이 맨 앞 (2026-11-25 결정)"
+    },
+    {
+      "id": "R36",
+      "covers": ["group_count", "role", "재는 대상"],
+      "question": "레디스 잘하는 사람 중에 SK하이닉스 프로젝트 해본 사람들 역할별로 몇 명씩이야",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "client": {"match": "any", "texts": ["SK하이닉스"]}},
+          {"type": "has_skill", "negate": false,
+           "tech": {"match": "all", "texts": ["레디스"]},
+           "min_proficiency": "중"}
+        ],
+        "answer_shape": {"type": "group_count", "by": "role"},
+        "fallback": null
+      },
+      "note": "group_count는 by 칸을 가진 블록을 잰다 (2026-11-25)"
     }
   ]
 }
