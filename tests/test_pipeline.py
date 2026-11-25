@@ -112,12 +112,13 @@ def test_no_data_ends(model):
         "status": "end", "message": "거주지 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요."}
 
 
-@pytest.mark.parametrize("blocks, first, fallback", [
-    ([{"type": "participation"}, {"type": "worked_with", "person": "[사람1]"}], "worked_with", None),
-    ([{"type": "participation"}, {"type": "worked_with", "negate": True}], "participation", {"reason": "AGG"}),
+@pytest.mark.parametrize("blocks, preset, first, fallback", [
+    ([{"type": "participation"}, {"type": "worked_with", "person": "[사람1]"}], None, "worked_with", None),
+    ([{"type": "participation"}, {"type": "worked_with", "negate": True}], None, "participation", {"reason": "AGG"}),
+    ([{"type": "participation"}], {"reason": "PATH"}, "participation", {"reason": "PATH"}),
 ])
-def test_check_shared(blocks, first, fallback):
-    got = output(*blocks, shape=SHARED)
+def test_check_shared(blocks, preset, first, fallback):
+    got = output(*blocks, fallback=preset, shape=SHARED)
     pipeline.check_shared(got)
     assert got["blocks"][0]["type"] == first and got["fallback"] == fallback
 
