@@ -1,0 +1,283 @@
+{
+  "description": "Text2Cypher 평가 케이스 (#16). input은 Text2Cypher가 받는 ready 결과(docs/condition_block_format.md 2절), expected는 정답. 채점은 id로만 한다 (find, OTHER: 집합 / count: 숫자 / top_n: 순서까지).",
+  "data_version": "TODO: 정답을 뽑은 데이터 기준 (예: skeleton/dictionary 0.3.1)",
+  "expected_format": {
+    "ids": "답인 노드의 id 목록. 사람이면 Person id, OTHER면 Project, Client 등의 id",
+    "count": "count 답 모양일 때 숫자"
+  },
+  "cases": [
+    {
+      "id": "T01",
+      "reason": "PATH",
+      "question": "박서준이랑 같이 일했던 사람들이 또 같이 일한 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "[사람1]이랑 같이 일했던 사람들이 또 같이 일한 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {"[사람1]": {"type": "Person", "codes": ["TODO"]}},
+        "blocks": [
+          {"type": "worked_with", "negate": false,
+           "person": {"text": "[사람1]", "codes": ["TODO"], "status": "confirmed", "method": "name"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T02",
+      "reason": "PATH",
+      "question": "KEPLA 4차 팀원들이랑 예전에 같이 일해 봤고 Spark 써 본 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "[프로젝트1] 팀원들이랑 예전에 같이 일해 봤고 Spark 써 본 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {"[프로젝트1]": {"type": "Project", "codes": ["TODO"]}},
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "values": [{"text": "Spark", "codes": ["TODO"], "status": "confirmed", "method": "dictionary"}]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T03",
+      "reason": "PATH",
+      "question": "SKT 프로젝트 했던 사람들이랑 같이 일해 봤는데 SKT 프로젝트는 안 해 본 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "[고객사1] 프로젝트 했던 사람들이랑 같이 일해 봤는데 [고객사1] 프로젝트는 안 해 본 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {"[고객사1]": {"type": "Client", "codes": ["C0001"]}},
+        "blocks": [
+          {"type": "participation", "negate": true,
+           "client": {"match": "any", "values": [{"text": "[고객사1]", "codes": ["C0001"], "status": "confirmed", "method": "name"}]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T04",
+      "reason": "PATH",
+      "question": "이서연이 했던 프로젝트들 고객사에서 일해 본 사람 알려줘",
+      "input": {
+        "mode": "new",
+        "masked_question": "[사람1]이 했던 프로젝트들 고객사에서 일해 본 사람 알려줘",
+        "previous_masked_question": null,
+        "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0159"]}},
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T05",
+      "reason": "ORDER",
+      "question": "SOFA 끝나고 바로 KEPLA로 넘어간 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "[사업1] 끝나고 바로 [사업2]로 넘어간 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {"[사업1]": {"type": "Program", "codes": ["B0011"]},
+                         "[사업2]": {"type": "Program", "codes": ["TODO"]}},
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "program": {"text": "[사업1]", "codes": ["B0011"], "status": "confirmed", "method": "name"}},
+          {"type": "participation", "negate": false,
+           "program": {"text": "[사업2]", "codes": ["TODO"], "status": "confirmed", "method": "name"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "ORDER"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T06",
+      "reason": "ORDER",
+      "question": "개발자로 일하다가 나중에 PL 맡은 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "개발자로 일하다가 나중에 PL 맡은 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "values": [{"text": "개발자", "codes": ["R0013"], "status": "confirmed", "method": "dictionary"}]}},
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "values": [{"text": "PL", "codes": ["R0003"], "status": "confirmed", "method": "dictionary"}]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "ORDER"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T07",
+      "reason": "ORDER",
+      "question": "Java 쓰다가 나중에 Kotlin 프로젝트로 넘어간 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "Java 쓰다가 나중에 Kotlin 프로젝트로 넘어간 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed", "method": "dictionary"}]}},
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "values": [{"text": "Kotlin", "codes": ["TODO"], "status": "confirmed", "method": "dictionary"}]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "ORDER"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T08",
+      "reason": "COMPARE",
+      "question": "PM 경험이 PL 경험보다 많은 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "PM 경험이 PL 경험보다 많은 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "values": [{"text": "PM", "codes": ["R0001"], "status": "confirmed", "method": "dictionary"}]}},
+          {"type": "participation", "negate": false,
+           "role": {"match": "any", "values": [{"text": "PL", "codes": ["R0003"], "status": "confirmed", "method": "dictionary"}]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "COMPARE"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T09",
+      "reason": "COMPARE",
+      "question": "Java보다 Python 프로젝트를 더 많이 해 본 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "Java보다 Python 프로젝트를 더 많이 해 본 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed", "method": "dictionary"}]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "COMPARE"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T10",
+      "reason": "COMPARE",
+      "question": "입사 전 경력이 입사 후 경력보다 긴 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "입사 전 경력이 입사 후 경력보다 긴 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "COMPARE"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T11",
+      "reason": "AGG",
+      "question": "참여 기간 중앙값이 제일 긴 고객사는 어디야?",
+      "input": {
+        "mode": "new",
+        "masked_question": "참여 기간 중앙값이 제일 긴 고객사는 어디야?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "AGG"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T12",
+      "reason": "AGG",
+      "question": "프로젝트 하나에 평균 1년 넘게 있었던 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "프로젝트 하나에 평균 1년 넘게 있었던 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "AGG"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T13",
+      "reason": "AGG",
+      "question": "고객사 5곳 이상 경험해 본 사람은?",
+      "input": {
+        "mode": "new",
+        "masked_question": "고객사 5곳 이상 경험해 본 사람은?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "AGG"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T14",
+      "reason": "OTHER",
+      "question": "가장 최근에 시작한 프로젝트가 뭐야?",
+      "input": {
+        "mode": "new",
+        "masked_question": "가장 최근에 시작한 프로젝트가 뭐야?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "OTHER"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T15",
+      "reason": "OTHER",
+      "question": "참여 인원이 제일 많은 프로젝트는?",
+      "input": {
+        "mode": "new",
+        "masked_question": "참여 인원이 제일 많은 프로젝트는?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "OTHER"}
+      },
+      "expected": null
+    },
+    {
+      "id": "T16",
+      "reason": "OTHER",
+      "question": "Kafka 쓴 프로젝트가 제일 많은 고객사는?",
+      "input": {
+        "mode": "new",
+        "masked_question": "Kafka 쓴 프로젝트가 제일 많은 고객사는?",
+        "previous_masked_question": null,
+        "placeholders": {},
+        "blocks": [],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "OTHER"}
+      },
+      "expected": null
+    }
+  ]
+}
