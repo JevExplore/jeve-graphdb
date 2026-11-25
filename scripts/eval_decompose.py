@@ -12,6 +12,7 @@ from query_normalization.masking import leaked_names, lookup_key, mask, unmask
 
 CASE_FILES = [ROOT / "tests/decompose_cases.json", ROOT / "tests/decompose_cases_realistic.json"]
 SET_LABELS = {"D": "기능 확인용", "R": "실사용형"}
+MEASURED = {"top_n", "group_count", "aggregate"}
 
 
 def load_cases():
@@ -84,6 +85,9 @@ def compare(expected, got):
         "blocks": (sorted(map(canonical_block, expected["blocks"])),
                    sorted(map(canonical_block, got.get("blocks") or []))),
     }
+    if expected["answer_shape"]["type"] in MEASURED and expected["blocks"]:
+        blocks = got.get("blocks") or [None]
+        checks["first_block"] = (canonical_block(expected["blocks"][0]), blocks[0] and canonical_block(blocks[0]))
     return [f"{name}\n      기대 {want}\n      결과 {have}" for name, (want, have) in checks.items() if want != have]
 
 

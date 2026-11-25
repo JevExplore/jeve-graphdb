@@ -51,6 +51,7 @@ def proceed(sid):
     if leaked_names(user_message(session["masked"], previous)):
         return end(sid, GUARD_MESSAGE)
     got, _ = decompose(session["masked"], previous)
+    check_shared(got)
     if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
         missing = ", ".join(fallback.get("missing") or ["그"])
         return end(sid, f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
@@ -85,6 +86,17 @@ def proceed(sid):
         "answer_shape": result["answer_shape"],
         "fallback": result["fallback"],
     }}
+
+
+def check_shared(got):
+    """같이 한 프로젝트 수는 함께 일한 상대 블록을 맨 앞에 두고 잰다. 상대가 없으면 AGG로 넘긴다."""
+    if got["answer_shape"].get("by") != "shared_project_count" or got["fallback"]:
+        return
+    blocks = got["blocks"]
+    if partner := next((b for b in blocks if b["type"] == "worked_with" and not b.get("negate")), None):
+        blocks.insert(0, blocks.pop(blocks.index(partner)))
+    else:
+        got["fallback"] = {"reason": "AGG"}
 
 
 def unresolved(result):
