@@ -17,6 +17,7 @@ def test_request():
     ({"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.84}}, None),
     ({"choice": jev.UNSURE_LABEL, "probabilities": {jev.UNSURE_LABEL: 0.99}}, None),
     ({"choice": "S0067 Oracle"}, None),
+    ({"choice": "Oracle", "probabilities": {"Oracle": 0.99}}, None),
 ])
 def test_decided(answer, code):
-    assert jev.decided(answer) == code
+    assert jev.decided("tech", answer) == code

@@ -62,8 +62,8 @@ def proceed(sid):
         if leaked_names(to_json([state, [q["instructions"] for q in questions.values()]])):
             return end(sid, GUARD_MESSAGE)
         answers = jev.ask(state, questions)
-        for qid, (_, value) in zip(questions, pending):
-            if code := jev.decided(answers.get(qid, {})):
+        for qid, (kind, value) in zip(questions, pending):
+            if code := jev.decided(kind, answers.get(qid, {})):
                 value.update(codes=[code], status="confirmed", method="jev")
     # 되묻기 B가 붙기 전까지 확정 못 한 값은 안내하고 끝낸다
     if hit := next(unresolved(result), None):

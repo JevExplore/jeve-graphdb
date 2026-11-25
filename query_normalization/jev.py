@@ -94,9 +94,9 @@ def ask(state, questions):
             time.sleep(2 ** attempt)
 
 
-def decided(answer):
-    """목록 항목을 골랐고 확률이 기준 이상이면 그 코드, 아니면 None."""
+def decided(kind, answer):
+    """보낸 목록의 항목을 골랐고 확률이 기준 이상이면 그 코드, 아니면 None."""
     label = answer.get("choice")
     prob = (answer.get("probabilities") or {}).get(label) or 0
-    if label not in (None, NONE_LABEL, UNSURE_LABEL) and prob >= AUTO_THRESHOLD:
+    if label in criteria(kind) and label not in (NONE_LABEL, UNSURE_LABEL) and prob >= AUTO_THRESHOLD:
         return label.split(" ", 1)[0]
