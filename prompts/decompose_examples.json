@@ -77,6 +77,11 @@
       "expected": {"mode": "new", "blocks": [{"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["Go"]}}], "answer_shape": {"type": "top_n", "n": 5, "by": "project_count"}, "fallback": null}
     },
     {
+      "id": "E30",
+      "question": "Kafka 잘하는 사람 중에 [고객사1] 프로젝트를 제일 오래 한 2명",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}}, {"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}, "min_proficiency": "중"}], "answer_shape": {"type": "top_n", "n": 2, "by": "days"}, "fallback": null}
+    },
+    {
       "id": "E15",
       "question": "[고객사1] 프로젝트 해본 사람들 평균 참여 기간",
       "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}}], "answer_shape": {"type": "aggregate", "func": "avg", "field": "days"}, "fallback": null}
@@ -100,6 +105,11 @@
       "id": "E19",
       "question": "역할별 참여 기간 중앙값",
       "expected": {"mode": "new", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "AGG"}}
+    },
+    {
+      "id": "E31",
+      "question": "[고객사1] 프로젝트 해본 사람 중에 같이 한 프로젝트가 제일 많은 3명",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}}], "answer_shape": {"type": "top_n", "n": 3, "by": "shared_project_count"}, "fallback": {"reason": "AGG"}}
     },
     {
       "id": "E20",

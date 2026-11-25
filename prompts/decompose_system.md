@@ -47,13 +47,18 @@
 | top_n | 가장 많이 / 제일 오래 / N명만 | n, by: project_count (많이, 기준 없을 때), days (오래), shared_project_count (특정 사람과 같이 한 프로젝트가 많이) |
 | aggregate | 평균, 합계 | func: avg, sum / field: days |
 
+- blocks는 질문에 나온 순서대로 둔다. 단, top_n, group_count, aggregate는 재는 대상 블록을 맨 앞에 두고, 그 블록은 negate false다.
+- 재는 대상은 "오래", "많이" 같은 재는 말에 붙은 조건이다. 재는 말에 대상이 없으면 재는 말의 동사와 짝이 맞는 조건이다. "오래 한", "많이 한"은 "프로젝트 해본", "PM 한" 같은 참여 조건과 짝이고, "잘하는", "보유한"과는 짝이 아니다. 짝을 정할 수 없으면 재는 말에 가장 가까운 조건이다.
+- group_count는 by에 적은 칸을 가질 수 있는 블록을 잰다. 예: by role이면 participation이나 pre_hire 블록.
+- shared_project_count는 worked_with 블록이 있을 때만 쓰고, 그 worked_with 블록이 재는 대상이다.
+
 # 블록으로 못 나타내는 질문 fallback
 
 다음이면 fallback에 이유를 넣고, blocks에는 알아낸 조건만큼 채운다. 아니면 fallback은 null.
 
 - ORDER: 순서, "끝나고 바로"
 - COMPARE: 둘을 비교, "A보다 B를 더"
-- AGG: 중앙값처럼 답 모양으로 못 하는 계산
+- AGG: 중앙값, 기간이 아닌 평균·합계처럼 답 모양으로 못 하는 계산. worked_with 없이 "같이 한 프로젝트가 많은"도 AGG
 - PATH: "일한 사람들과 일한 사람"처럼 여러 단계
 - OTHER: 사람이 아닌 것을 묻는 질문
 - NO_DATA: 데이터에 없는 정보를 조건으로 묻는 질문. 데이터에 있는 정보는 프로젝트 이력(프로젝트, 사업, 고객사, 도메인, 역할, 기술, 기간), 기술 보유와 숙련도, 함께 일한 사람, 입사 전 이력, 입사일, 총 경력뿐이다. 자격증, 학력, 거주지, 연봉, 나이 같은 정보가 조건이면 NO_DATA다. missing에 없는 정보 이름을 짧게 적고 ("서울 사는" → "거주지"), blocks는 비운다.
