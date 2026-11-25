@@ -50,3 +50,16 @@ def test_match_after_split():
     blocks = match(unmask(result, names))["blocks"]
     assert [b["program"]["codes"] for b in blocks] == [["B0011"], ["B0012"]]
     assert [[v["codes"] for v in b["role"]["values"]] for b in blocks] == [[["R0001"]], [["R0001"]]]
+
+
+@pytest.mark.parametrize("question, block, client, domain", [
+    ("제1금융 프로젝트", {"client": {"match": "any", "texts": ["제1금융"]}}, None, ["D0007"]),
+    ("공공 제1금융 프로젝트", {"client": {"match": "any", "texts": ["제1금융"]},
+                         "domain": {"match": "any", "texts": ["공공"]}}, None, ["D0006", "D0007"]),
+    ("SKT 제1금융 프로젝트", {"client": {"match": "any", "texts": ["[고객사1]", "제1금융"]}}, ["C0001"], ["D0007"]),
+])
+def test_domain_in_client_moves(question, block, client, domain):
+    _, names = mask(question)
+    got = match(unmask({"blocks": [{"type": "participation", "negate": False, **block}]}, names))["blocks"][0]
+    assert ([v["codes"][0] for v in got["client"]["values"]] if "client" in got else None) == client
+    assert [v["codes"][0] for v in got["domain"]["values"]] == domain
