@@ -1,0 +1,173 @@
+import copy
+
+import pytest
+
+from query_normalization import jev, pipeline
+
+ORACLE = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]},
+          "tech": {"match": "all", "texts": ["오라클"]}}
+
+
+def output(*blocks, mode="new", fallback=None):
+    return {"mode": mode, "blocks": list(blocks), "answer_shape": {"type": "find"}, "fallback": fallback}
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다."""
+    calls, outputs = [], []
+
+    def fake(question, previous=None):
+        calls.append((question, previous))
+        return copy.deepcopy(outputs.pop(0)), None
+
+    monkeypatch.setattr(pipeline, "decompose", fake)
+    monkeypatch.setattr(jev, "ask", lambda *_: pytest.fail("Jev를 부르면 안 된다"))
+    return calls, outputs
+
+
+@pytest.fixture
+def judge(model, monkeypatch):
+    """Jev 대신 정해 둔 답을 차례로 돌려주고, 받은 요청을 judged에 남긴다."""
+    judged, answers = [], []
+
+    def fake(state, questions):
+        judged.append((state, questions))
+        return {qid: answers.pop(0) for qid in questions}
+
+    monkeypatch.setattr(jev, "ask", fake)
+    return judged, answers
+
+
+def test_ready(model):
+    calls, outputs = model
+    outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]},
+                           "tech": {"match": "all", "texts": ["k8s"]}}))
+    got = pipeline.ask("SKT 프로젝트에서 k8s 쓴 사람")
+    result = got["result"]
+    assert got["status"] == "ready" and calls == [("[고객사1] 프로젝트에서 k8s 쓴 사람", None)]
+    assert result["query_id"] == got["session"] and result["previous_query_id"] is None
+    assert result["placeholders"] == {"[고객사1]": {"type": "Client", "codes": ["C0001"]}}
+    assert result["blocks"][0]["tech"]["values"][0]["status"] == "confirmed"
+    assert "question" not in result
+
+
+def test_ask_then_reply_then_continue(model):
+    calls, outputs = model
+    first = pipeline.ask("김민수님이랑 일한 사람")
+    assert first["status"] == "ask" and calls == []
+
+    outputs.append(output({"type": "worked_with", "person": "[사람1]"}))
+    ready = pipeline.reply(first["session"], {"q1": [1]})
+    assert ready["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": ["V0074"]}}
+
+    outputs.append(output({"type": "worked_with", "person": "[사람1]"},
+                          {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]}}, mode="continue"))
+    again = pipeline.ask("그중에 김민수님이랑 SKT 한 사람", previous_id=first["session"])
+    result = again["result"]
+    assert again["status"] == "ready" and calls[-1][1][0] == "[사람1]님이랑 일한 사람"
+    assert result["masked_question"] == "그중에 [사람1]님이랑 [고객사1] 한 사람"
+    assert result["previous_query_id"] == first["session"]
+    assert result["previous_masked_question"] == "[사람1]님이랑 일한 사람"
+    assert result["blocks"][0]["person"]["codes"] == ["V0074"]
+
+
+def test_placeholders_only_in_use(model):
+    _, outputs = model
+    outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]}}))
+    first = pipeline.ask("SKT 프로젝트 한 사람")
+    outputs.append(output({"type": "participation", "program": "[사업1]"}))
+    second = pipeline.ask("SOFA 해 본 사람", previous_id=first["session"])
+    assert second["result"]["previous_query_id"] is None and second["result"]["previous_masked_question"] is None
+    assert list(second["result"]["placeholders"]) == ["[사업1]"]
+
+    outputs.append(output({"type": "participation", "program": "[사업1]", "role": {"match": "any", "texts": ["PL"]}},
+                          mode="continue"))
+    third = pipeline.ask("그중에 PL만", previous_id=second["session"])["result"]
+    assert third["previous_masked_question"] == "[사업1] 해 본 사람" and list(third["placeholders"]) == ["[사업1]"]
+
+
+def test_previous_must_be_ready(model):
+    first = pipeline.ask("김민수님이랑 일한 사람")
+    with pytest.raises(ValueError, match="아직 결과가"):
+        pipeline.ask("그중에 PL만", previous_id=first["session"])
+    with pytest.raises(ValueError, match="없거나 만료된"):
+        pipeline.ask("그중에 PL만", previous_id="없는-id")
+
+
+def test_none_answer_ends(model):
+    calls, _ = model
+    first = pipeline.ask("김민수님이랑 일한 사람")
+    assert pipeline.reply(first["session"], {"q1": [2]})["status"] == "end"
+    assert calls == [] and first["session"] not in pipeline.SESSIONS
+
+
+def test_no_data_ends(model):
+    _, outputs = model
+    outputs.append(output(fallback={"reason": "NO_DATA", "missing": ["거주지"]}))
+    assert pipeline.ask("서울 사는 개발자") == {
+        "status": "end", "message": "거주지 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요."}
+
+
+def test_jev_confirms(model, judge):
+    (_, outputs), (judged, answers) = model, judge
+    outputs.append(output(ORACLE))
+    answers.append({"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.93}})
+    got = pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")
+    assert judged[0][0]["질문"] == "[고객사1] 프로젝트에서 오라클 쓴 사람"
+    assert got["result"]["blocks"][0]["tech"]["values"] == [
+        {"text": "오라클", "codes": ["S0067"], "status": "confirmed", "method": "jev"}]
+
+
+def test_jev_unsure_ends(model, judge):
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(ORACLE))
+    answers.append({"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.7}})
+    assert pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")["message"] == (
+        "'오라클'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")
+
+
+def test_jev_guard(model):
+    _, outputs = model
+    outputs.append(output({**ORACLE, "tech": {"match": "all", "texts": ["[고객사1] 클라우드"]}}))
+    assert pipeline.ask("SKT 프로젝트에서 클라우드 쓴 사람")["message"] == pipeline.GUARD_MESSAGE
+
+
+def test_failed_ask_leaves_no_session(model, monkeypatch):
+    _, outputs = model
+    outputs.append(output(ORACLE))
+
+    def fail(*_):
+        raise RuntimeError("Jev 요청 실패")
+
+    monkeypatch.setattr(jev, "ask", fail)
+    before = set(pipeline.SESSIONS)
+    with pytest.raises(RuntimeError):
+        pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")
+    assert set(pipeline.SESSIONS) == before
+
+
+def test_reply_retry_after_failure(model):
+    _, outputs = model
+    first = pipeline.ask("김민수님이랑 일한 사람")
+    with pytest.raises(IndexError):
+        pipeline.reply(first["session"], {"q1": [1]})
+    outputs.append(output({"type": "worked_with", "person": "[사람1]"}))
+    ready = pipeline.reply(first["session"], {"q1": [1]})
+    assert ready["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": ["V0074"]}}
+    with pytest.raises(ValueError):
+        pipeline.reply(first["session"], {"q1": [1]})
+
+
+def test_jev_missing_answer_ends(model, monkeypatch):
+    _, outputs = model
+    outputs.append(output(ORACLE))
+    monkeypatch.setattr(jev, "ask", lambda *_: {})
+    assert pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")["message"].startswith("'오라클'에 맞는 항목이")
+
+
+def test_guard_stops_before_sending(model, monkeypatch):
+    calls, _ = model
+    monkeypatch.setattr(pipeline, "mask", lambda question, names=None: (question, {}))
+    assert pipeline.ask("이서연이랑 일한 사람") == {"status": "end", "message": pipeline.GUARD_MESSAGE}
+    assert calls == []
