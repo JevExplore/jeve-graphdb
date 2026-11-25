@@ -79,9 +79,22 @@ def matched_value(kind, text):
     return {"text": text, "codes": [], "status": status}
 
 
+def move_domains(block):
+    """고객사 칸에 들어간 도메인 이름("제1금융 프로젝트")은 도메인 칸으로 옮긴다."""
+    client = block.get("client")
+    if not client or not (domains := [t for t in client.get("texts", []) if resolve("domain", t)[0]]):
+        return
+    client["texts"] = [t for t in client["texts"] if t not in domains]
+    block["domain"] = {"match": "any", **block.get("domain", {})}
+    block["domain"]["texts"] = block["domain"].get("texts", []) + domains
+    if not client["texts"] and not client.get("values"):
+        del block["client"]
+
+
 def match(result):
     """되돌린 결과에 남은 표현(texts, 문자열 칸)을 값 객체로 바꾼다."""
     for block in result["blocks"]:
+        move_domains(block)
         for kind in (*TAGS, *MASTER_FIELDS):
             value = block.get(kind)
             if isinstance(value, str):
