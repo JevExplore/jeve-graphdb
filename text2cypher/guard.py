@@ -29,26 +29,27 @@ IN_TRANSACTIONS = re.compile(r"\bIN\s+(\d+\s+)?(CONCURRENT\s+)?TRANSACTIONS\b", 
 PARAM = re.compile(r"\$(\w+)")
 CODE = re.compile(r"^[A-Z]\d{4}$")
 
-# 문자열, 주석, 백틱 이름. 이 안의 단어는 키워드 검사에서 뺀다 (예: 'SET'이라는 값, `delete` 이름)
-STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
-COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
-BACKTICK = re.compile(r"`[^`]*`")
+# 문자열, 백틱 이름, 주석. 이 안의 단어는 키워드 검사에서 뺀다 (예: 'SET'이라는 값, `delete` 이름).
+# 한 정규식으로 왼쪽부터 읽어 먼저 시작한 쪽을 따른다. 따로 지우면 'http://x' 안의 //를 주석으로 보고 뒤를 날린다
+TOKEN = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`|//[^\n]*|/\*.*?\*/""", re.DOTALL)
 
 
 class CypherRejected(ValueError):
     pass
 
 
-def literals(cypher):
-    """문장 안 문자열 값 목록."""
-    return [s[1:-1] for s in STRING.findall(COMMENT.sub(" ", cypher))]
+def split_tokens(cypher):
+    """(문자열, 백틱 이름, 주석을 비운 문장, 문자열 값 목록)."""
+    values = []
 
+    def blank(m):
+        token = m[0]
+        if token[0] in "'\"":
+            values.append(token[1:-1])
+            return "''"
+        return "``" if token[0] == "`" else " "
 
-def code_part(cypher):
-    """주석, 문자열, 백틱 이름을 지운 문장. 키워드와 파라미터는 여기서 찾는다."""
-    text = COMMENT.sub(" ", cypher)
-    text = STRING.sub("''", text)
-    return BACKTICK.sub("``", text)
+    return TOKEN.sub(blank, cypher), values
 
 
 def check_cypher(cypher, params):
@@ -57,7 +58,7 @@ def check_cypher(cypher, params):
         raise CypherRejected("빈 쿼리")
     if not isinstance(params, dict):
         raise CypherRejected("파라미터는 dict여야 한다")
-    text = code_part(cypher)
+    text, values = split_tokens(cypher)
     if ";" in text.strip().rstrip(";"):
         raise CypherRejected("쿼리는 하나만 실행한다")
     if m := KEYWORD.search(text):
@@ -66,7 +67,7 @@ def check_cypher(cypher, params):
         raise CypherRejected("프로시저 호출은 허용하지 않는다")
     if IN_TRANSACTIONS.search(text):
         raise CypherRejected("CALL { } IN TRANSACTIONS는 허용하지 않는다")
-    if codes := [s for s in literals(cypher) if CODE.match(s)]:
+    if codes := [s for s in values if CODE.match(s)]:
         raise CypherRejected(f"코드는 파라미터로 넘긴다: {', '.join(codes)}")
     if missing := sorted(set(PARAM.findall(text)) - set(params)):
         raise CypherRejected(f"넘겨받지 않은 파라미터: {', '.join('$' + p for p in missing)}")
