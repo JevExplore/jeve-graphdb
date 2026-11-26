@@ -187,7 +187,8 @@ def value_object(name):
 
 
 def unmask(result, names):
-    """자리표시를 값 객체로 되돌린다. 모델이 다른 칸에 넣었으면 종류에 맞는 칸으로 옮기고,
+    """자리표시를 값 객체로 되돌린다. 값의 text는 자리표시로 둬서 결과에 실명이 남지 않게 한다.
+    모델이 다른 칸에 넣었으면 종류에 맞는 칸으로 옮기고,
     그 칸이 이미 차 있으면 같은 블록을 하나 더 만든다. 글자 중간에 낀 자리표시("[고객사1]전자")는 원래 글자로만 되돌린다."""
     def restore(text):
         return PLACEHOLDER.sub(lambda m: names[m[0]]["text"] if m[0] in names else m[0], text)
@@ -204,7 +205,7 @@ def unmask(result, names):
             if kept := [restore(t) for t in texts if t not in names]:
                 block[kind] = {"match": value["match"], "texts": kept} if isinstance(value, dict) else kept[0]
         for tag in found:
-            kind, restored = kind_of(tag), value_object(names[tag])
+            kind, restored = kind_of(tag), {**value_object(names[tag]), "text": tag}
             if kind == "client":
                 block.setdefault("client", {"match": match}).setdefault("values", []).append(restored)
             elif kind in block:

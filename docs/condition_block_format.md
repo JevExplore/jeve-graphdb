@@ -73,12 +73,12 @@
 블록 안에서 코드로 바꿔야 하는 표현은 모두 이 모양이다. 질문 분해 출력에서는 `text` 문자열만 쓴다 (`"program": "SOFA"`). 질의 정규화가 이 모양으로 펼친다.
 
 ```json
-{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}
+{"text": "[고객사1]", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}
 ```
 
 | 칸 | 값 | 뜻 |
 |---|---|---|
-| `text` | 문자열 | 질문에 나온 표현 그대로 |
+| `text` | 문자열 | 질문에 나온 표현. 사람, 고객사, 사업, 프로젝트처럼 가린 이름에서 온 값은 자리표시(`[고객사1]`)로 둬서 결과에 실명이 남지 않게 한다 (2026-11-26, #27). 기술, 역할, 도메인은 표현 그대로 |
 | `codes` | 코드 목록 | 확정된 코드. 역할 묶음("품질 담당")처럼 여러 코드로 펼쳐질 수 있어 목록이다 |
 | `status` | `pending` / `confirmed` / `ask_user` | 분해 직후는 `pending`. `ask_user`는 질의 정규화 안에서 User1에게 되묻는 중인 상태다. 다음 단계로 넘길 때는 모두 `confirmed` |
 | `method` | `name` / `full_name` / `ko_name` / `display_name` / `abbr` / `dictionary` / `loose` / `prefix` / `version` / `suffix` / `jev` / `user` / `all_candidates` / `jev_candidates` / `given_name` | 어떻게 확정했는지. `given_name`은 성을 뺀 이름("서연님")으로 찾은 사람이다. `all_candidates`, `jev_candidates`는 되묻기를 끈 상태에서 후보를 모두 넣은 값이다 (`ask_user_design.md` 2-1절). master에서 찾으면 일치한 칸 이름("SKT" → `abbr`), `prefix`는 우리 쪽에만 있는 그룹 이름 앞부분("SK")이다. 나머지는 jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
@@ -289,7 +289,7 @@
 질의 정규화 뒤 (`texts`가 값 객체로 펼쳐진 칸만):
 
 ```json
-"client": {"match": "any", "values": [{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}]},
+"client": {"match": "any", "values": [{"text": "[고객사1]", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}]},
 "tech":   {"match": "all", "values": [{"text": "k8s", "codes": ["S0116"], "status": "confirmed", "method": "dictionary"}]}
 ```
 

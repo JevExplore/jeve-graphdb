@@ -1,8 +1,10 @@
 import copy
+import json
 
 import pytest
 
 from query_normalization import jev, pipeline
+from query_normalization.masking import leaked_names
 
 MONGO = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]},
          "tech": {"match": "all", "texts": ["몽고"]}}
@@ -203,6 +205,16 @@ def test_quiet_includes_all_names(model, quiet):
     assert got["status"] == "ready" and got["notes"] == ["'김민수'님이 두 명이라 모두 조건에 넣었어요."]
     assert got["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": ["V0067", "V0074"]}}
     assert got["result"]["blocks"][0]["person"]["method"] == "all_candidates"
+
+
+def test_ready_result_has_no_names(model, quiet):
+    _, outputs = model
+    outputs.append(output(SKT, {"type": "worked_with", "person": "[사람1]"}))
+    got = pipeline.ask("SKT에서 이서연이랑 일한 사람")
+    client, person = got["result"]["blocks"][0]["client"]["values"][0], got["result"]["blocks"][1]["person"]
+    assert (client["text"], client["codes"]) == ("[고객사1]", ["C0001"])
+    assert (person["text"], person["codes"]) == ("[사람1]", ["V0159"])
+    assert leaked_names(json.dumps(got["result"], ensure_ascii=False)) == []
 
 
 @pytest.mark.parametrize("question, codes, note", [
