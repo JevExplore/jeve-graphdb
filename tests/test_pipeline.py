@@ -217,11 +217,12 @@ def test_quiet_given_name(model, quiet, question, codes, note):
     assert got["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": codes}}
 
 
-def test_unknown_name_ends_before_decompose(model, quiet):
+@pytest.mark.parametrize("name", ["이서현", "봉광호"])
+def test_unknown_name_ends_before_decompose(model, quiet, name):
     calls, _ = model
     before = set(pipeline.SESSIONS)
-    got = pipeline.ask("이서현님이랑 일한 사람")
-    assert got == {"status": "end", "message": "'이서현'님을 찾을 수 없어서 검색할 수 없어요. 이름을 확인해 주세요."}
+    got = pipeline.ask(f"{name}님이랑 일한 사람")
+    assert got == {"status": "end", "message": f"'{name}'님을 찾을 수 없어서 검색할 수 없어요. 이름을 확인해 주세요."}
     assert calls == [] and set(pipeline.SESSIONS) == before
 
 
