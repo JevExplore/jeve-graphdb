@@ -48,7 +48,7 @@ def test_include_all():
     assert len(client["codes"]) == 13 and client["method"] == "all_candidates"
     assert person == {"text": "김민수", "codes": ["V0067", "V0074"], "status": "confirmed", "method": "all_candidates"}
     assert value_object(names["[고객사2]"])["method"] != "all_candidates" and notes == [
-        "'SK'에 맞는 후보 13개를 모두 포함했어요.", "'김민수'님이 두 명이라 모두 포함했어요."]
+        "'SK'에 맞는 후보 13개를 모두 조건에 넣었어요.", "'김민수'님이 두 명이라 모두 조건에 넣었어요."]
 
 
 def test_none_answer_ends():

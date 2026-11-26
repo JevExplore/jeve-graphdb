@@ -40,8 +40,8 @@ def include_all(names):
     for tag, name in ambiguous(names).items():
         names[tag] = {**name, "chosen": sorted(name["codes"]), "chosen_by": "all_candidates"}
         n, text = len(name["codes"]), name["text"]
-        notes.append(f"'{text}'님이 {COUNTS.get(n, n)}명이라 모두 포함했어요." if kind_of(tag) == "person"
-                     else f"'{text}'에 맞는 후보 {n}개를 모두 포함했어요.")
+        notes.append(f"'{text}'님이 {COUNTS.get(n, n)}명이라 모두 조건에 넣었어요." if kind_of(tag) == "person"
+                     else f"'{text}'에 맞는 후보 {n}개를 모두 조건에 넣었어요.")
     return names, notes
 
 

@@ -116,7 +116,10 @@ def interpret(session, previous, asking_user):
                 value.update(codes=[code], status="confirmed", method="jev")
             elif not asking_user and (found := jev.candidates(kind, answer)):
                 value.update(codes=sorted(c for c, _ in found), status="confirmed", method="jev_candidates")
-                notes.append(f"'{value['text']}'에 맞는 항목을 하나로 정하지 못해 후보({', '.join(n for _, n in found)})로 찾았어요.")
+                labels = ", ".join(n for _, n in found)
+                notes.append(f"'{value['text']}'에 맞는 항목이 확실하지 않아 가장 가까운 항목으로 찾았어요: {labels}"
+                             if len(found) == 1 else
+                             f"'{value['text']}'에 맞는 항목을 하나로 정하지 못해 후보를 모두 조건에 넣었어요: {labels}")
     # 되묻기 B(#14)가 붙기 전까지 확정 못 한 값은 안내하고 끝낸다
     if hit := next(unresolved(result), None):
         kind, value = hit
