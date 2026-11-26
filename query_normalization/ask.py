@@ -45,6 +45,14 @@ def include_all(names):
     return names, notes
 
 
+def given_name_notes(names, masked):
+    """성을 빼고 부른 이름이 한 사람에게만 맞으면 누구로 찾았는지 알린다. 이번 질문에 나온 이름만."""
+    full = {p["person_id"]: p["person_name"] for p in people()}
+    return [f"'{name['text']}'님을 {full[code]}님으로 찾았어요."
+            for tag, name in names.items() if tag in masked and list(name["codes"].values()) == ["given_name"]
+            for code in name["codes"]]
+
+
 def name_questions(names):
     """후보가 여럿이고 아직 고르지 않은 이름마다 묻는 말. {자리표시: 질문}, 보기의 codes가 비면 "없음"이다.
     이름 바로 뒤에는 조사를 붙이지 않는다 (받침에 따라 달라져서)."""

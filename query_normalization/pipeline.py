@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 
 from cypher_conversion.build import check_query
 from query_normalization import jev
-from query_normalization.ask import apply_answers, end_message, include_all, name_questions
+from query_normalization.ask import apply_answers, end_message, given_name_notes, include_all, name_questions
 from query_normalization.decompose import decompose, to_json, user_message
 from query_normalization.masking import FIELDS, ROOT, kind_of, leaked_names, mask, unmask, value_object
 from query_normalization.matching import match
@@ -56,9 +56,13 @@ def reply(sid, answers):
 
 
 def proceed(sid):
-    session, asking_user, notes = SESSIONS[sid], asking(), []
+    session, asking_user = SESSIONS[sid], asking()
+    if unknown := next((name["text"] for name in session["names"].values() if not name["codes"]), None):
+        return end(sid, end_message("person", unknown))
+    notes = given_name_notes(session["names"], session["masked"])
     if not asking_user:
-        session["names"], notes = include_all(session["names"])
+        session["names"], included = include_all(session["names"])
+        notes = included + notes
     elif asked := name_questions(session["names"]):
         session["asked"] = asked
         return {"status": "ask", "session": sid, "questions": list(asked.values())}
