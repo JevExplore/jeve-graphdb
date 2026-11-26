@@ -31,7 +31,12 @@ CASES = ROOT / "tests" / "text2cypher_cases.json"
 # ---------------------------------------------------------------- 그래프 읽기
 
 def native(d):
-    return d.to_native() if d is not None else None
+    """Neo4j 날짜 또는 'YYYYMMDD' / 'YYYY-MM-DD' 문자열 → date. 적재본마다 입사일 타입이 달라서 둘 다 읽는다."""
+    if d is None or d == "":
+        return None
+    if isinstance(d, str):
+        return date.fromisoformat(d if "-" in d else f"{d[:4]}-{d[4:6]}-{d[6:8]}")
+    return d.to_native()
 
 
 def load_graph():
@@ -40,15 +45,18 @@ def load_graph():
         MATCH (p:Person)-[r:PARTICIPATED_IN]->(x:Project)
         OPTIONAL MATCH (x)-[:FOR_CLIENT]->(c:Client)
         OPTIONAL MATCH (x)-[:IN_PROGRAM]->(g:Program)
-        RETURN p.id AS person, false AS pre_hire, x.id AS project, c.id AS client,
+        OPTIONAL MATCH (x)-[:IN_DOMAIN]->(d:Domain)
+        RETURN p.id AS person, false AS pre_hire, x.id AS project, c.id AS client, d.id AS domain,
                collect(DISTINCT g.id) AS programs, r.role_ids AS roles, r.tech_ids AS techs,
                r.start AS start, r.end AS end
         UNION ALL
         MATCH (p:Person)-[r:PRE_HIRE_SERVED]->(c:Client)
-        RETURN p.id AS person, true AS pre_hire, null AS project, c.id AS client,
+        RETURN p.id AS person, true AS pre_hire, null AS project, c.id AS client, r.domain_id AS domain,
                [] AS programs, r.role_ids AS roles, r.tech_ids AS techs, r.start AS start, r.end AS end
     """, {})
-    people = [r["id"] for r in run_cypher("MATCH (p:Person) RETURN p.id AS id ORDER BY id", {})]
+    persons = run_cypher("MATCH (p:Person) RETURN p.id AS id, p.start_year AS career ORDER BY id", {})
+    people = [p["id"] for p in persons]
+    in_program = run_cypher("MATCH (x:Project)-[:IN_PROGRAM]->(g:Program) RETURN g.id AS program, x.id AS project", {})
     projects = run_cypher("MATCH (x:Project) RETURN x.id AS id, x.start AS start", {})
     pairs = run_cypher("""
         MATCH (a:Person)-[w:WORKED_WITH]-(b:Person) RETURN a.id AS a, b.id AS b, w.project_ids AS projects
@@ -63,7 +71,11 @@ def load_graph():
     worked = defaultdict(dict)
     for p in pairs:
         worked[p["a"]][p["b"]] = set(p["projects"] or [])
-    return {"people": people, "rows": by_person, "worked": worked,
+    program_projects = defaultdict(set)
+    for r in in_program:
+        program_projects[r["program"]].add(r["project"])
+    return {"people": people, "rows": by_person, "worked": worked, "program_projects": program_projects,
+            "career": {p["id"]: native(p["career"]) for p in persons},
             "project_start": {p["id"]: native(p["start"]) for p in projects},
             "meta": meta[0] if meta else {}}
 
@@ -272,8 +284,144 @@ def t16(g, case, today):
     return set(argmax({c: len(v) for c, v in projects.items()}))
 
 
+def in_house(rows):
+    return [r for r in rows if not r["pre_hire"]]
+
+
+def t17(g, case, today):
+    (x,) = codes_of(case, "Person")
+    mine = {r["project"] for p in x for r in in_house(g["rows"][p])}
+    siblings = {y for prog, ps in g["program_projects"].items() if ps & mine for y in ps} - mine
+    return {o for o, rows in g["rows"].items() if o not in x and any(r["project"] in siblings for r in in_house(rows))}
+
+
+def t18(g, case, today):
+    (x,) = codes_of(case, "Person")
+    clients = {r["client"] for p in x for r in in_house(g["rows"][p])}
+    known = {m for p in x for m in g["worked"][p]}
+    return {o for o, rows in g["rows"].items()
+            if o not in x and o not in known and any(r["client"] in clients for r in in_house(rows))}
+
+
+def t19(g, case, today):
+    first, second = codes_of(case, "Client")
+    out = set()
+    for p, rows in g["rows"].items():
+        rows = in_house(rows)
+        if any(a["client"] in first and a["end"] and b["client"] in second and b["start"] and b["start"] > a["end"]
+               for a in rows for b in rows):
+            out.add(p)
+    return out
+
+
+def t20(g, case, today):
+    (program,) = codes_of(case, "Program")
+    out = set()
+    for p, rows in g["rows"].items():
+        dated = [r for r in in_house(rows) if r["start"]]
+        if dated:
+            first = min(r["start"] for r in dated)
+            if any(r["start"] == first and r["programs"] & set(program) for r in dated):
+                out.add(p)
+    return out
+
+
+def t21(g, case, today):
+    role = block_codes(case, 0, "role")
+    out = set()
+    for p, rows in g["rows"].items():
+        dated = [r for r in in_house(rows) if r["start"]]
+        if dated:
+            last = max(r["start"] for r in dated)
+            if any(r["start"] == last and r["roles"] & role for r in dated):
+                out.add(p)
+    return out
+
+
+def t22(g, case, today):
+    (x,) = codes_of(case, "Person")
+    tech = block_codes(case, 0, "tech")
+    days = {p: merged_days([r for r in rows if tech <= r["techs"]], today) for p, rows in g["rows"].items()}
+    base = max(days.get(p, 0) for p in x)
+    return {p for p, d in days.items() if p not in x and d > base}
+
+
+def t23(g, case, today):
+    longer, shorter = block_codes(case, 0, "domain"), block_codes(case, 1, "domain")
+    out = set()
+    for p, rows in g["rows"].items():
+        a = merged_days([r for r in rows if r["domain"] in longer], today)
+        b = merged_days([r for r in rows if r["domain"] in shorter], today)
+        if a > b > 0:
+            out.add(p)
+    return out
+
+
+def t24(g, case, today):
+    people = [c for codes in codes_of(case, "Person") for c in codes]
+    tech = block_codes(case, 0, "tech")
+    return set(argmax({p: project_count([r for r in g["rows"][p] if tech <= r["techs"]]) for p in people}))
+
+
+def t25(g, case, today):
+    return {p for p, rows in g["rows"].items() if len({r["domain"] for r in rows if r["domain"]}) >= 3}
+
+
+def t26(g, case, today):
+    return {p for p, rows in g["rows"].items() if len({t for r in rows for t in r["techs"]}) >= 25}
+
+
+def t27(g, case, today):
+    members, client = defaultdict(set), {}
+    for p, rows in g["rows"].items():
+        for r in in_house(rows):
+            members[r["project"]].add(p)
+            client[r["project"]] = r["client"]
+    sizes = defaultdict(list)
+    for x, ps in members.items():
+        sizes[client[x]].append(len(ps))
+    return set(argmax({c: statistics.mean(v) for c, v in sizes.items()}))
+
+
+def t28(g, case, today):
+    (x,) = codes_of(case, "Person")
+    counts = defaultdict(int)
+    for p in x:
+        for r in g["rows"][p]:
+            for t in r["techs"]:
+                counts[t] += 1
+    return set(argmax(counts))
+
+
+def t29(g, case, today):
+    (client,) = codes_of(case, "Client")
+    counts = defaultdict(int)
+    for rows in g["rows"].values():
+        for r in in_house(rows):
+            if r["client"] in client:
+                for t in r["techs"]:
+                    counts[t] += 1
+    return set(argmax(counts))
+
+
+def t30(g, case, today):
+    (project,) = codes_of(case, "Project")
+    out = set()
+    for p, rows in g["rows"].items():
+        rows = in_house(rows)
+        for a in rows:
+            if a["project"] not in project or a["end"] is None:
+                continue
+            later = [r for r in rows if r["start"] and r["start"] > a["end"]]
+            if later:
+                nearest = min(r["start"] for r in later)
+                out |= {r["project"] for r in later if r["start"] == nearest}
+    return out
+
+
 ANSWERS = {f"T{i:02d}": fn for i, fn in enumerate(
-    [t01, t02, t03, t04, t05, t06, t07, t08, t09, t10, t11, t12, t13, t14, t15, t16], start=1)}
+    [t01, t02, t03, t04, t05, t06, t07, t08, t09, t10, t11, t12, t13, t14, t15, t16,
+     t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30], start=1)}
 
 
 # ---------------------------------------------------------------- 실행
