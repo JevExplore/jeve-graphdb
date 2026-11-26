@@ -4,11 +4,13 @@ import pytest
 
 from query_normalization import jev, pipeline
 
-ORACLE = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]},
-          "tech": {"match": "all", "texts": ["오라클"]}}
+MONGO = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]},
+         "tech": {"match": "all", "texts": ["몽고"]}}
 
 
 SHARED = {"type": "top_n", "n": 3, "by": "shared_project_count"}
+SKT = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]}}
+INVALID = {**SKT, "min_proficiency": "상"}  # 참여 블록에는 숙련도 칸이 없다
 
 
 def output(*blocks, mode="new", fallback=None, shape=None):
@@ -17,7 +19,7 @@ def output(*blocks, mode="new", fallback=None, shape=None):
 
 @pytest.fixture
 def model(monkeypatch):
-    """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다."""
+    """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다. 되묻기는 켠다."""
     calls, outputs = [], []
 
     def fake(question, previous=None):
@@ -26,7 +28,15 @@ def model(monkeypatch):
 
     monkeypatch.setattr(pipeline, "decompose", fake)
     monkeypatch.setattr(jev, "ask", lambda *_: pytest.fail("Jev를 부르면 안 된다"))
+    monkeypatch.setenv("ASK_USER", "1")
     return calls, outputs
+
+
+@pytest.fixture
+def quiet(model, monkeypatch):
+    """.env와 상관없이 ASK_USER가 없는 기본 상태 (되묻지 않음)."""
+    monkeypatch.setattr(pipeline, "load_dotenv", lambda *_: None)
+    monkeypatch.delenv("ASK_USER", raising=False)
 
 
 @pytest.fixture
@@ -131,31 +141,31 @@ def test_shared_without_partner_falls_back(model):
 
 def test_jev_confirms(model, judge):
     (_, outputs), (judged, answers) = model, judge
-    outputs.append(output(ORACLE))
-    answers.append({"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.93}})
-    got = pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")
-    assert judged[0][0]["질문"] == "[고객사1] 프로젝트에서 오라클 쓴 사람"
+    outputs.append(output(MONGO))
+    answers.append({"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.93}})
+    got = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    assert judged[0][0]["질문"] == "[고객사1] 프로젝트에서 몽고 쓴 사람"
     assert got["result"]["blocks"][0]["tech"]["values"] == [
-        {"text": "오라클", "codes": ["S0067"], "status": "confirmed", "method": "jev"}]
+        {"text": "몽고", "codes": ["S0075"], "status": "confirmed", "method": "jev"}]
 
 
 def test_jev_unsure_ends(model, judge):
     (_, outputs), (_, answers) = model, judge
-    outputs.append(output(ORACLE))
-    answers.append({"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.7}})
-    assert pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")["message"] == (
-        "'오라클'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")
+    outputs.append(output(MONGO))
+    answers.append({"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.7}})
+    assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"] == (
+        "'몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")
 
 
 def test_jev_guard(model):
     _, outputs = model
-    outputs.append(output({**ORACLE, "tech": {"match": "all", "texts": ["[고객사1] 클라우드"]}}))
+    outputs.append(output({**MONGO, "tech": {"match": "all", "texts": ["[고객사1] 클라우드"]}}))
     assert pipeline.ask("SKT 프로젝트에서 클라우드 쓴 사람")["message"] == pipeline.GUARD_MESSAGE
 
 
 def test_failed_ask_leaves_no_session(model, monkeypatch):
     _, outputs = model
-    outputs.append(output(ORACLE))
+    outputs.append(output(MONGO))
 
     def fail(*_):
         raise RuntimeError("Jev 요청 실패")
@@ -163,7 +173,7 @@ def test_failed_ask_leaves_no_session(model, monkeypatch):
     monkeypatch.setattr(jev, "ask", fail)
     before = set(pipeline.SESSIONS)
     with pytest.raises(RuntimeError):
-        pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")
+        pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
     assert set(pipeline.SESSIONS) == before
 
 
@@ -181,9 +191,55 @@ def test_reply_retry_after_failure(model):
 
 def test_jev_missing_answer_ends(model, monkeypatch):
     _, outputs = model
-    outputs.append(output(ORACLE))
+    outputs.append(output(MONGO))
     monkeypatch.setattr(jev, "ask", lambda *_: {})
-    assert pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")["message"].startswith("'오라클'에 맞는 항목이")
+    assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"].startswith("'몽고'에 맞는 항목이")
+
+
+def test_quiet_includes_all_names(model, quiet):
+    calls, outputs = model
+    outputs.append(output({"type": "worked_with", "person": "[사람1]"}))
+    got = pipeline.ask("김민수님이랑 일한 사람")
+    assert got["status"] == "ready" and got["notes"] == ["'김민수'님이 두 명이라 모두 조건에 넣었어요."]
+    assert got["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": ["V0067", "V0074"]}}
+    assert got["result"]["blocks"][0]["person"]["method"] == "all_candidates"
+
+
+@pytest.mark.parametrize("redis, codes, note", [
+    (0.2, ["S0074", "S0075"], "'몽고'에 맞는 항목을 하나로 정하지 못해 후보를 모두 조건에 넣었어요: MongoDB, Redis"),
+    (0.03, ["S0075"], "'몽고'에 맞는 항목이 확실하지 않아 가장 가까운 항목으로 찾았어요: MongoDB"),
+])
+def test_quiet_jev_candidates(model, judge, quiet, redis, codes, note):
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(MONGO))
+    answers.append({"choice": "S0075 MongoDB", "probabilities": {
+        "S0075 MongoDB": 0.7, "S0074 Redis": redis, "S0067 Oracle": 0.04, jev.NONE_LABEL: 0.06}})
+    got = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    assert got["result"]["blocks"][0]["tech"]["values"] == [
+        {"text": "몽고", "codes": codes, "status": "confirmed", "method": "jev_candidates"}]
+    assert got["notes"] == [note]
+
+
+def test_quiet_jev_without_candidates_ends(model, judge, quiet):
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(MONGO))
+    answers.append({"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97, "S0075 MongoDB": 0.03}})
+    assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"].startswith("'몽고'에 맞는 항목이")
+
+
+def test_invalid_shape_retries_once(model):
+    calls, outputs = model
+    outputs += [output(INVALID), output(SKT)]
+    got = pipeline.ask("SKT 프로젝트 한 사람")
+    assert got["status"] == "ready" and got["notes"] == [] and len(calls) == 2
+
+
+def test_invalid_shape_twice_ends(model):
+    calls, outputs = model
+    outputs += [output(INVALID), output(INVALID)]
+    before = set(pipeline.SESSIONS)
+    assert pipeline.ask("SKT 프로젝트 한 사람") == {"status": "end", "message": pipeline.GUARD_MESSAGE}
+    assert len(calls) == 2 and set(pipeline.SESSIONS) == before
 
 
 def test_guard_stops_before_sending(model, monkeypatch):

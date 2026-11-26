@@ -39,20 +39,20 @@ def is_latin(char):
 
 
 @cache
-def skeleton():
+def data_dir():
     load_dotenv(ROOT / ".env")
-    if not (path := os.environ.get("SKELETON_DIR")):
-        raise RuntimeError(".env에 SKELETON_DIR(팀 공유 데이터의 skeleton 폴더 경로)을 설정하세요")
+    if not (path := os.environ.get("DATA_DIR")):
+        raise RuntimeError(".env에 DATA_DIR(n_data 폴더 경로)을 설정하세요")
     return Path(path)
 
 
 def read(path):
-    return json.loads((skeleton() / path).read_text(encoding="utf-8"))
+    return json.loads((data_dir() / path).read_text(encoding="utf-8"))
 
 
 @cache
 def people():
-    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted((skeleton() / "raw").glob("*.json"))]
+    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted((data_dir() / "n_raw").glob("*.json"))]
 
 
 def program_aliases(programs, projects, terms):
@@ -77,23 +77,23 @@ def name_index():
         for name in filter(None, names):
             index[kind, key(name)].setdefault(code, method)
 
-    terms = {lookup_key(n) for kind in ("tech", "role") for e in read(f"dictionary/{kind}.json")["entries"]
+    terms = {lookup_key(n) for kind in ("tech", "role") for e in read(f"nor_dict/{kind}.json")["entries"]
              for n in [e["name"], *e["aliases"]]}
-    terms |= {lookup_key(d["name"]) for d in read("master/domain.json")}
+    terms |= {lookup_key(d["name"]) for d in read("n_master/domain.json")}
     index.update({("term", key): {} for key in terms})
 
     for person in people():
         add("person", person["person_id"], [person["person_name"]], "name")
 
-    clients = [(c["id"], c.get(f), f) for c in read("master/client.json") for f in ("name", "display_name", "abbr")]
-    clients += [(e["id"], a, "dictionary") for e in read("dictionary/client.json")["entries"] for a in e["aliases"]]
+    clients = [(c["id"], c.get(f), f) for c in read("n_master/client.json") for f in ("name", "display_name", "abbr")]
+    clients += [(e["id"], a, "dictionary") for e in read("nor_dict/client.json")["entries"] for a in e["aliases"]]
     for code, name, method in clients:
         add("client", code, [name], method, client_key)
     for code, name, _ in clients:
         if name and (m := GROUP_PREFIX.match(name)) and len(m[0]) < len(name) and lookup_key(m[0]) not in terms:
             add("client", code, [m[0]], "prefix")
 
-    programs, projects = read("master/program.json"), read("master/project_master.json")
+    programs, projects = read("n_master/program.json"), read("n_master/project_master.json")
     aliases = program_aliases(programs, projects, terms)
     for program in programs:
         add("program", program["id"], [program["name"]], "name")
@@ -159,9 +159,10 @@ def leaked_names(text):
 
 
 def value_object(name):
-    """User1이 고른 값(chosen)이 있으면 그것으로 확정한다. 후보(codes)는 재질의에서 같은 자리표시를 찾는 데 쓴다."""
+    """고른 값(chosen)이 있으면 그것으로 확정한다. 후보(codes)는 재질의에서 같은 자리표시를 찾는 데 쓴다."""
     if "chosen" in name:
-        return {"text": name["text"], "codes": name["chosen"], "status": "confirmed", "method": "user"}
+        return {"text": name["text"], "codes": name["chosen"], "status": "confirmed",
+                "method": name.get("chosen_by", "user")}
     codes = sorted(name["codes"])
     status = "confirmed" if len(codes) == 1 else "ask_user"
     return {"text": name["text"], "codes": codes, "status": status, "method": name["codes"][codes[0]]}

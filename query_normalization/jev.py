@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from query_normalization.masking import ROOT, read
 
 AUTO_THRESHOLD = 0.85
+MIN_PROB, MAX_CANDIDATES = 0.05, 3
 NONE_LABEL, UNSURE_LABEL = "해당 없음", "판단 불가"
 RETRY_STATUS, ATTEMPTS, TIMEOUT = (429, 529), 4, 60
 TASK = "인재 검색 질문 속 표현을 회사 표준 목록에 연결한다"
@@ -68,7 +69,7 @@ def settings():
 @cache
 def criteria(kind):
     _, _, none, unsure = SPEC[kind]
-    options = {f"{e['id']} {e['name']}": DESCRIBE[kind](e) for e in read(f"master/{kind}.json")}
+    options = {f"{e['id']} {e['name']}": DESCRIBE[kind](e) for e in read(f"n_master/{kind}.json")}
     return {**options, NONE_LABEL: none, UNSURE_LABEL: unsure}
 
 
@@ -100,3 +101,14 @@ def decided(kind, answer):
     prob = (answer.get("probabilities") or {}).get(label) or 0
     if label in criteria(kind) and label not in (NONE_LABEL, UNSURE_LABEL) and prob >= AUTO_THRESHOLD:
         return label.split(" ", 1)[0]
+
+
+def candidates(kind, answer):
+    """하나로 정하지 못했을 때의 후보 [(코드, 이름)]. 확률 MIN_PROB 이상인 목록 항목을 높은 순으로 MAX_CANDIDATES개까지.
+    Jev가 "해당 없음"을 골랐으면 남은 작은 확률은 애매한 연결이라 넣지 않는다. "판단 불가"는 여러 항목에 걸친다는 뜻이라 넣는다."""
+    if answer.get("choice") == NONE_LABEL:
+        return []
+    probs = answer.get("probabilities") or {}
+    labels = [label for label in criteria(kind)
+              if label not in (NONE_LABEL, UNSURE_LABEL) and (probs.get(label) or 0) >= MIN_PROB]
+    return [tuple(label.split(" ", 1)) for label in sorted(labels, key=probs.get, reverse=True)[:MAX_CANDIDATES]]

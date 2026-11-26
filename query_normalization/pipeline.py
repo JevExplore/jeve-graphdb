@@ -1,14 +1,29 @@
 import copy
+import os
 import uuid
 
+from dotenv import load_dotenv
+
+from cypher_conversion.build import check_query
 from query_normalization import jev
-from query_normalization.ask import apply_answers, end_message, name_questions
+from query_normalization.ask import apply_answers, end_message, include_all, name_questions
 from query_normalization.decompose import decompose, to_json, user_message
-from query_normalization.masking import FIELDS, kind_of, leaked_names, mask, unmask, value_object
+from query_normalization.masking import FIELDS, ROOT, kind_of, leaked_names, mask, unmask, value_object
 from query_normalization.matching import match
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
+ATTEMPTS = 2
 SESSIONS = {}
+
+
+class Stop(Exception):
+    """안내 문구와 함께 끝낸다."""
+
+
+def asking():
+    """.env의 ASK_USER=1이면 User1에게 되묻고, 아니면 후보를 모두 넣는다."""
+    load_dotenv(ROOT / ".env")
+    return os.getenv("ASK_USER") == "1"
 
 
 def ask(question, previous_id=None):
@@ -41,40 +56,32 @@ def reply(sid, answers):
 
 
 def proceed(sid):
-    session = SESSIONS[sid]
-    if asked := name_questions(session["names"]):
+    session, asking_user, notes = SESSIONS[sid], asking(), []
+    if not asking_user:
+        session["names"], notes = include_all(session["names"])
+    elif asked := name_questions(session["names"]):
         session["asked"] = asked
         return {"status": "ask", "session": sid, "questions": list(asked.values())}
 
     prior = SESSIONS.get(session["previous_id"], {})
     previous = (prior["masked"], prior["decomposed"]) if prior else None
-    if leaked_names(user_message(session["masked"], previous)):
-        return end(sid, GUARD_MESSAGE)
-    got, _ = decompose(session["masked"], previous)
-    check_shared(got)
-    if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
-        missing = ", ".join(fallback.get("missing") or ["그"])
-        return end(sid, f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
-
-    decomposed = copy.deepcopy(got)
-    result = match(unmask(got, session["names"]))
-    if pending := [(kind, value) for kind, value in unresolved(result) if value["status"] == "pending"]:
-        state, questions = jev.request(session["masked"], [(kind, value["text"]) for kind, value in pending])
-        if leaked_names(to_json([state, [q["instructions"] for q in questions.values()]])):
-            return end(sid, GUARD_MESSAGE)
-        answers = jev.ask(state, questions)
-        for qid, (kind, value) in zip(questions, pending):
-            if code := jev.decided(kind, answers.get(qid, {})):
-                value.update(codes=[code], status="confirmed", method="jev")
-    # 되묻기 B가 붙기 전까지 확정 못 한 값은 안내하고 끝낸다
-    if hit := next(unresolved(result), None):
-        kind, value = hit
-        return end(sid, end_message(kind, value["text"]))
+    try:
+        if leaked_names(user_message(session["masked"], previous)):
+            raise Stop(GUARD_MESSAGE)
+        # Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸, 날짜가 아닌 기간)이면 분해를 한 번 더 한다
+        for _ in range(ATTEMPTS):
+            decomposed, result, found = interpret(session, previous, asking_user)
+            if result["fallback"] or valid(result):
+                break
+        else:
+            raise Stop(GUARD_MESSAGE)
+    except Stop as stop:
+        return end(sid, str(stop))
 
     session.update(decomposed=decomposed, asked=None)
     prior = prior if result["mode"] == "continue" else {}
     used = session["masked"] + prior.get("masked", "") + to_json(decomposed)
-    return {"status": "ready", "session": sid, "result": {
+    return {"status": "ready", "session": sid, "notes": notes + found, "result": {
         "query_id": sid,
         "mode": result["mode"],
         "previous_query_id": session["previous_id"] if prior else None,
@@ -86,6 +93,46 @@ def proceed(sid):
         "answer_shape": result["answer_shape"],
         "fallback": result["fallback"],
     }}
+
+
+def interpret(session, previous, asking_user):
+    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, 후보로 넣은 안내)."""
+    got, _ = decompose(session["masked"], previous)
+    check_shared(got)
+    if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
+        missing = ", ".join(fallback.get("missing") or ["그"])
+        raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
+
+    decomposed, notes = copy.deepcopy(got), []
+    result = match(unmask(got, session["names"]))
+    if pending := [(kind, value) for kind, value in unresolved(result) if value["status"] == "pending"]:
+        state, questions = jev.request(session["masked"], [(kind, value["text"]) for kind, value in pending])
+        if leaked_names(to_json([state, [q["instructions"] for q in questions.values()]])):
+            raise Stop(GUARD_MESSAGE)
+        answers = jev.ask(state, questions)
+        for qid, (kind, value) in zip(questions, pending):
+            answer = answers.get(qid, {})
+            if code := jev.decided(kind, answer):
+                value.update(codes=[code], status="confirmed", method="jev")
+            elif not asking_user and (found := jev.candidates(kind, answer)):
+                value.update(codes=sorted(c for c, _ in found), status="confirmed", method="jev_candidates")
+                labels = ", ".join(n for _, n in found)
+                notes.append(f"'{value['text']}'에 맞는 항목이 확실하지 않아 가장 가까운 항목으로 찾았어요: {labels}"
+                             if len(found) == 1 else
+                             f"'{value['text']}'에 맞는 항목을 하나로 정하지 못해 후보를 모두 조건에 넣었어요: {labels}")
+    # 되묻기 B(#14)가 붙기 전까지 확정 못 한 값은 안내하고 끝낸다
+    if hit := next(unresolved(result), None):
+        kind, value = hit
+        raise Stop(end_message(kind, value["text"]))
+    return decomposed, result, notes
+
+
+def valid(result):
+    try:
+        check_query(result)
+    except ValueError:
+        return False
+    return True
 
 
 def check_shared(got):
