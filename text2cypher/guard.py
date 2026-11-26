@@ -20,7 +20,8 @@ TIMEOUT_SECONDS = 3
 MAX_ROWS = 500
 
 # 데이터를 바꾸는 절. 어디에 있어도 막는다. 속성(n.set), 파라미터($delete)는 걸리지 않게 앞에 점, $, 글자가 없을 때만 본다.
-WRITE_CLAUSES = ["CREATE", "MERGE", "DELETE", "DETACH", "SET", "REMOVE", "DROP", "FOREACH", r"LOAD\s+CSV"]
+# INSERT는 Neo4j 5.18부터 CREATE와 같다 (공용 5.26, 로컬 2026.10 둘 다 해당)
+WRITE_CLAUSES = ["CREATE", "INSERT", "MERGE", "DELETE", "DETACH", "SET", "REMOVE", "DROP", "FOREACH", r"LOAD\s+CSV"]
 KEYWORD = re.compile(rf"(?<![\w.$`])({'|'.join(WRITE_CLAUSES)})\b", re.IGNORECASE)
 # 사용자, 권한, DB를 다루는 명령(SHOW USERS, STOP DATABASE 등). 쿼리 맨 앞에 올 때만 막는다.
 # 같은 단어를 별칭이나 맵 키로 쓰는 쿼리(count(*) AS start, {start: 1})는 통과시키기 위해서다

@@ -65,6 +65,8 @@ GOOD = {
 
 BAD = {
     "CREATE": ("CREATE (:Person {id: $id})", {"id": "x"}),
+    "INSERT": ("INSERT (:Person {id: $id})", {"id": "x"}),
+    "MATCH 뒤 INSERT": ("MATCH (p:Person) WHERE p.id IN $ids INSERT (p)-[:KNOWS]->(:Person)", {"ids": ["V0001"]}),
     "MERGE": ("MERGE (p:Person {id: $id}) RETURN p", {"id": "x"}),
     "SET": ("MATCH (p:Person) WHERE p.id IN $ids SET p.name = 'x'", {"ids": ["V0001"]}),
     "소문자 set": ("match (p:Person) where p.id in $ids set p.flag = true", {"ids": ["V0001"]}),
