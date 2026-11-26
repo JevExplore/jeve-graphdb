@@ -120,10 +120,19 @@ def codes_of(case, kind):
     return [v["codes"] for _, v in sorted(case["input"]["placeholders"].items()) if v["type"] == kind]
 
 
-def block_codes(case, i, kind):
-    b = case["input"]["blocks"][i][kind]
-    values = b["values"] if "values" in b else [b]
-    return {c for v in values for c in v["codes"]}
+ROW_FIELD = {"tech": lambda r: r["techs"], "role": lambda r: r["roles"],
+             "domain": lambda r: {r["domain"]}, "client": lambda r: {r["client"]}}
+
+
+def block_rule(case, i, kind):
+    """블록 칸 하나를 이력 줄 조건으로. 블록 변환(#6)과 같이 any는 코드를 합쳐 하나라도, all은 값마다 확인한다."""
+    field = case["input"]["blocks"][i][kind]
+    values = field.get("values", [field])
+    row_codes = ROW_FIELD[kind]
+    if field.get("match") == "all":
+        return lambda r: all(row_codes(r) & set(v["codes"]) for v in values)
+    codes = {c for v in values for c in v["codes"]}
+    return lambda r: bool(row_codes(r) & codes)
 
 
 def argmax(scores):
@@ -144,11 +153,11 @@ def t01(g, case, today):
 
 def t02(g, case, today):
     (project,) = codes_of(case, "Project")
-    tech = block_codes(case, 0, "tech")
+    tech = block_rule(case, 0, "tech")
     members = {p for p, rows in g["rows"].items() if any(r["project"] in project for r in rows)}
     out = set()
     for o in g["people"]:
-        if not any(tech <= r["techs"] for r in g["rows"][o]):
+        if not any(tech(r) for r in g["rows"][o]):
             continue
         if any(m != o and shared - set(project) for m, shared in g["worked"][o].items() if m in members):
             out.add(o)
@@ -196,44 +205,44 @@ def sequence(g, has_first, has_second):
 
 
 def t06(g, case, today):
-    first, second = block_codes(case, 0, "role"), block_codes(case, 1, "role")
-    return sequence(g, lambda r: r["roles"] & first, lambda r: r["roles"] & second)
+    first, second = block_rule(case, 0, "role"), block_rule(case, 1, "role")
+    return sequence(g, lambda r: first(r), lambda r: second(r))
 
 
 def t07(g, case, today):
-    first, second = block_codes(case, 0, "tech"), block_codes(case, 1, "tech")
-    return sequence(g, lambda r: first <= r["techs"], lambda r: second <= r["techs"])
+    first, second = block_rule(case, 0, "tech"), block_rule(case, 1, "tech")
+    return sequence(g, lambda r: first(r), lambda r: second(r))
 
 
 def t08(g, case, today):
-    more, less = block_codes(case, 0, "role"), block_codes(case, 1, "role")
+    more, less = block_rule(case, 0, "role"), block_rule(case, 1, "role")
     out = set()
     for p, rows in g["rows"].items():
-        a = project_count([r for r in rows if r["roles"] & more])
-        b = project_count([r for r in rows if r["roles"] & less])
-        if a > b >= 1:
+        a = project_count([r for r in rows if more(r)])
+        b = project_count([r for r in rows if less(r)])
+        if a > b:
             out.add(p)
     return out
 
 
 def t09(g, case, today):
-    more, less = block_codes(case, 0, "tech"), block_codes(case, 1, "tech")
+    more, less = block_rule(case, 0, "tech"), block_rule(case, 1, "tech")
     out = set()
     for p, rows in g["rows"].items():
-        a = project_count([r for r in rows if more <= r["techs"]])
-        b = project_count([r for r in rows if less <= r["techs"]])
-        if a > b and a >= 1:
+        a = project_count([r for r in rows if more(r)])
+        b = project_count([r for r in rows if less(r)])
+        if a > b:
             out.add(p)
     return out
 
 
 def t10(g, case, today):
-    longer, shorter = block_codes(case, 0, "role"), block_codes(case, 1, "role")
+    longer, shorter = block_rule(case, 0, "role"), block_rule(case, 1, "role")
     out = set()
     for p, rows in g["rows"].items():
-        a = merged_days([r for r in rows if r["roles"] & longer], today)
-        b = merged_days([r for r in rows if r["roles"] & shorter], today)
-        if a > b > 0:
+        a = merged_days([r for r in rows if longer(r)], today)
+        b = merged_days([r for r in rows if shorter(r)], today)
+        if a > b:
             out.add(p)
     return out
 
@@ -274,11 +283,11 @@ def t15(g, case, today):
 
 
 def t16(g, case, today):
-    tech = block_codes(case, 0, "tech")
+    tech = block_rule(case, 0, "tech")
     projects = defaultdict(set)
     for rows in g["rows"].values():
         for r in rows:
-            if not r["pre_hire"] and tech <= r["techs"]:
+            if not r["pre_hire"] and tech(r):
                 projects[r["client"]].add(r["project"])
     return set(argmax({c: len(v) for c, v in projects.items()}))
 
@@ -326,40 +335,40 @@ def t20(g, case, today):
 
 
 def t21(g, case, today):
-    role = block_codes(case, 0, "role")
+    role = block_rule(case, 0, "role")
     out = set()
     for p, rows in g["rows"].items():
         dated = [r for r in in_house(rows) if r["start"]]
         if dated:
             last = max(r["start"] for r in dated)
-            if any(r["start"] == last and r["roles"] & role for r in dated):
+            if any(r["start"] == last and role(r) for r in dated):
                 out.add(p)
     return out
 
 
 def t22(g, case, today):
     (x,) = codes_of(case, "Person")
-    tech = block_codes(case, 0, "tech")
-    days = {p: merged_days([r for r in rows if tech <= r["techs"]], today) for p, rows in g["rows"].items()}
+    tech = block_rule(case, 0, "tech")
+    days = {p: merged_days([r for r in rows if tech(r)], today) for p, rows in g["rows"].items()}
     base = max(days.get(p, 0) for p in x)
     return {p for p, d in days.items() if p not in x and d > base}
 
 
 def t23(g, case, today):
-    longer, shorter = block_codes(case, 0, "domain"), block_codes(case, 1, "domain")
+    longer, shorter = block_rule(case, 0, "domain"), block_rule(case, 1, "domain")
     out = set()
     for p, rows in g["rows"].items():
-        a = merged_days([r for r in rows if r["domain"] in longer], today)
-        b = merged_days([r for r in rows if r["domain"] in shorter], today)
-        if a > b > 0:
+        a = merged_days([r for r in rows if longer(r)], today)
+        b = merged_days([r for r in rows if shorter(r)], today)
+        if a > b:
             out.add(p)
     return out
 
 
 def t24(g, case, today):
     people = [c for codes in codes_of(case, "Person") for c in codes]
-    tech = block_codes(case, 0, "tech")
-    return set(argmax({p: project_count([r for r in g["rows"][p] if tech <= r["techs"]]) for p in people}))
+    tech = block_rule(case, 0, "tech")
+    return set(argmax({p: project_count([r for r in g["rows"][p] if tech(r)]) for p in people}))
 
 
 def t25(g, case, today):
