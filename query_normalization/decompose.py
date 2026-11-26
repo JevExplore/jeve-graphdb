@@ -67,7 +67,7 @@ def clean(node):
 @cache
 def default_client():
     load_dotenv(ROOT / ".env", override=True)
-    return OpenAI()
+    return OpenAI(timeout=10, max_retries=1)
 
 
 def decompose(question, previous=None, model=MODEL, effort=None):
