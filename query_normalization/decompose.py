@@ -77,6 +77,7 @@ def decompose(question, previous=None, model=MODEL, effort=None):
         input=user_message(question, previous),
         text=TEXT_FORMAT,
         store=False,
+        service_tier="priority",
         **({"reasoning": {"effort": effort}} if effort else {}),
     )
     result = json.loads(response.output_text)
