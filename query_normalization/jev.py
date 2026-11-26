@@ -13,7 +13,7 @@ from query_normalization.masking import ROOT, read
 AUTO_THRESHOLD = 0.85
 MIN_PROB, MAX_CANDIDATES = 0.05, 3
 NONE_LABEL, UNSURE_LABEL = "해당 없음", "판단 불가"
-RETRY_STATUS, ATTEMPTS, TIMEOUT = (429, 529), 4, 60
+RETRY_STATUS, ATTEMPTS, TIMEOUT = (429, 529), 2, 10
 TASK = "인재 검색 질문 속 표현을 회사 표준 목록에 연결한다"
 
 # 종류별 (질문 문장, 판정 기준, '해당 없음' 설명, '판단 불가' 설명). 기술·역할 기준은 팀 정규화 문장과 같다
