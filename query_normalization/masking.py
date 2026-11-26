@@ -120,6 +120,7 @@ def surnames():
 def find_names(text):
     """긴 이름부터, 겹치지 않게 (시작, 끝, 종류, {코드: 방법}).
     성을 뺀 이름과 명단에 없는 세 글자 이름(코드 없음)은 뒤에 "님", "씨"가 붙을 때만 사람으로 본다.
+    성을 뺀 이름 앞에 한글이 붙어 있으면 그 한글까지 명단에 없는 이름으로 본다 ("봉광호님"을 최광호, 이광호로 잡지 않게).
     길이와 종류가 같으면 명단에 있는 이름을 먼저 고른다 ("이서연님"을 명단 밖 이름으로 잡지 않게)."""
     flat, origin = "", []
     for i, char in enumerate(text):
@@ -134,7 +135,10 @@ def find_names(text):
             start, end = origin[at], origin[at + len(key) - 1] + 1
             if kind == "given":
                 if HONORIFIC.match(text, end):
-                    found.append((start, end, "person", codes))
+                    left = start
+                    while left and "가" <= text[left - 1] <= "힣":
+                        left -= 1
+                    found.append((left, end, "person", codes if left == start else {}))
             elif bounded(text, start, end):
                 found.append((start, end, kind, codes))
             at = flat.find(key, at + 1)
