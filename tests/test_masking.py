@@ -68,8 +68,8 @@ def test_system_prompt_has_no_names():
 
 
 def test_terms_not_masked():
-    terms = [n for kind in ("tech", "role") for e in read(f"dictionary/{kind}.json")["entries"] for n in [e["name"], *e["aliases"]]]
-    terms += [d["name"] for d in read("master/domain.json")]
+    terms = [n for kind in ("tech", "role") for e in read(f"nor_dict/{kind}.json")["entries"] for n in [e["name"], *e["aliases"]]]
+    terms += [d["name"] for d in read("n_master/domain.json")]
     question = " ".join(terms)
     assert mask(question) == (question, {}) and leaked_names(question) == []
 

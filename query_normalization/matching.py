@@ -25,11 +25,11 @@ def unique_index(entries, excluded=()):
 @cache
 def indexes(kind):
     """master 칸은 일치한 칸 이름(name, full_name, ko_name)을 방법으로 남긴다."""
-    names = [(e[f], e["id"], f) for e in read(f"master/{kind}.json") for f in MASTER_FIELDS[kind] if e.get(f)]
+    names = [(e[f], e["id"], f) for e in read(f"n_master/{kind}.json") for f in MASTER_FIELDS[kind] if e.get(f)]
     found = {"master": unique_index((lookup_key(n), code, f) for n, code, f in names)}
     if kind == "domain":
         return found
-    dictionary = read(f"dictionary/{kind}.json")
+    dictionary = read(f"nor_dict/{kind}.json")
     excluded = {lookup_key(t) for e in dictionary["entries"] for t in e.get("context_required") or []}
     aliases = ((lookup_key(a), e["id"], "dictionary") for e in dictionary["entries"] for a in e["aliases"])
     found["dictionary"] = unique_index(aliases, excluded)
@@ -37,7 +37,7 @@ def indexes(kind):
         found["loose"] = unique_index((loose_key(n), code, "loose") for n, code, _ in names)
     if kind == "role":
         found["no_answer"] = {lookup_key(t) for t in dictionary["lookup"].get("no_answer") or []}
-        abbrs = [(r["name"], r["id"]) for r in read("master/role.json") if r["name"].isascii() and r["name"].isupper()]
+        abbrs = [(r["name"], r["id"]) for r in read("n_master/role.json") if r["name"].isascii() and r["name"].isupper()]
         found["abbrs"] = sorted(abbrs, key=lambda r: -len(r[0]))
     return found
 

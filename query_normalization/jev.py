@@ -68,7 +68,7 @@ def settings():
 @cache
 def criteria(kind):
     _, _, none, unsure = SPEC[kind]
-    options = {f"{e['id']} {e['name']}": DESCRIBE[kind](e) for e in read(f"master/{kind}.json")}
+    options = {f"{e['id']} {e['name']}": DESCRIBE[kind](e) for e in read(f"n_master/{kind}.json")}
     return {**options, NONE_LABEL: none, UNSURE_LABEL: unsure}
 
 
