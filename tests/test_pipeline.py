@@ -205,6 +205,32 @@ def test_quiet_includes_all_names(model, quiet):
     assert got["result"]["blocks"][0]["person"]["method"] == "all_candidates"
 
 
+@pytest.mark.parametrize("question, codes, note", [
+    ("광호님이랑 일한 사람", ["V0002", "V0020"], "'광호'님이 두 명이라 모두 조건에 넣었어요."),
+    ("서연님이랑 일한 사람", ["V0159"], "'서연'님을 이서연님으로 찾았어요."),
+])
+def test_quiet_given_name(model, quiet, question, codes, note):
+    calls, outputs = model
+    outputs.append(output({"type": "worked_with", "person": "[사람1]"}))
+    got = pipeline.ask(question)
+    assert calls == [("[사람1]님이랑 일한 사람", None)] and got["notes"] == [note]
+    assert got["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": codes}}
+
+
+def test_unknown_name_ends_before_decompose(model, quiet):
+    calls, _ = model
+    before = set(pipeline.SESSIONS)
+    got = pipeline.ask("이서현님이랑 일한 사람")
+    assert got == {"status": "end", "message": "'이서현'님을 찾을 수 없어서 검색할 수 없어요. 이름을 확인해 주세요."}
+    assert calls == [] and set(pipeline.SESSIONS) == before
+
+
+def test_given_name_asks(model):
+    got = pipeline.ask("광호님이랑 일한 사람")
+    (question,) = got["questions"]
+    assert question["text"] == "'광호'님이 두 명 있어요. 누구인가요?" and len(question["options"]) == 3
+
+
 @pytest.mark.parametrize("redis, codes, note", [
     (0.2, ["S0074", "S0075"], "'몽고'에 맞는 항목을 하나로 정하지 못해 후보를 모두 조건에 넣었어요: MongoDB, Redis"),
     (0.03, ["S0075"], "'몽고'에 맞는 항목이 확실하지 않아 가장 가까운 항목으로 찾았어요: MongoDB"),

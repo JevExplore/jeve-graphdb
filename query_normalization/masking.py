@@ -18,6 +18,8 @@ PLACEHOLDER = re.compile(rf"\[({'|'.join(SLOTS)})\d+\]")
 LEGAL_FORMS = ("주식회사", "유한회사", "(주)", "(유)", "(사)", "(학)")
 PROGRAM_ALIAS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
 GROUP_PREFIX = re.compile(r"[A-Za-z]{2,}(?![A-Za-z0-9])")
+HONORIFIC = re.compile(r"\s?[님씨]")
+UNKNOWN_NAME = re.compile(r"(?<![가-힣])[가-힣]{3}(?=\s?[님씨])")
 
 
 def lookup_key(text):
@@ -84,6 +86,7 @@ def name_index():
 
     for person in people():
         add("person", person["person_id"], [person["person_name"]], "name")
+        add("given", person["person_id"], [person["person_name"][1:]], "given_name")
 
     clients = [(c["id"], c.get(f), f) for c in read("n_master/client.json") for f in ("name", "display_name", "abbr")]
     clients += [(e["id"], a, "dictionary") for e in read("nor_dict/client.json")["entries"] for a in e["aliases"]]
@@ -109,8 +112,15 @@ def bounded(text, start, end):
     return left and right
 
 
+@cache
+def surnames():
+    return {p["person_name"][0] for p in people()}
+
+
 def find_names(text):
-    """긴 이름부터, 겹치지 않게 (시작, 끝, 종류, {코드: 방법})."""
+    """긴 이름부터, 겹치지 않게 (시작, 끝, 종류, {코드: 방법}).
+    성을 뺀 이름과 명단에 없는 세 글자 이름(코드 없음)은 뒤에 "님", "씨"가 붙을 때만 사람으로 본다.
+    길이와 종류가 같으면 명단에 있는 이름을 먼저 고른다 ("이서연님"을 명단 밖 이름으로 잡지 않게)."""
     flat, origin = "", []
     for i, char in enumerate(text):
         piece = lookup_key(char)
@@ -122,12 +132,16 @@ def find_names(text):
         at = flat.find(key)
         while at != -1:
             start, end = origin[at], origin[at + len(key) - 1] + 1
-            if bounded(text, start, end):
+            if kind == "given":
+                if HONORIFIC.match(text, end):
+                    found.append((start, end, "person", codes))
+            elif bounded(text, start, end):
                 found.append((start, end, kind, codes))
             at = flat.find(key, at + 1)
+    found += [(m.start(), m.end(), "person", {}) for m in UNKNOWN_NAME.finditer(text) if m[0][0] in surnames()]
 
     chosen = []
-    for span in sorted(found, key=lambda s: (s[0] - s[1], PRIORITY.index(s[2]))):
+    for span in sorted(found, key=lambda s: (s[0] - s[1], PRIORITY.index(s[2]), not s[3])):
         if all(span[1] <= c[0] or c[1] <= span[0] for c in chosen):
             chosen.append(span)
     return sorted(chosen)
@@ -165,7 +179,7 @@ def value_object(name):
                 "method": name.get("chosen_by", "user")}
     codes = sorted(name["codes"])
     status = "confirmed" if len(codes) == 1 else "ask_user"
-    return {"text": name["text"], "codes": codes, "status": status, "method": name["codes"][codes[0]]}
+    return {"text": name["text"], "codes": codes, "status": status, "method": name["codes"][codes[0]] if codes else None}
 
 
 def unmask(result, names):
