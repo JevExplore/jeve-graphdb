@@ -105,8 +105,8 @@ def decided(kind, answer):
 
 def candidates(kind, answer):
     """하나로 정하지 못했을 때의 후보 [(코드, 이름)]. 확률 MIN_PROB 이상인 목록 항목을 높은 순으로 MAX_CANDIDATES개까지.
-    Jev가 "해당 없음", "판단 불가"를 골랐으면 남은 작은 확률은 애매한 연결이라 넣지 않는다."""
-    if answer.get("choice") in (NONE_LABEL, UNSURE_LABEL):
+    Jev가 "해당 없음"을 골랐으면 남은 작은 확률은 애매한 연결이라 넣지 않는다. "판단 불가"는 여러 항목에 걸친다는 뜻이라 넣는다."""
+    if answer.get("choice") == NONE_LABEL:
         return []
     probs = answer.get("probabilities") or {}
     labels = [label for label in criteria(kind)
