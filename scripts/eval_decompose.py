@@ -34,17 +34,17 @@ class LeakError(Exception):
     pass
 
 
-def as_texts(node):
-    """되돌린 값 객체를 분해 출력 모양(text)으로 바꿔 정답과 비교한다."""
+def as_texts(node, names):
+    """되돌린 값 객체를 분해 출력 모양(text)으로 바꿔 정답과 비교한다. 자리표시는 원래 이름으로 되돌린다."""
     if isinstance(node, list):
-        return [as_texts(n) for n in node]
+        return [as_texts(n, names) for n in node]
     if not isinstance(node, dict):
         return node
     if "codes" in node:
-        return node["text"]
+        return names[node["text"]]["text"] if node["text"] in names else node["text"]
     if "values" in node:
-        return {"match": node["match"], "texts": node.get("texts", []) + [v["text"] for v in node["values"]]}
-    return {k: as_texts(v) for k, v in node.items()}
+        return {"match": node["match"], "texts": node.get("texts", []) + [as_texts(v, names) for v in node["values"]]}
+    return {k: as_texts(v, names) for k, v in node.items()}
 
 
 def masked_request(case, prev):
@@ -111,7 +111,7 @@ def main():
             masked, got, names, usage = masked_call(case, cases.get(case.get("previous")), args.model, args.effort)
             tokens.update(input=usage.input_tokens, cached=usage.input_tokens_details.cached_tokens,
                           output=usage.output_tokens, reasoning=usage.output_tokens_details.reasoning_tokens)
-            problems = compare(case["expected"], as_texts(unmask(copy.deepcopy(got), names)))
+            problems = compare(case["expected"], as_texts(unmask(copy.deepcopy(got), names), names))
         except (json.JSONDecodeError, OpenAIError, LeakError) as error:
             problems = [f"오류: {error}"]
         problems = [hidden(p, names) for p in problems]

@@ -37,7 +37,7 @@ def test_match_after_unmask():
                           "role": {"match": "any", "texts": ["PM"]}}]}
     block = match(unmask(result, names))["blocks"][0]
     assert [(v["text"], v["codes"], v["status"]) for v in block["client"]["values"]] == [
-        ("SKT", ["C0001"], "confirmed"), ("LG전자", [], "ask_user")]
+        ("[고객사1]", ["C0001"], "confirmed"), ("LG전자", [], "ask_user")]
     assert [(v["text"], v["codes"], v["status"]) for v in block["tech"]["values"]] == [
         ("k8s", ["S0116"], "confirmed"), ("몽고", [], "pending")]
     assert block["role"] == {"match": "any", "values": [

@@ -94,9 +94,9 @@ def test_unmask_moves_placeholder_to_its_slot():
                          {"type": "worked_with", "negate": False, "person": "[사람1]"}]}
     participation, worked_with = unmask(result, names)["blocks"]
     assert participation["client"] == {"match": "any", "values": [
-        {"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}]}
+        {"text": "[고객사1]", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}]}
     assert participation["program"]["codes"] == ["B0011"] and participation["tech"] == {"match": "all", "texts": ["k8s"]}
-    assert worked_with["person"]["status"] == "ask_user" and worked_with["person"]["codes"] == ["V0067", "V0074"]
+    assert worked_with["person"] == {"text": "[사람1]", "codes": ["V0067", "V0074"], "status": "ask_user", "method": "name"}
 
 
 def test_unmask_moves_placeholder_out_of_term_fields():
