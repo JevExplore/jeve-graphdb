@@ -9,6 +9,8 @@ MONGO = {"type": "participation", "client": {"match": "any", "texts": ["[고객�
 
 
 SHARED = {"type": "top_n", "n": 3, "by": "shared_project_count"}
+SKT = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]}}
+INVALID = {**SKT, "min_proficiency": "상"}  # 참여 블록에는 숙련도 칸이 없다
 
 
 def output(*blocks, mode="new", fallback=None, shape=None):
@@ -219,6 +221,21 @@ def test_quiet_jev_without_candidates_ends(model, judge, quiet):
     outputs.append(output(MONGO))
     answers.append({"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97, "S0075 MongoDB": 0.03}})
     assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"].startswith("'몽고'에 맞는 항목이")
+
+
+def test_invalid_shape_retries_once(model):
+    calls, outputs = model
+    outputs += [output(INVALID), output(SKT)]
+    got = pipeline.ask("SKT 프로젝트 한 사람")
+    assert got["status"] == "ready" and got["notes"] == [] and len(calls) == 2
+
+
+def test_invalid_shape_twice_ends(model):
+    calls, outputs = model
+    outputs += [output(INVALID), output(INVALID)]
+    before = set(pipeline.SESSIONS)
+    assert pipeline.ask("SKT 프로젝트 한 사람") == {"status": "end", "message": pipeline.GUARD_MESSAGE}
+    assert len(calls) == 2 and set(pipeline.SESSIONS) == before
 
 
 def test_guard_stops_before_sending(model, monkeypatch):
