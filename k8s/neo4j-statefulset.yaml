@@ -1,0 +1,58 @@
+# PVC 포함: GitHub Actions(gha-p2-3)가 아닌 캠퍼스 kubectl로 1회(또는 복구 시) 수동 적용 전용
+# 사전 조건: jev-neo4j-auth Secret 생성 (키는 반드시 NEO4J_AUTH)
+#   kubectl -n p2-3 create secret generic jev-neo4j-auth --from-literal=NEO4J_AUTH='neo4j/<비밀번호>'
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: jev-neo4j
+  namespace: p2-3
+  labels:
+    app: jev-neo4j
+spec:
+  serviceName: jev-neo4j
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jev-neo4j
+  template:
+    metadata:
+      labels:
+        app: jev-neo4j
+    spec:
+      securityContext:
+        fsGroup: 7474
+      containers:
+        - name: neo4j
+          image: neo4j:5.26-community
+          ports:
+            - { name: http, containerPort: 7474 }
+            - { name: bolt, containerPort: 7687 }
+          env:
+            - { name: NEO4J_server_memory_heap_initial__size, value: "512m" }
+            - { name: NEO4J_server_memory_heap_max__size,     value: "1g" }
+            - { name: NEO4J_server_memory_pagecache_size,     value: "512m" }
+          envFrom:
+            - secretRef: { name: jev-neo4j-auth }
+          resources:
+            requests: { cpu: 400m, memory: 1536Mi }
+            limits:   { cpu: "1",  memory: 2Gi }
+          startupProbe:
+            tcpSocket: { port: 7687 }
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket: { port: 7687 }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 7687 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          volumeMounts:
+            - { name: data, mountPath: /data }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: gp3
+        resources:
+          requests: { storage: 2Gi }
