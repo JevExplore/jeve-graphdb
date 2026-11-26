@@ -81,7 +81,7 @@
 | `text` | 문자열 | 질문에 나온 표현 그대로 |
 | `codes` | 코드 목록 | 확정된 코드. 역할 묶음("품질 담당")처럼 여러 코드로 펼쳐질 수 있어 목록이다 |
 | `status` | `pending` / `confirmed` / `ask_user` | 분해 직후는 `pending`. `ask_user`는 질의 정규화 안에서 User1에게 되묻는 중인 상태다. 다음 단계로 넘길 때는 모두 `confirmed` |
-| `method` | `name` / `full_name` / `ko_name` / `display_name` / `abbr` / `dictionary` / `loose` / `prefix` / `version` / `suffix` / `jev` / `user` | 어떻게 확정했는지. master에서 찾으면 일치한 칸 이름("SKT" → `abbr`), `prefix`는 우리 쪽에만 있는 그룹 이름 앞부분("SK")이다. 나머지는 jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
+| `method` | `name` / `full_name` / `ko_name` / `display_name` / `abbr` / `dictionary` / `loose` / `prefix` / `version` / `suffix` / `jev` / `user` / `all_candidates` / `jev_candidates` | 어떻게 확정했는지. `all_candidates`, `jev_candidates`는 되묻기를 끈 상태에서 후보를 모두 넣은 값이다 (`ask_user_design.md` 2-1절). master에서 찾으면 일치한 칸 이름("SKT" → `abbr`), `prefix`는 우리 쪽에만 있는 그룹 이름 앞부분("SK")이다. 나머지는 jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
 
 ### 값 목록
 

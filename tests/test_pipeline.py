@@ -17,7 +17,7 @@ def output(*blocks, mode="new", fallback=None, shape=None):
 
 @pytest.fixture
 def model(monkeypatch):
-    """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다."""
+    """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다. 되묻기는 켠다."""
     calls, outputs = [], []
 
     def fake(question, previous=None):
@@ -26,7 +26,15 @@ def model(monkeypatch):
 
     monkeypatch.setattr(pipeline, "decompose", fake)
     monkeypatch.setattr(jev, "ask", lambda *_: pytest.fail("Jev를 부르면 안 된다"))
+    monkeypatch.setenv("ASK_USER", "1")
     return calls, outputs
+
+
+@pytest.fixture
+def quiet(model, monkeypatch):
+    """.env와 상관없이 ASK_USER가 없는 기본 상태 (되묻지 않음)."""
+    monkeypatch.setattr(pipeline, "load_dotenv", lambda *_: None)
+    monkeypatch.delenv("ASK_USER")
 
 
 @pytest.fixture
@@ -183,6 +191,33 @@ def test_jev_missing_answer_ends(model, monkeypatch):
     _, outputs = model
     outputs.append(output(MONGO))
     monkeypatch.setattr(jev, "ask", lambda *_: {})
+    assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"].startswith("'몽고'에 맞는 항목이")
+
+
+def test_quiet_includes_all_names(model, quiet):
+    calls, outputs = model
+    outputs.append(output({"type": "worked_with", "person": "[사람1]"}))
+    got = pipeline.ask("김민수님이랑 일한 사람")
+    assert got["status"] == "ready" and got["notes"] == ["'김민수'님이 두 명이라 모두 포함했어요."]
+    assert got["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": ["V0067", "V0074"]}}
+    assert got["result"]["blocks"][0]["person"]["method"] == "all_candidates"
+
+
+def test_quiet_jev_candidates(model, judge, quiet):
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(MONGO))
+    answers.append({"choice": "S0075 MongoDB", "probabilities": {
+        "S0075 MongoDB": 0.7, "S0074 Redis": 0.2, "S0067 Oracle": 0.04, jev.NONE_LABEL: 0.06}})
+    got = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    assert got["result"]["blocks"][0]["tech"]["values"] == [
+        {"text": "몽고", "codes": ["S0074", "S0075"], "status": "confirmed", "method": "jev_candidates"}]
+    assert got["notes"] == ["'몽고'에 맞는 항목을 하나로 정하지 못해 후보(MongoDB, Redis)로 찾았어요."]
+
+
+def test_quiet_jev_without_candidates_ends(model, judge, quiet):
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(MONGO))
+    answers.append({"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97, "S0075 MongoDB": 0.03}})
     assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"].startswith("'몽고'에 맞는 항목이")
 
 

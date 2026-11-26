@@ -159,9 +159,9 @@ def leaked_names(text):
 
 
 def value_object(name):
-    """User1이 고른 값(chosen)이 있으면 그것으로 확정한다. 후보(codes)는 재질의에서 같은 자리표시를 찾는 데 쓴다."""
+    """고른 값(chosen)이 있으면 그것으로 확정한다. 후보(codes)는 재질의에서 같은 자리표시를 찾는 데 쓴다."""
     if "chosen" in name:
-        return {"text": name["text"], "codes": name["chosen"], "status": "confirmed", "method": "user"}
+        return {"text": name["text"], "codes": name["chosen"], "status": "confirmed", "method": name.get("chosen_by", "user")}
     codes = sorted(name["codes"])
     status = "confirmed" if len(codes) == 1 else "ask_user"
     return {"text": name["text"], "codes": codes, "status": status, "method": name["codes"][codes[0]]}

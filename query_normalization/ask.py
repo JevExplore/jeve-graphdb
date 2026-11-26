@@ -29,14 +29,28 @@ def options(text, codes):
             + [{"label": labels()[c], "codes": [c]} for c in rest])
 
 
+def ambiguous(names):
+    """후보가 여럿이고 아직 고르지 않은 이름."""
+    return {tag: name for tag, name in names.items() if "chosen" not in name and len(name["codes"]) > 1}
+
+
+def include_all(names):
+    """되묻지 않을 때는 후보를 모두 넣는다. (names, 안내 문장)."""
+    names, notes = dict(names), []
+    for tag, name in ambiguous(names).items():
+        names[tag] = {**name, "chosen": sorted(name["codes"]), "chosen_by": "all_candidates"}
+        n, text = len(name["codes"]), name["text"]
+        notes.append(f"'{text}'님이 {COUNTS.get(n, n)}명이라 모두 포함했어요." if kind_of(tag) == "person"
+                     else f"'{text}'에 맞는 후보 {n}개를 모두 포함했어요.")
+    return names, notes
+
+
 def name_questions(names):
     """후보가 여럿이고 아직 고르지 않은 이름마다 묻는 말. {자리표시: 질문}, 보기의 codes가 비면 "없음"이다.
     이름 바로 뒤에는 조사를 붙이지 않는다 (받침에 따라 달라져서)."""
     asked = {}
-    for tag, name in names.items():
-        if "chosen" in name or (n := len(name["codes"])) < 2:
-            continue
-        kind, text = kind_of(tag), name["text"]
+    for tag, name in ambiguous(names).items():
+        n, kind, text = len(name["codes"]), kind_of(tag), name["text"]
         if kind == "person":
             prompt = f"'{text}'님이 {COUNTS.get(n, n)}명 있어요. 누구인가요?"
             none = "둘 다 아니에요" if n == 2 else "모두 아니에요"
