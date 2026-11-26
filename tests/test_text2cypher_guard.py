@@ -49,6 +49,9 @@ GOOD = {
     "주석 안의 키워드는 허용": (
         "// 결과를 바꾸지 않는다: CREATE, DELETE\nMATCH (p:Person) RETURN p.id AS id",
         {}),
+    "문자열 안의 // 와 /* 는 주석이 아님": (
+        "MATCH (c:Client) WHERE c.homepage = 'http://x.com/*a' OR c.name = \"a//b\" RETURN c.id AS id",
+        {}),
 }
 
 BAD = {
@@ -71,6 +74,9 @@ BAD = {
     "코드 목록을 문장에 직접 씀": ("MATCH (s:Skill) WHERE s.id IN ['S0036', 'S0037'] RETURN s.id", {}),
     "넘겨받지 않은 파라미터": ("MATCH (p:Person) WHERE p.id IN $people RETURN p.id", {}),
     "빈 쿼리": ("  ", {}),
+    "문자열 안 // 뒤에 숨긴 SET": ("MATCH (n) WHERE n.u = 'http://x' SET n.a = 1 RETURN n", {}),
+    "문자열 안 // 뒤에 숨긴 코드": ("MATCH (n) WHERE n.u = 'http://x' AND n.id = 'V0152' RETURN n", {}),
+    "문자열 안 /* 뒤에 숨긴 DELETE": ("MATCH (n) WHERE n.u = '/*' DETACH DELETE n RETURN '*/'", {}),
 }
 
 
