@@ -21,3 +21,16 @@ def test_request():
 ])
 def test_decided(answer, code):
     assert jev.decided("tech", answer) == code
+
+
+@pytest.mark.parametrize("choice, probs, found", [
+    ("D0007 제1금융", {"D0008 제2금융": 0.4, "D0007 제1금융": 0.5, "D0006 공공": 0.04}, [("D0007", "제1금융"), ("D0008", "제2금융")]),
+    ("D0001 통신", {"D0001 통신": 0.3, "D0002 제조 대내 Hi-Tech": 0.2, "D0003 유통/물류/서비스": 0.2, "D0006 공공": 0.1},
+     [("D0001", "통신"), ("D0002", "제조 대내 Hi-Tech"), ("D0003", "유통/물류/서비스")]),
+    ("금융", {jev.UNSURE_LABEL: 0.06, "금융": 0.5, "D0007 제1금융": 0.04}, []),
+    (jev.NONE_LABEL, {jev.NONE_LABEL: 0.88, "D0008 제2금융": 0.07, "D0006 공공": 0.05}, []),
+    (jev.UNSURE_LABEL, {jev.UNSURE_LABEL: 0.5, "D0007 제1금융": 0.3, "D0008 제2금융": 0.2}, []),
+    (None, {}, []),
+])
+def test_candidates(choice, probs, found):
+    assert jev.candidates("domain", {"choice": choice, "probabilities": probs}) == found

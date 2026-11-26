@@ -1,7 +1,7 @@
 # User1 되묻기 설계
 
 - 작성일: 2026-11-20
-- 상태: 구현 중 (#7, WBS 2.3.6). 동명이인, 그룹 이름 보기와 답 반영 `query_normalization/ask.py`, 질문부터 결과까지 잇는 흐름 `query_normalization/pipeline.py`, Jev 판정 `query_normalization/jev.py`
+- 상태: 구현 중 (#7, WBS 2.3.6. 켜고 끄기 #13, 되묻기 B #14). 동명이인, 그룹 이름 보기와 답 반영 `query_normalization/ask.py`, 질문부터 결과까지 잇는 흐름 `query_normalization/pipeline.py`, Jev 판정 `query_normalization/jev.py`
 - 관련: `docs/question_masking_design.md` (가리기, 의심 표현), `docs/condition_block_format.md` (블록 형식, NO_DATA)
 
 ## 1. 목표
@@ -23,6 +23,18 @@ User1 질문
 - 되묻기 B: Jev가 정하지 못한 표현(경우 4). 표현은 분해 결과를 봐야 알 수 있어서 분해 뒤에 묻는다.
 - 한 번에 물을 게 여럿이면 한 화면에 모은다. 이름과 표현을 둘 다 물어야 하면 되묻기가 두 번이 되지만, Jev까지 가서 묻는 표현은 드물다 (평가 질문 74개 중 "금융" 하나).
 - 재질의에서 이전에 답한 이름이나 표현이 다시 나오면 그 답을 이어 쓰고 다시 묻지 않는다.
+
+### 2-1. 되묻기 켜고 끄기 (#13)
+
+`.env`의 `ASK_USER=1`이면 켜고, 없으면 끈다 (기본은 끔). 화면이 되묻기를 받을 수 있기 전에도 E2E가 끝까지 가게 하려는 것이다.
+
+| 경우 | 켬 | 끔 |
+|---|---|---|
+| 후보가 여럿인 이름 (경우 1, 2) | 되묻기 A | 후보를 모두 넣는다 (`method: all_candidates`) |
+| Jev가 정하지 못한 표현 (경우 4) | 안내하고 끝 (되묻기 B는 #14) | 확률 0.05 이상 후보를 높은 순으로 3개까지 넣는다 (`method: jev_candidates`, 값 안에서 "또는"). Jev가 "해당 없음", "판단 불가"를 골랐거나 후보가 없으면 안내하고 끝 |
+
+- 넣은 후보는 `status: confirmed`다. Cypher 변환은 확정된 값만 받기 때문이다. 후보로 넓게 찾았다는 것은 `method`와 `notes`로 알린다.
+- `notes`는 화면에 그대로 보여 줄 문장이다. `result` 밖에 둔다 (4절).
 
 ## 3. 경우별 처리
 
@@ -133,6 +145,7 @@ User1 질문
 
 ```json
 {"status": "ready",
+ "notes": ["'김민수'님이 두 명이라 모두 포함했어요."],
  "result": {"mode": "continue",
             "masked_question": "그중에 [사람1]이랑 일한 사람들이 같이 일했던 사람",
             "previous_masked_question": "[고객사1] 프로젝트 3년 이상 한 사람",
@@ -141,6 +154,10 @@ User1 질문
             "blocks": ["..."], "answer_shape": {"type": "find"}, "fallback": {"reason": "PATH"}}}
 ```
 
+- `notes`는 되묻기를 끈 상태에서 후보를 넣었을 때의 안내다 (2-1절). 넣은 후보가 없거나 되묻기를 켰으면 빈 목록이다. 끈 상태의 안내 문장은 아래와 같다.
+  - 동명이인: "'김민수'님이 두 명이라 모두 포함했어요."
+  - 그룹 이름: "'SK'에 맞는 후보 13개를 모두 포함했어요."
+  - Jev 후보: "'금융'에 맞는 항목을 하나로 정하지 못해 후보(제1금융, 제2금융)로 찾았어요."
 - 기술, 역할, 도메인 코드는 `blocks`에 있다. Text2Cypher는 블록 코드를 그대로 쓰고 블록에 못 담은 조건만 만든다. 프롬프트는 Cypher 변환 쪽이 만든다.
 - 원문 질문은 넣지 않는다. 원문은 우리 쪽 세션 안에서만 쓴다. Text2Cypher도 외부 LLM을 부르고, Cypher 변환 쪽 로그에도 실명이 남으면 안 돼서다.
 
