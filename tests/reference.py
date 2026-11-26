@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from functools import cache
 
 from cypher_conversion.build import DAYS_PER_YEAR
-from query_normalization.masking import read, skeleton
+from query_normalization.masking import data_dir, read
 
 
 def to_date(text):
@@ -23,7 +23,7 @@ def data():
         for pid in g["project_ids"]:
             programs.setdefault(pid, set()).add(g["id"])
     people, rows = {}, []
-    for path in sorted((skeleton() / "normalized").glob("*.json")):
+    for path in sorted((data_dir() / "normalized").glob("*.json")):
         person = read(f"normalized/{path.name}")
         people[person["person_id"]] = {"name": person["person_name"],
                                        "hire": to_date(person["ax_start_year"]),

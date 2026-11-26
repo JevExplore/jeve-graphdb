@@ -4,8 +4,8 @@ import pytest
 
 from query_normalization import jev, pipeline
 
-ORACLE = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]},
-          "tech": {"match": "all", "texts": ["오라클"]}}
+MONGO = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]},
+         "tech": {"match": "all", "texts": ["몽고"]}}
 
 
 SHARED = {"type": "top_n", "n": 3, "by": "shared_project_count"}
@@ -131,31 +131,31 @@ def test_shared_without_partner_falls_back(model):
 
 def test_jev_confirms(model, judge):
     (_, outputs), (judged, answers) = model, judge
-    outputs.append(output(ORACLE))
-    answers.append({"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.93}})
-    got = pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")
-    assert judged[0][0]["질문"] == "[고객사1] 프로젝트에서 오라클 쓴 사람"
+    outputs.append(output(MONGO))
+    answers.append({"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.93}})
+    got = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    assert judged[0][0]["질문"] == "[고객사1] 프로젝트에서 몽고 쓴 사람"
     assert got["result"]["blocks"][0]["tech"]["values"] == [
-        {"text": "오라클", "codes": ["S0067"], "status": "confirmed", "method": "jev"}]
+        {"text": "몽고", "codes": ["S0075"], "status": "confirmed", "method": "jev"}]
 
 
 def test_jev_unsure_ends(model, judge):
     (_, outputs), (_, answers) = model, judge
-    outputs.append(output(ORACLE))
-    answers.append({"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.7}})
-    assert pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")["message"] == (
-        "'오라클'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")
+    outputs.append(output(MONGO))
+    answers.append({"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.7}})
+    assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"] == (
+        "'몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")
 
 
 def test_jev_guard(model):
     _, outputs = model
-    outputs.append(output({**ORACLE, "tech": {"match": "all", "texts": ["[고객사1] 클라우드"]}}))
+    outputs.append(output({**MONGO, "tech": {"match": "all", "texts": ["[고객사1] 클라우드"]}}))
     assert pipeline.ask("SKT 프로젝트에서 클라우드 쓴 사람")["message"] == pipeline.GUARD_MESSAGE
 
 
 def test_failed_ask_leaves_no_session(model, monkeypatch):
     _, outputs = model
-    outputs.append(output(ORACLE))
+    outputs.append(output(MONGO))
 
     def fail(*_):
         raise RuntimeError("Jev 요청 실패")
@@ -163,7 +163,7 @@ def test_failed_ask_leaves_no_session(model, monkeypatch):
     monkeypatch.setattr(jev, "ask", fail)
     before = set(pipeline.SESSIONS)
     with pytest.raises(RuntimeError):
-        pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")
+        pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
     assert set(pipeline.SESSIONS) == before
 
 
@@ -181,9 +181,9 @@ def test_reply_retry_after_failure(model):
 
 def test_jev_missing_answer_ends(model, monkeypatch):
     _, outputs = model
-    outputs.append(output(ORACLE))
+    outputs.append(output(MONGO))
     monkeypatch.setattr(jev, "ask", lambda *_: {})
-    assert pipeline.ask("SKT 프로젝트에서 오라클 쓴 사람")["message"].startswith("'오라클'에 맞는 항목이")
+    assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"].startswith("'몽고'에 맞는 항목이")
 
 
 def test_guard_stops_before_sending(model, monkeypatch):

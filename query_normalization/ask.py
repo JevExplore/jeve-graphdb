@@ -13,8 +13,8 @@ def labels():
         team = next((r["team_name"] for r in p["career_history"] if r["end_date"] == "현재"), None)
         jobs = ", ".join(j["skillset"] for j in p["job_profile"])
         found[p["person_id"]] = " · ".join(filter(None, [p["person_name"], team, jobs]))
-    found |= {c["id"]: c["display_name"] for c in read("master/client.json")}
-    found |= {e["id"]: e["name"] for path in ("program", "project_master") for e in read(f"master/{path}.json")}
+    found |= {c["id"]: c["display_name"] for c in read("n_master/client.json")}
+    found |= {e["id"]: e["name"] for path in ("program", "project_master") for e in read(f"n_master/{path}.json")}
     return found
 
 
