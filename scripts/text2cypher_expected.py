@@ -217,8 +217,7 @@ def t08(g, case, today):
 
 
 def t09(g, case, today):
-    more = block_codes(case, 0, "tech")
-    less = {"S0036"}  # Java: 블록에 없는 비교 대상 (COMPARE라 블록 하나만 채워진다)
+    more, less = block_codes(case, 0, "tech"), block_codes(case, 1, "tech")
     out = set()
     for p, rows in g["rows"].items():
         a = project_count([r for r in rows if more <= r["techs"]])
@@ -275,11 +274,11 @@ def t15(g, case, today):
 
 
 def t16(g, case, today):
-    kafka = {"S0050"}  # OTHER라 블록이 비어 있다 (#15 열린 문제)
+    tech = block_codes(case, 0, "tech")
     projects = defaultdict(set)
     for rows in g["rows"].values():
         for r in rows:
-            if not r["pre_hire"] and kafka <= r["techs"]:
+            if not r["pre_hire"] and tech <= r["techs"]:
                 projects[r["client"]].add(r["project"])
     return set(argmax({c: len(v) for c, v in projects.items()}))
 

@@ -176,7 +176,9 @@
         "placeholders": {},
         "blocks": [
           {"type": "participation", "negate": false,
-           "tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed", "method": "dictionary"}]}}
+           "tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed", "method": "dictionary"}]}},
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed", "method": "dictionary"}]}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "COMPARE"}
@@ -294,7 +296,10 @@
         "masked_question": "Kafka 쓴 프로젝트가 제일 많은 고객사는?",
         "previous_masked_question": null,
         "placeholders": {},
-        "blocks": [],
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "tech": {"match": "all", "values": [{"text": "Kafka", "codes": ["S0050"], "status": "confirmed", "method": "dictionary"}]}}
+        ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "OTHER"}
       },
