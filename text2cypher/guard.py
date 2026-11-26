@@ -1,0 +1,88 @@
+"""Text2Cypher가 만든 Cypher를 실행 전에 검사하고, 시간 제한과 결과 수 상한을 걸어 실행한다 (#23).
+
+LLM이 쓴 쿼리라 그대로 믿지 않는다.
+- 쓰기 거부: 데이터를 바꾸는 문장, 프로시저 호출, 관리 명령이 있으면 실행하지 않는다.
+  실행은 읽기 전용 세션이라 쓰기는 어차피 실패하지만, 그 앞에서 한 번 더 막아 서버에 보내지 않는다.
+- 코드는 파라미터로만: 코드값(V0001, S0036 같은)을 문장에 직접 쓰면 막는다. 질의 정규화가 확정한 코드를 그대로 쓰게 하기 위해서다.
+- 쓴 파라미터는 모두 넘겨받은 것이어야 한다.
+- 시간 제한은 3초. 정상 쿼리는 0.03초 안에 끝나고, 그보다 훨씬 오래 걸리면 LLM이 쿼리를 잘못 짠 경우라 일찍 멈춘다.
+- 결과는 MAX_ROWS행까지만 돌려주고 잘렸는지 표시한다.
+
+검사에 걸리면 CypherRejected(ValueError)를 낸다.
+"""
+import re
+
+from neo4j import READ_ACCESS, unit_of_work
+
+from cypher_conversion.run import driver
+
+TIMEOUT_SECONDS = 3
+MAX_ROWS = 500
+
+# 데이터를 바꾸거나 서버 상태를 바꾸는 절. 속성(n.set), 파라미터($delete)는 걸리지 않게 앞에 점, $, 글자가 없을 때만 본다.
+WRITE_CLAUSES = ["CREATE", "MERGE", "DELETE", "DETACH", "SET", "REMOVE", "DROP", "FOREACH",
+                 "LOAD", "GRANT", "DENY", "REVOKE", "ALTER", "RENAME", "START", "STOP", "TERMINATE", "USE", "SHOW"]
+KEYWORD = re.compile(rf"(?<![\w.$`])({'|'.join(WRITE_CLAUSES)})\b", re.IGNORECASE)
+# CALL 뒤에 프로시저 이름(db.labels, apoc.x)이 오면 막는다. 서브쿼리 CALL { }, CALL (p) { }는 허용한다
+PROCEDURE = re.compile(r"(?<![\w.$`])CALL\s+(?!\{|\()", re.IGNORECASE)
+IN_TRANSACTIONS = re.compile(r"\bIN\s+(\d+\s+)?(CONCURRENT\s+)?TRANSACTIONS\b", re.IGNORECASE)
+PARAM = re.compile(r"\$(\w+)")
+CODE = re.compile(r"^[A-Z]\d{4}$")
+
+# 문자열, 주석, 백틱 이름. 이 안의 단어는 키워드 검사에서 뺀다 (예: 'SET'이라는 값, `delete` 이름)
+STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
+COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+BACKTICK = re.compile(r"`[^`]*`")
+
+
+class CypherRejected(ValueError):
+    pass
+
+
+def literals(cypher):
+    """문장 안 문자열 값 목록."""
+    return [s[1:-1] for s in STRING.findall(COMMENT.sub(" ", cypher))]
+
+
+def code_part(cypher):
+    """주석, 문자열, 백틱 이름을 지운 문장. 키워드와 파라미터는 여기서 찾는다."""
+    text = COMMENT.sub(" ", cypher)
+    text = STRING.sub("''", text)
+    return BACKTICK.sub("``", text)
+
+
+def check_cypher(cypher, params):
+    """실행해도 되는 쿼리인지 검사한다. 안 되면 CypherRejected."""
+    if not isinstance(cypher, str) or not cypher.strip():
+        raise CypherRejected("빈 쿼리")
+    if not isinstance(params, dict):
+        raise CypherRejected("파라미터는 dict여야 한다")
+    text = code_part(cypher)
+    if ";" in text.strip().rstrip(";"):
+        raise CypherRejected("쿼리는 하나만 실행한다")
+    if m := KEYWORD.search(text):
+        raise CypherRejected(f"읽기 전용이 아닌 절: {m[1].upper()}")
+    if PROCEDURE.search(text):
+        raise CypherRejected("프로시저 호출은 허용하지 않는다")
+    if IN_TRANSACTIONS.search(text):
+        raise CypherRejected("CALL { } IN TRANSACTIONS는 허용하지 않는다")
+    if codes := [s for s in literals(cypher) if CODE.match(s)]:
+        raise CypherRejected(f"코드는 파라미터로 넘긴다: {', '.join(codes)}")
+    if missing := sorted(set(PARAM.findall(text)) - set(params)):
+        raise CypherRejected(f"넘겨받지 않은 파라미터: {', '.join('$' + p for p in missing)}")
+
+
+def run_checked(cypher, params, max_rows=MAX_ROWS):
+    """검사한 뒤 읽기 전용, 시간 제한으로 실행한다. (행 목록, 잘렸는지)."""
+    check_cypher(cypher, params)
+
+    @unit_of_work(timeout=TIMEOUT_SECONDS)
+    def read(tx):
+        result = tx.run(cypher, params)
+        rows = [r.data() for r in result.fetch(max_rows + 1)]
+        result.consume()  # 남은 행은 받지 않고 버린다
+        return rows
+
+    with driver().session(default_access_mode=READ_ACCESS) as session:
+        rows = session.execute_read(read)
+    return rows[:max_rows], len(rows) > max_rows
