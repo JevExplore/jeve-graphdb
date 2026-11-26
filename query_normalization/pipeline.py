@@ -4,6 +4,7 @@ import uuid
 
 from dotenv import load_dotenv
 
+from cypher_conversion.build import check_query
 from query_normalization import jev
 from query_normalization.ask import apply_answers, end_message, include_all, name_questions
 from query_normalization.decompose import decompose, to_json, user_message
@@ -11,6 +12,7 @@ from query_normalization.masking import FIELDS, ROOT, kind_of, leaked_names, mas
 from query_normalization.matching import match
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
+ATTEMPTS = 2
 SESSIONS = {}
 
 
@@ -66,7 +68,13 @@ def proceed(sid):
     try:
         if leaked_names(user_message(session["masked"], previous)):
             raise Stop(GUARD_MESSAGE)
-        decomposed, result, found = interpret(session, previous, asking_user)
+        # Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸, 날짜가 아닌 기간)이면 분해를 한 번 더 한다
+        for _ in range(ATTEMPTS):
+            decomposed, result, found = interpret(session, previous, asking_user)
+            if result["fallback"] or valid(result):
+                break
+        else:
+            raise Stop(GUARD_MESSAGE)
     except Stop as stop:
         return end(sid, str(stop))
 
@@ -114,6 +122,14 @@ def interpret(session, previous, asking_user):
         kind, value = hit
         raise Stop(end_message(kind, value["text"]))
     return decomposed, result, notes
+
+
+def valid(result):
+    try:
+        check_query(result)
+    except ValueError:
+        return False
+    return True
 
 
 def check_shared(got):
