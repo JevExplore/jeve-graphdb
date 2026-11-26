@@ -55,6 +55,9 @@ GOOD = {
         {}),
     "명령과 같은 단어를 맵 키로": ("RETURN {start: 1, use: 2, show: 3} AS m", {}),
     "공백 없는 CALL 서브쿼리": ("MATCH (p:Person) CALL{ WITH p RETURN p.id AS x } RETURN x", {}),
+    "공백 여러 칸 CALL 서브쿼리": ("MATCH (p:Person) CALL  { WITH p RETURN p.id AS x } RETURN x", {}),
+    "줄바꿈 들여쓴 CALL 서브쿼리": ("MATCH (p:Person)\nCALL\n    { WITH p RETURN p.id AS x }\nRETURN x", {}),
+    "공백 여러 칸 CALL (p) 서브쿼리": ("MATCH (p:Person) CALL  (p) { RETURN p.id AS x } RETURN x", {}),
     "문자열 안의 // 와 /* 는 주석이 아님": (
         "MATCH (c:Client) WHERE c.homepage = 'http://x.com/*a' OR c.name = \"a//b\" RETURN c.id AS id",
         {}),
@@ -71,6 +74,7 @@ BAD = {
     "LOAD CSV": ("LOAD CSV FROM 'file:///x.csv' AS row RETURN row", {}),
     "DROP": ("DROP INDEX person_id", {}),
     "프로시저 호출": ("CALL db.labels() YIELD label RETURN label", {}),
+    "줄바꿈 뒤 프로시저 호출": ("CALL\n    db.labels() YIELD label RETURN label", {}),
     "apoc 호출": ("CALL apoc.periodic.iterate('MATCH (n) RETURN n', 'DETACH DELETE n', {})", {}),
     "관리 명령": ("SHOW USERS", {}),
     "다른 DB로 바꾸기": ("USE system MATCH (n) RETURN n", {}),

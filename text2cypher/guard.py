@@ -27,7 +27,7 @@ KEYWORD = re.compile(rf"(?<![\w.$`])({'|'.join(WRITE_CLAUSES)})\b", re.IGNORECAS
 SERVER_COMMANDS = ["SHOW", "GRANT", "DENY", "REVOKE", "ALTER", "RENAME", "START", "STOP", "TERMINATE", "USE"]
 SERVER_COMMAND = re.compile(rf"^\s*({'|'.join(SERVER_COMMANDS)})\b", re.IGNORECASE)
 # CALL 뒤에 프로시저 이름(db.labels, apoc.x)이 오면 막는다. 서브쿼리 CALL { }, CALL (p) { }는 허용한다
-PROCEDURE = re.compile(r"(?<![\w.$`])CALL\s+(?!\{|\()", re.IGNORECASE)
+PROCEDURE = re.compile(r"(?<![\w.$`])CALL\b(?!\s*[{(])", re.IGNORECASE)
 IN_TRANSACTIONS = re.compile(r"\bIN\s+(\d+\s+)?(CONCURRENT\s+)?TRANSACTIONS\b", re.IGNORECASE)
 PARAM = re.compile(r"\$(\w+)")
 CODE = re.compile(r"[A-Z]\d{4}", re.IGNORECASE)  # 앞뒤 공백은 떼고 본다 (' v0152'도 코드)
