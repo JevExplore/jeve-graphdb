@@ -79,11 +79,11 @@ def check_cypher(cypher, params):
         raise CypherRejected(f"넘겨받지 않은 파라미터: {', '.join('$' + p for p in missing)}")
 
 
-def run_checked(cypher, params, max_rows=MAX_ROWS):
-    """검사한 뒤 읽기 전용, 시간 제한으로 실행한다. (행 목록, 잘렸는지)."""
+def run_checked(cypher, params, max_rows=MAX_ROWS, timeout=TIMEOUT_SECONDS):
+    """검사한 뒤 읽기 전용, 시간 제한(초)으로 실행한다. (행 목록, 잘렸는지)."""
     check_cypher(cypher, params)
 
-    @unit_of_work(timeout=TIMEOUT_SECONDS)
+    @unit_of_work(timeout=timeout)
     def read(tx):
         result = tx.run(cypher, params)
         rows = [r.data() for r in result.fetch(max_rows + 1)]

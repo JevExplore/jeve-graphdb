@@ -13,11 +13,12 @@ rows는 화면용으로 100줄까지, total은 전체 줄 수다. 실행은 500�
 세다가 실패하면 total은 None이다 (500줄보다 많다는 것만 안다).
 """
 import json
+from time import monotonic
 
 import openai
 from neo4j.exceptions import ClientError
 
-from text2cypher.guard import CypherRejected, run_checked
+from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, run_checked
 from text2cypher.llm import generate_cypher
 from text2cypher.prompt import build_input
 from text2cypher.result import BadShape, no_answer, shaped
@@ -52,15 +53,18 @@ def query_failure(e):
     return None
 
 
-def count_total(cypher, params):
+def count_total(cypher, params, timeout):
     """MAX_ROWS에서 잘렸을 때 전체 줄 수. 같은 쿼리를 서브쿼리로 감싸 센다.
 
-    세는 쿼리도 안전장치와 시간 제한을 거친다. 쿼리 탓으로 실패하면 None (MAX_ROWS보다 많다는 것만 안다).
+    세는 쿼리도 안전장치를 거치고, 첫 실행이 쓰고 남은 시간(timeout초)만 쓴다.
+    쿼리 탓으로 실패하거나 남은 시간이 없으면 None (MAX_ROWS보다 많다는 것만 안다).
     줄바꿈으로 감싸 쿼리 끝의 // 주석이 닫는 괄호를 덮지 않게 한다.
     """
+    if timeout <= 0:
+        return None
     wrapped = f"CALL {{\n{cypher.strip().rstrip(';')}\n}}\nRETURN count(*) AS total"
     try:
-        rows, _ = run_checked(wrapped, params)
+        rows, _ = run_checked(wrapped, params, timeout=timeout)
     except CypherRejected:
         return None
     except ClientError as e:
@@ -80,6 +84,8 @@ def answer(ready, today=None, llm=None):
     except (json.JSONDecodeError, KeyError, TypeError) as e:  # 약속한 모양이 아닌 답
         return failed("llm_error", detail=f"{type(e).__name__}: {e}")
 
+    # 실행 시간 제한은 첫 실행과 전체 수 세기를 합쳐 TIMEOUT_SECONDS (LLM 10초 + 3초, 최악 약 13초)
+    deadline = monotonic() + TIMEOUT_SECONDS
     try:
         rows, cut = run_checked(cypher, params)
     except CypherRejected as e:
@@ -96,5 +102,5 @@ def answer(ready, today=None, llm=None):
         out = shaped(rows, ready.get("answer_shape"), total=None)
     except BadShape as e:
         return failed("bad_shape", cypher, str(e))
-    out["total"] = count_total(cypher, params) if cut else len(rows)
+    out["total"] = count_total(cypher, params, deadline - monotonic()) if cut else len(rows)
     return {"status": "ok", **out, "cypher": cypher}
