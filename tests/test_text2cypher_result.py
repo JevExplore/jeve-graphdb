@@ -1,7 +1,7 @@
 """Text2Cypher 결과 모양 (이슈 #28). Neo4j 없이 돈다."""
 import pytest
 
-from text2cypher.result import SHOW_ROWS, BadShape, shaped
+from text2cypher.result import SHOW_ROWS, BadShape, no_answer, shaped
 
 FIND = {"type": "find"}
 
@@ -38,10 +38,22 @@ def test_count_value():
     [{"person_id": "V0001", "client_name": "a"}],        # 종류가 다름
     [{"team_id": "T1", "team_name": "a"}],               # 없는 종류
     [{"person_id": "V0001"}],                            # 이름 칸 없음
+    [{"person_id": "V0001", "person_name": "a"}, {"person_id": None, "person_name": None}],  # 빈 id 섞임
+    [{"person_id": "V0001", "person_name": "a"}, {"person_id": " ", "person_name": "b"}],
 ])
 def test_bad_table_shape(rows):
     with pytest.raises(BadShape):
         shaped(rows, FIND, total=1)
+
+
+@pytest.mark.parametrize("rows, expected", [
+    ([{"person_id": None, "person_name": None}], True),
+    ([{"person_id": None, "person_name": None}, {"person_id": "", "person_name": None}], True),
+    ([{"person_id": "V0001", "person_name": "a"}, {"person_id": None, "person_name": None}], False),
+    ([{"count": None}], False),  # count는 빈 답이 아니라 모양 오류
+])
+def test_no_answer(rows, expected):
+    assert no_answer(rows) is expected
 
 
 def test_zero_count_is_answer():
@@ -57,5 +69,6 @@ def test_zero_count_is_answer():
     [{"count": True}],
 ])
 def test_bad_count_shape(rows):
+    assert not no_answer(rows)
     with pytest.raises(BadShape):
         shaped(rows, {"type": "count"}, total=1)
