@@ -32,8 +32,9 @@ MESSAGES = {
     "timeout": "조회가 너무 오래 걸려 멈췄어요. 조건을 좁혀서 다시 물어봐 주세요.",
     "empty": "조건에 맞는 결과를 찾지 못했어요. 조건을 바꾸거나 나눠서 물어봐 주세요.",
 }
+# 질문 탓으로 보는 Neo4j 오류. 이 밖의 오류(인증, DB 이름, 서버 상태 등)는 장애라 넘긴다
 TIMED_OUT = "Neo.ClientError.Transaction.TransactionTimedOut"
-SECURITY = "Neo.ClientError.Security."  # 인증 실패 등. 쿼리 탓이 아니라 장애다
+STATEMENT = "Neo.ClientError.Statement."  # 문법, 타입, 계산 오류 등 쿼리 문장 탓
 
 
 def failed(reason, cypher=None, detail=None):
@@ -44,9 +45,11 @@ def failed(reason, cypher=None, detail=None):
 def query_failure(e):
     """쿼리 탓 오류(문법, 타입, 시간 초과)면 실패 이유, 장애면 None."""
     code = e.code or ""
-    if code.startswith(SECURITY):
-        return None
-    return "timeout" if code.startswith(TIMED_OUT) else "query_error"
+    if code.startswith(TIMED_OUT):
+        return "timeout"
+    if code.startswith(STATEMENT):
+        return "query_error"
+    return None
 
 
 def count_total(cypher, params):
