@@ -1,0 +1,140 @@
+"""Text2Cypher 조회와 실패 처리 (이슈 #28).
+
+LLM은 가짜 클라이언트로 바꿔 OpenAI를 부르지 않는다.
+- Neo4j 없이: LLM 실패, 안전장치 차단, 실행 오류(가짜), 결과 모양 오류
+- Neo4j가 있으면: 실제로 실행해 표 모양, 0명, 시간 초과를 본다
+"""
+import json
+from types import SimpleNamespace
+
+import openai
+import pytest
+from neo4j.exceptions import Neo4jError
+
+from text2cypher import answer as answer_module
+from text2cypher.answer import MESSAGES, answer
+from text2cypher.llm import LLM_TIMEOUT_SECONDS
+
+READY = {
+    "masked_question": "[사람1]이랑 같이 일했던 사람들이 또 같이 일한 사람은?",
+    "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0152"]}},
+    "blocks": [],
+    "answer_shape": {"type": "find"},
+    "fallback": {"reason": "PATH"},
+}
+TWO_HOPS = ("MATCH (x:Person) WHERE x.id IN $person1 "
+            "MATCH (x)-[:WORKED_WITH]-(:Person)-[:WORKED_WITH]-(o:Person) WHERE o <> x "
+            "RETURN DISTINCT o.id AS person_id, o.name AS person_name ORDER BY person_id")
+
+
+class FakeLLM:
+    """responses.create만 흉내 낸다. output은 돌려줄 글 또는 낼 예외."""
+
+    def __init__(self, output):
+        self.output = output
+        self.sent = None
+        self.responses = self
+
+    def create(self, **kwargs):
+        self.sent = kwargs
+        if isinstance(self.output, Exception):
+            raise self.output
+        return SimpleNamespace(output_text=self.output, usage=None)
+
+
+def llm(cypher):
+    return FakeLLM(json.dumps({"cypher": cypher}))
+
+
+def error(cls, text):
+    e = cls.__new__(cls)
+    Exception.__init__(e, text)
+    return e
+
+
+def fake_run(monkeypatch, result):
+    def run(cypher, params):
+        if isinstance(result, Exception):
+            raise result
+        return result
+    monkeypatch.setattr(answer_module, "run_checked", run)
+
+
+def test_prompt_sent_without_codes():
+    fake = llm("CREATE (n)")
+    answer(READY, llm=fake)
+    assert "V0152" not in fake.sent["input"] and "$person1" in fake.sent["input"]
+
+
+def test_llm_timeout():
+    out = answer(READY, llm=FakeLLM(error(openai.APITimeoutError, "Request timed out.")))
+    assert out["status"] == "failed" and out["reason"] == "llm_timeout"
+    assert out["message"] == MESSAGES["llm_timeout"]
+
+
+@pytest.mark.parametrize("output", ["코드가 아님", json.dumps({"query": "x"}), error(openai.APIError, "서버 오류")])
+def test_llm_error(output):
+    assert answer(READY, llm=FakeLLM(output))["reason"] == "llm_error"
+
+
+def test_llm_time_limit():
+    assert LLM_TIMEOUT_SECONDS + 3 <= 14
+
+
+def test_rejected_by_guard():
+    out = answer(READY, llm=llm("MATCH (p:Person) DETACH DELETE p"))
+    assert out["reason"] == "rejected" and out["cypher"].startswith("MATCH")
+
+
+@pytest.mark.parametrize("code, reason", [
+    ("Neo.ClientError.Statement.SyntaxError", "query_error"),
+    ("Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration", "timeout"),
+])
+def test_neo4j_errors(monkeypatch, code, reason):
+    fake_run(monkeypatch, Neo4jError._hydrate_neo4j(code=code, message="x"))
+    assert answer(READY, llm=llm(TWO_HOPS))["reason"] == reason
+
+
+def test_empty(monkeypatch):
+    fake_run(monkeypatch, ([], False))
+    out = answer(READY, llm=llm(TWO_HOPS))
+    assert out["status"] == "empty" and out["message"] == MESSAGES["empty"]
+
+
+def test_bad_shape(monkeypatch):
+    fake_run(monkeypatch, ([{"id": "V0001", "name": "a"}], False))
+    assert answer(READY, llm=llm(TWO_HOPS))["reason"] == "bad_shape"
+
+
+def test_ok(monkeypatch):
+    fake_run(monkeypatch, ([{"person_id": "V0001", "person_name": "a"}], False))
+    out = answer(READY, llm=llm(TWO_HOPS))
+    assert out["status"] == "ok" and out["shape"]["type"] == "table" and out["total"] == 1
+
+
+# ---------------------------------------------------------------- Neo4j에서 실행
+
+@pytest.fixture(scope="module")
+def neo4j():
+    try:
+        from cypher_conversion import run
+        run.run_cypher("RETURN 1", {})
+    except Exception as e:  # 접속 정보 없음, 서버 꺼짐
+        pytest.skip(f"Neo4j에 접속할 수 없어 건너뜀: {type(e).__name__}")
+
+
+def test_run_two_hops(neo4j):
+    out = answer(READY, llm=llm(TWO_HOPS))
+    assert out["status"] == "ok" and out["columns"] == ["person_id", "person_name"]
+    assert out["total"] >= len(out["rows"])
+
+
+def test_run_empty(neo4j):
+    out = answer(READY, llm=llm(TWO_HOPS.replace("o <> x", "o <> x AND o.id IN []")))
+    assert out["status"] == "empty"
+
+
+def test_run_timeout(neo4j):
+    heavy = ("MATCH (a:Person)-[:WORKED_WITH]-(b)-[:WORKED_WITH]-(c)-[:WORKED_WITH]-(d) "
+             "WITH a, count(DISTINCT d) AS n RETURN a.id AS person_id, a.name AS person_name, n")
+    assert answer(READY, llm=llm(heavy))["reason"] == "timeout"
