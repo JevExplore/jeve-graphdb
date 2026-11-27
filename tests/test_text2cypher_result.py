@@ -44,6 +44,18 @@ def test_bad_table_shape(rows):
         shaped(rows, FIND, total=1)
 
 
-def test_bad_count_shape():
+def test_zero_count_is_answer():
+    assert shaped([{"count": 0}], {"type": "count"}, total=1)["rows"] == [{"count": 0}]
+
+
+@pytest.mark.parametrize("rows", [
+    [{"n": 3}],             # 칸 이름이 다름
+    [{"count": None}],
+    [{"count": -1}],
+    [{"count": "3"}],
+    [{"count": 2.5}],
+    [{"count": True}],
+])
+def test_bad_count_shape(rows):
     with pytest.raises(BadShape):
-        shaped([{"n": 3}], {"type": "count"}, total=1)
+        shaped(rows, {"type": "count"}, total=1)
