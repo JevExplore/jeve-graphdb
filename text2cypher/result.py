@@ -19,6 +19,16 @@ def columns_of(rows):
     return list(rows[0]) if rows else []
 
 
+def blank(value):
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def no_answer(rows):
+    """답 노드 id가 모든 줄에서 비어 있으면 답이 없는 것 (OPTIONAL MATCH가 못 찾았을 때 null 한 줄이 나온다)."""
+    columns = columns_of(rows)
+    return bool(columns) and columns[0].endswith("_id") and all(blank(r[columns[0]]) for r in rows)
+
+
 def shape_of(columns, rows, answer_shape):
     """칸 목록이 약속한 모양인지 보고 shape를 돌려준다. 안 맞으면 BadShape."""
     if (answer_shape or {}).get("type") == "count":
@@ -31,6 +41,8 @@ def shape_of(columns, rows, answer_shape):
     m = ID_COLUMN.fullmatch(columns[0]) if columns else None
     if not m or m[1] not in KINDS or columns[1:2] != [f"{m[1]}_name"]:
         raise BadShape(f"앞 두 칸은 종류_id, 종류_name이어야 한다: {columns}")
+    if any(blank(r[columns[0]]) for r in rows):  # 모든 줄이 비었으면 no_answer로 먼저 거른다
+        raise BadShape(f"{columns[0]}가 빈 줄이 있다")
     return {"type": "table", "kind": m[1]}
 
 

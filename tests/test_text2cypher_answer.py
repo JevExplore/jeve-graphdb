@@ -123,6 +123,12 @@ def test_empty(monkeypatch):
     assert out["status"] == "empty" and out["message"] == MESSAGES["empty"]
 
 
+def test_null_row_is_empty(monkeypatch):
+    """OPTIONAL MATCH가 못 찾아 id가 빈 한 줄만 나오면 0건이다."""
+    fake_run(monkeypatch, ([{"person_id": None, "person_name": None}], False))
+    assert answer(READY, llm=llm(TWO_HOPS))["status"] == "empty"
+
+
 def test_bad_shape(monkeypatch):
     fake_run(monkeypatch, ([{"id": "V0001", "name": "a"}], False))
     assert answer(READY, llm=llm(TWO_HOPS))["reason"] == "bad_shape"

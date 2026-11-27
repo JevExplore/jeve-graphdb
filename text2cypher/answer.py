@@ -20,7 +20,7 @@ from neo4j.exceptions import ClientError
 from text2cypher.guard import CypherRejected, run_checked
 from text2cypher.llm import generate_cypher
 from text2cypher.prompt import build_input
-from text2cypher.result import BadShape, shaped
+from text2cypher.result import BadShape, no_answer, shaped
 
 SPLIT = "조건을 나눠서 다시 물어봐 주세요."
 MESSAGES = {
@@ -90,7 +90,7 @@ def answer(ready, today=None, llm=None):
             raise
         return failed(reason, cypher, f"{type(e).__name__}: {e}")
 
-    if not rows:
+    if not rows or no_answer(rows):
         return failed("empty", cypher)
     try:
         out = shaped(rows, ready.get("answer_shape"), total=None)
