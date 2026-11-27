@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import openai
 import pytest
-from neo4j.exceptions import Neo4jError
+from neo4j.exceptions import Neo4jError, ServiceUnavailable
 
 from text2cypher import answer as answer_module
 from text2cypher.answer import MESSAGES, answer
@@ -74,7 +74,7 @@ def test_llm_timeout():
     assert out["message"] == MESSAGES["llm_timeout"]
 
 
-@pytest.mark.parametrize("output", ["코드가 아님", json.dumps({"query": "x"}), error(openai.APIError, "서버 오류")])
+@pytest.mark.parametrize("output", ["코드가 아님", json.dumps({"query": "x"}), json.dumps(["x"])])
 def test_llm_error(output):
     assert answer(READY, llm=FakeLLM(output))["reason"] == "llm_error"
 
@@ -95,6 +95,24 @@ def test_rejected_by_guard():
 def test_neo4j_errors(monkeypatch, code, reason):
     fake_run(monkeypatch, Neo4jError._hydrate_neo4j(code=code, message="x"))
     assert answer(READY, llm=llm(TWO_HOPS))["reason"] == reason
+
+
+@pytest.mark.parametrize("failure", [
+    Neo4jError._hydrate_neo4j(code="Neo.ClientError.Security.Unauthorized", message="x"),
+    Neo4jError._hydrate_neo4j(code="Neo.TransientError.General.DatabaseUnavailable", message="x"),
+    ServiceUnavailable("접속 안 됨"),
+], ids=["인증 실패", "DB 사용 불가", "접속 안 됨"])
+def test_db_failure_raised(monkeypatch, failure):
+    """DB 장애는 질문 탓이 아니라 안내 문구로 바꾸지 않고 넘긴다."""
+    fake_run(monkeypatch, failure)
+    with pytest.raises(type(failure)):
+        answer(READY, llm=llm(TWO_HOPS))
+
+
+@pytest.mark.parametrize("cls", [openai.APIConnectionError, openai.AuthenticationError])
+def test_llm_failure_raised(cls):
+    with pytest.raises(cls):
+        answer(READY, llm=FakeLLM(error(cls, "장애")))
 
 
 def test_empty(monkeypatch):
