@@ -130,6 +130,17 @@ def test_null_row_is_empty(monkeypatch):
     assert answer(READY, llm=llm(TWO_HOPS))["status"] == "empty"
 
 
+def test_cut_null_rows_not_empty(monkeypatch):
+    """500줄에서 잘렸으면 뒤에 답이 있을 수 있어 0건으로 보지 않는다."""
+    fake_run(monkeypatch, ([{"person_id": None, "person_name": None}] * MAX_ROWS, True))
+    assert answer(READY, llm=llm(TWO_HOPS))["reason"] == "bad_shape"
+
+
+def test_count_with_null_id_is_bad_shape(monkeypatch):
+    fake_run(monkeypatch, ([{"person_id": None, "person_name": None}], False))
+    assert answer({**READY, "answer_shape": {"type": "count"}}, llm=llm(TWO_HOPS))["reason"] == "bad_shape"
+
+
 def test_bad_shape(monkeypatch):
     fake_run(monkeypatch, ([{"id": "V0001", "name": "a"}], False))
     assert answer(READY, llm=llm(TWO_HOPS))["reason"] == "bad_shape"

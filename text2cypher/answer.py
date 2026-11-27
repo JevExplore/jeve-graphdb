@@ -96,7 +96,9 @@ def answer(ready, today=None, llm=None):
             raise
         return failed(reason, cypher, f"{type(e).__name__}: {e}")
 
-    if not rows or no_answer(rows):
+    # 잘린 결과는 뒤에 답이 있을 수 있고, count 질문에 id 칸이 오면 모양 오류라 0건으로 보지 않는다
+    counting = (ready.get("answer_shape") or {}).get("type") == "count"
+    if not rows or (not cut and not counting and no_answer(rows)):
         return failed("empty", cypher)
     try:
         out = shaped(rows, ready.get("answer_shape"), total=None)
