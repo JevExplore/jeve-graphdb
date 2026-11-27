@@ -13,7 +13,7 @@ from neo4j.exceptions import Neo4jError, ServiceUnavailable
 
 from text2cypher import answer as answer_module
 from text2cypher.answer import MESSAGES, answer
-from text2cypher.guard import MAX_ROWS
+from text2cypher.guard import MAX_ROWS, TIMEOUT_SECONDS
 from text2cypher.llm import LLM_TIMEOUT_SECONDS
 from text2cypher.result import SHOW_ROWS
 
@@ -55,7 +55,7 @@ def error(cls, text):
 
 
 def fake_run(monkeypatch, result):
-    def run(cypher, params):
+    def run(cypher, params, timeout=None):
         if isinstance(result, Exception):
             raise result
         return result
@@ -80,7 +80,8 @@ def test_llm_error(output):
 
 
 def test_llm_time_limit():
-    assert LLM_TIMEOUT_SECONDS + 3 <= 14
+    """LLM 제한과 실행 제한(전체 수 세기 포함)을 합쳐 약 14초 안."""
+    assert LLM_TIMEOUT_SECONDS + TIMEOUT_SECONDS <= 14
 
 
 def test_rejected_by_guard():
@@ -143,7 +144,7 @@ def test_ok(monkeypatch):
 def test_total_counted_when_cut(monkeypatch):
     rows = [{"person_id": f"V{i:04d}", "person_name": "a"} for i in range(MAX_ROWS)]
 
-    def run(cypher, params):
+    def run(cypher, params, timeout=None):
         return ([{"total": 1234}], False) if cypher.startswith("CALL {") else (rows, True)
     monkeypatch.setattr(answer_module, "run_checked", run)
     out = answer(READY, llm=llm(TWO_HOPS))
@@ -155,7 +156,7 @@ def test_total_none_when_count_fails(monkeypatch):
     timed_out = Neo4jError._hydrate_neo4j(code="Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration",
                                           message="x")
 
-    def run(cypher, params):
+    def run(cypher, params, timeout=None):
         if cypher.startswith("CALL {"):
             raise timed_out
         return rows, True
@@ -169,13 +170,44 @@ def test_count_failure_raised_when_db_fails(monkeypatch):
     rows = [{"person_id": f"V{i:04d}", "person_name": "a"} for i in range(MAX_ROWS)]
     not_found = Neo4jError._hydrate_neo4j(code="Neo.ClientError.Database.DatabaseNotFound", message="x")
 
-    def run(cypher, params):
+    def run(cypher, params, timeout=None):
         if cypher.startswith("CALL {"):
             raise not_found
         return rows, True
     monkeypatch.setattr(answer_module, "run_checked", run)
     with pytest.raises(type(not_found)):
         answer(READY, llm=llm(TWO_HOPS))
+
+
+def test_count_uses_remaining_time(monkeypatch):
+    """첫 실행이 1초 걸렸으면 전체 수 세기에는 남은 2초만 준다."""
+    rows = [{"person_id": f"V{i:04d}", "person_name": "a"} for i in range(MAX_ROWS)]
+    clock = iter([100.0, 101.0])
+    given = {}
+
+    def run(cypher, params, timeout=None):
+        if cypher.startswith("CALL {"):
+            given["timeout"] = timeout
+            return [{"total": 1234}], False
+        return rows, True
+    monkeypatch.setattr(answer_module, "run_checked", run)
+    monkeypatch.setattr(answer_module, "monotonic", lambda: next(clock))
+    assert answer(READY, llm=llm(TWO_HOPS))["total"] == 1234
+    assert given["timeout"] == pytest.approx(TIMEOUT_SECONDS - 1)
+
+
+def test_no_count_when_time_used_up(monkeypatch):
+    """첫 실행이 시간을 다 쓰면 세지 않고 화면용 줄과 total=None을 돌려준다."""
+    rows = [{"person_id": f"V{i:04d}", "person_name": "a"} for i in range(MAX_ROWS)]
+    clock = iter([100.0, 100.0 + TIMEOUT_SECONDS])
+
+    def run(cypher, params, timeout=None):
+        assert not cypher.startswith("CALL {"), "남은 시간이 없는데 세기를 실행함"
+        return rows, True
+    monkeypatch.setattr(answer_module, "run_checked", run)
+    monkeypatch.setattr(answer_module, "monotonic", lambda: next(clock))
+    out = answer(READY, llm=llm(TWO_HOPS))
+    assert out["status"] == "ok" and out["total"] is None and len(out["rows"]) == SHOW_ROWS
 
 
 # ---------------------------------------------------------------- Neo4j에서 실행
