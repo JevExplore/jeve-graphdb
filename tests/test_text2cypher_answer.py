@@ -13,7 +13,9 @@ from neo4j.exceptions import Neo4jError
 
 from text2cypher import answer as answer_module
 from text2cypher.answer import MESSAGES, answer
+from text2cypher.guard import MAX_ROWS
 from text2cypher.llm import LLM_TIMEOUT_SECONDS
+from text2cypher.result import SHOW_ROWS
 
 READY = {
     "masked_question": "[사람1]이랑 같이 일했던 사람들이 또 같이 일한 사람은?",
@@ -112,6 +114,30 @@ def test_ok(monkeypatch):
     assert out["status"] == "ok" and out["shape"]["type"] == "table" and out["total"] == 1
 
 
+def test_total_counted_when_cut(monkeypatch):
+    rows = [{"person_id": f"V{i:04d}", "person_name": "a"} for i in range(MAX_ROWS)]
+
+    def run(cypher, params):
+        return ([{"total": 1234}], False) if cypher.startswith("CALL {") else (rows, True)
+    monkeypatch.setattr(answer_module, "run_checked", run)
+    out = answer(READY, llm=llm(TWO_HOPS))
+    assert out["total"] == 1234 and len(out["rows"]) == SHOW_ROWS
+
+
+def test_total_none_when_count_fails(monkeypatch):
+    rows = [{"person_id": f"V{i:04d}", "person_name": "a"} for i in range(MAX_ROWS)]
+    timed_out = Neo4jError._hydrate_neo4j(code="Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration",
+                                          message="x")
+
+    def run(cypher, params):
+        if cypher.startswith("CALL {"):
+            raise timed_out
+        return rows, True
+    monkeypatch.setattr(answer_module, "run_checked", run)
+    out = answer(READY, llm=llm(TWO_HOPS))
+    assert out["status"] == "ok" and out["total"] is None
+
+
 # ---------------------------------------------------------------- Neo4j에서 실행
 
 @pytest.fixture(scope="module")
@@ -126,7 +152,17 @@ def neo4j():
 def test_run_two_hops(neo4j):
     out = answer(READY, llm=llm(TWO_HOPS))
     assert out["status"] == "ok" and out["columns"] == ["person_id", "person_name"]
-    assert out["total"] >= len(out["rows"])
+    assert out["total"] == len(out["rows"]) or len(out["rows"]) == SHOW_ROWS
+
+
+def test_run_total_over_limit(neo4j):
+    """500줄이 넘는 결과는 끊고, 전체 수는 따로 센다. 끝에 주석이 있어도 센다."""
+    every = "MATCH (p:Person)-[r:PARTICIPATED_IN]->() RETURN p.id AS person_id, p.name AS person_name, r.start AS start"
+    from cypher_conversion.run import run_cypher
+    expected = run_cypher("MATCH (:Person)-[r:PARTICIPATED_IN]->() RETURN count(r) AS n", {})[0]["n"]
+    assert expected > MAX_ROWS
+    out = answer(READY, llm=llm(every + " // 모든 참여 이력"))
+    assert out["total"] == expected and len(out["rows"]) == SHOW_ROWS
 
 
 def test_run_empty(neo4j):

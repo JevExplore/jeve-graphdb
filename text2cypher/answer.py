@@ -4,6 +4,9 @@ ready 결과 → 프롬프트 입력 → LLM이 Cypher 작성 → 안전장치 �
 어느 단계에서 실패해도 예외를 넘기지 않고 status와 User1 안내 문구를 돌려준다.
 
     {"status": "ok", "shape", "columns", "rows", "total", "cypher"}
+
+rows는 화면용으로 100줄까지, total은 전체 줄 수다. 실행은 500줄에서 끊고, 끊겼으면 전체 수를 따로 센다.
+세다가 실패하면 total은 None이다 (500줄보다 많다는 것만 안다).
     {"status": "empty" | "failed", "reason", "message", "cypher"}
 """
 import json
@@ -43,6 +46,20 @@ def neo4j_reason(e):
     return "db_error"
 
 
+def count_total(cypher, params):
+    """MAX_ROWS에서 잘렸을 때 전체 줄 수. 같은 쿼리를 서브쿼리로 감싸 센다.
+
+    세는 쿼리도 안전장치와 시간 제한을 거친다. 실패하면 None (MAX_ROWS보다 많다는 것만 안다).
+    줄바꿈으로 감싸 쿼리 끝의 // 주석이 닫는 괄호를 덮지 않게 한다.
+    """
+    wrapped = f"CALL {{\n{cypher.strip().rstrip(';')}\n}}\nRETURN count(*) AS total"
+    try:
+        rows, _ = run_checked(wrapped, params)
+    except (CypherRejected, Neo4jError, ServiceUnavailable):
+        return None
+    return rows[0]["total"]
+
+
 def answer(ready, today=None, llm=None):
     """ready 결과 하나를 조회한다. today는 'YYYY-MM-DD' (평가에서 기준일을 맞출 때), 없으면 오늘."""
     message, params = build_input(ready, today)
@@ -63,7 +80,8 @@ def answer(ready, today=None, llm=None):
     if not rows:
         return failed("empty", cypher)
     try:
-        out = shaped(rows, ready.get("answer_shape"), total=len(rows))
+        out = shaped(rows, ready.get("answer_shape"), total=None)
     except BadShape as e:
         return failed("bad_shape", cypher, str(e))
-    return {"status": "ok", **out, "truncated": cut, "cypher": cypher}
+    out["total"] = count_total(cypher, params) if cut else len(rows)
+    return {"status": "ok", **out, "cypher": cypher}
