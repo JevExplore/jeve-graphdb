@@ -1,0 +1,49 @@
+"""Text2Cypher 결과 모양 (이슈 #28). Neo4j 없이 돈다."""
+import pytest
+
+from text2cypher.result import SHOW_ROWS, BadShape, shaped
+
+FIND = {"type": "find"}
+
+
+def people(n):
+    return [{"person_id": f"V{i:04d}", "person_name": f"이름{i}", "days": i} for i in range(n)]
+
+
+def test_table_shape():
+    out = shaped(people(3), FIND, total=3)
+    assert out["shape"] == {"type": "table", "kind": "person"}
+    assert out["columns"] == ["person_id", "person_name", "days"]
+    assert len(out["rows"]) == 3 and out["total"] == 3
+
+
+def test_client_table():
+    out = shaped([{"client_id": "C0019", "client_name": "SK", "project_count": 4}], FIND, total=1)
+    assert out["shape"]["kind"] == "client"
+
+
+def test_rows_cut_for_screen():
+    out = shaped(people(SHOW_ROWS + 20), FIND, total=SHOW_ROWS + 20)
+    assert len(out["rows"]) == SHOW_ROWS and out["total"] == SHOW_ROWS + 20
+
+
+def test_count_value():
+    out = shaped([{"count": 12}], {"type": "count"}, total=1)
+    assert out["shape"] == {"type": "value"} and out["rows"] == [{"count": 12}]
+
+
+@pytest.mark.parametrize("rows", [
+    [{"id": "V0001", "name": "a"}],                      # 예전 칸 이름
+    [{"person_name": "a", "person_id": "V0001"}],        # 순서 바뀜
+    [{"person_id": "V0001", "client_name": "a"}],        # 종류가 다름
+    [{"team_id": "T1", "team_name": "a"}],               # 없는 종류
+    [{"person_id": "V0001"}],                            # 이름 칸 없음
+])
+def test_bad_table_shape(rows):
+    with pytest.raises(BadShape):
+        shaped(rows, FIND, total=1)
+
+
+def test_bad_count_shape():
+    with pytest.raises(BadShape):
+        shaped([{"n": 3}], {"type": "count"}, total=1)
