@@ -1,0 +1,41 @@
+"""Text2Cypher 실행 결과를 검색 에이전트에 넘길 모양으로 맞춘다 (#28).
+
+- 표 (shape.type "table"): 앞 두 칸은 답 노드의 `종류_id`, `종류_name` (person_id, person_name 등)
+- 값 (shape.type "value"): 답 모양이 count면 `count` 한 칸, 한 줄
+- 화면에는 SHOW_ROWS줄까지 넘기고, 전체 수는 total로 따로 넘긴다
+"""
+import re
+
+SHOW_ROWS = 100
+KINDS = {"person", "project", "client", "program", "domain", "skill", "role"}
+ID_COLUMN = re.compile(r"([a-z]+)_id")
+
+
+class BadShape(ValueError):
+    pass
+
+
+def columns_of(rows):
+    return list(rows[0]) if rows else []
+
+
+def shape_of(columns, rows, answer_shape):
+    """칸 목록이 약속한 모양인지 보고 shape를 돌려준다. 안 맞으면 BadShape."""
+    if (answer_shape or {}).get("type") == "count":
+        if columns != ["count"] or len(rows) != 1:
+            raise BadShape(f"count는 count 한 칸, 한 줄이어야 한다: {columns}, {len(rows)}줄")
+        return {"type": "value"}
+    m = ID_COLUMN.fullmatch(columns[0]) if columns else None
+    if not m or m[1] not in KINDS or columns[1:2] != [f"{m[1]}_name"]:
+        raise BadShape(f"앞 두 칸은 종류_id, 종류_name이어야 한다: {columns}")
+    return {"type": "table", "kind": m[1]}
+
+
+def shaped(rows, answer_shape, total):
+    columns = columns_of(rows)
+    return {
+        "shape": shape_of(columns, rows, answer_shape),
+        "columns": columns,
+        "rows": rows[:SHOW_ROWS],
+        "total": total,
+    }
