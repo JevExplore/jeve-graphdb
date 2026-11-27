@@ -12,7 +12,7 @@ LLM이 쓴 쿼리라 그대로 믿지 않는다.
 """
 import re
 
-from neo4j import READ_ACCESS, unit_of_work
+from neo4j import READ_ACCESS
 
 from cypher_conversion.run import driver
 
@@ -80,16 +80,14 @@ def check_cypher(cypher, params):
 
 
 def run_checked(cypher, params, max_rows=MAX_ROWS, timeout=TIMEOUT_SECONDS):
-    """검사한 뒤 읽기 전용, 시간 제한(초)으로 실행한다. (행 목록, 잘렸는지)."""
+    """검사한 뒤 읽기 전용, 시간 제한(초)으로 한 번만 실행한다. (행 목록, 잘렸는지).
+
+    execute_read는 일시 오류가 나면 드라이버가 알아서 다시 시도해 시간 제한을 넘길 수 있어 쓰지 않는다.
+    """
     check_cypher(cypher, params)
-
-    @unit_of_work(timeout=timeout)
-    def read(tx):
-        result = tx.run(cypher, params)
-        rows = [r.data() for r in result.fetch(max_rows + 1)]
-        result.consume()  # 남은 행은 받지 않고 버린다
-        return rows
-
     with driver().session(default_access_mode=READ_ACCESS) as session:
-        rows = session.execute_read(read)
+        with session.begin_transaction(timeout=timeout) as tx:
+            result = tx.run(cypher, params)
+            rows = [r.data() for r in result.fetch(max_rows + 1)]
+            result.consume()  # 남은 행은 받지 않고 버린다
     return rows[:max_rows], len(rows) > max_rows
