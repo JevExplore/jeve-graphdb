@@ -322,9 +322,17 @@ def run_cypher():
     return run.run_cypher
 
 
+@pytest.fixture(scope="module")
+def hire_dates_are_text(run_cypher):
+    """공용 DB는 입사일이 'YYYYMMDD' 문자열로 들어가 있다. #31 재적재 때 날짜로 바꾼다."""
+    return run_cypher("MATCH (p:Person) WHERE p.ax_start_year IS :: STRING RETURN count(p) > 0 AS text", {})[0]["text"]
+
+
 @pytest.mark.needs_data  # tests/reference.py가 n_data를 읽는다
 @pytest.mark.parametrize("name", CASES)
-def test_same_as_reference(run_cypher, name):
+def test_same_as_reference(run_cypher, hire_dates_are_text, name):
+    if hire_dates_are_text and any(b["type"] == "hire_period" for b in CASES[name]["blocks"]):
+        pytest.skip("그래프의 입사일이 문자열이라 건너뜀 (#31 재적재 때 날짜로 수정)")
     got = run_cypher(*build_cypher(CASES[name]))
     expected = reference.answer(CASES[name])
     if CASES[name]["answer_shape"]["type"] == "aggregate":  # 평균은 소수 계산 순서에 따라 끝자리가 다를 수 있다

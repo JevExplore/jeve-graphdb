@@ -1,5 +1,6 @@
-"""그래프 없이 normalized 데이터로 같은 조건을 직접 계산한다. Cypher 결과와 비교하는 기준이다.
+"""그래프 없이 n_data(n_nor, n_master)로 같은 조건을 직접 계산한다. Cypher 결과와 비교하는 기준이다.
 
+이력 한 줄은 n_nor의 참여(participation) 하나다. 그래프의 PARTICIPATED_IN, PRE_HIRE_SERVED 선 하나와 같다.
 그래프와 같게 프로젝트의 고객사, 도메인은 project_master 기준이고 사업은 program.json의 project_ids다.
 """
 from datetime import date, timedelta
@@ -17,14 +18,14 @@ def to_date(text):
 
 @cache
 def data():
-    projects = {p["id"]: p for p in read("master/project_master.json")}
+    projects = {p["id"]: p for p in read("n_master/project_master.json")}
     programs = {}
-    for g in read("master/program.json"):
+    for g in read("n_master/program.json"):
         for pid in g["project_ids"]:
             programs.setdefault(pid, set()).add(g["id"])
     people, rows = {}, []
-    for path in sorted((data_dir() / "normalized").glob("*.json")):
-        person = read(f"normalized/{path.name}")
+    for path in sorted((data_dir() / "n_nor").glob("*.json")):
+        person = read(f"n_nor/{path.name}")
         people[person["person_id"]] = {"name": person["person_name"],
                                        "hire": to_date(person["ax_start_year"]),
                                        "career": to_date(person["start_year"]),
@@ -190,7 +191,7 @@ def worked_with(block, person):
 def program_all_stages(block, person):
     _, rows = data()
     mine = {r["project"] for r in rows if r["person"] == person and not r["pre_hire"]}
-    programs = {g["id"]: set(g["project_ids"]) for g in read("master/program.json")}
+    programs = {g["id"]: set(g["project_ids"]) for g in read("n_master/program.json")}
     # 프로젝트가 없는 사업(또는 모르는 사업)에는 아무도 맞지 않는다
     return any(programs.get(g) and programs[g] <= mine for g in block["program"]["codes"])
 
@@ -282,8 +283,7 @@ GROUP_MASTER = {"role": "role", "tech": "tech", "client": "client", "domain": "d
 
 def group_count(query, found):
     by = query["answer_shape"]["by"]
-    # 그래프의 고객사 이름은 표시 이름(display_name)이다
-    names = {x["id"]: x.get("display_name") or x["name"] for x in read(f"master/{GROUP_MASTER[by]}.json")}
+    names = {x["id"]: x["name"] for x in read(f"n_master/{GROUP_MASTER[by]}.json")}
     people, _ = data()
     b = anchor(query)
     groups = {}
