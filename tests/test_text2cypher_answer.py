@@ -90,6 +90,7 @@ def test_rejected_by_guard():
 
 @pytest.mark.parametrize("code, reason", [
     ("Neo.ClientError.Statement.SyntaxError", "query_error"),
+    ("Neo.ClientError.Statement.ArithmeticError", "query_error"),
     ("Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration", "timeout"),
 ])
 def test_neo4j_errors(monkeypatch, code, reason):
@@ -99,9 +100,10 @@ def test_neo4j_errors(monkeypatch, code, reason):
 
 @pytest.mark.parametrize("failure", [
     Neo4jError._hydrate_neo4j(code="Neo.ClientError.Security.Unauthorized", message="x"),
+    Neo4jError._hydrate_neo4j(code="Neo.ClientError.Database.DatabaseNotFound", message="x"),
     Neo4jError._hydrate_neo4j(code="Neo.TransientError.General.DatabaseUnavailable", message="x"),
     ServiceUnavailable("접속 안 됨"),
-], ids=["인증 실패", "DB 사용 불가", "접속 안 됨"])
+], ids=["인증 실패", "DB 이름 틀림", "DB 사용 불가", "접속 안 됨"])
 def test_db_failure_raised(monkeypatch, failure):
     """DB 장애는 질문 탓이 아니라 안내 문구로 바꾸지 않고 넘긴다."""
     fake_run(monkeypatch, failure)
@@ -154,6 +156,20 @@ def test_total_none_when_count_fails(monkeypatch):
     monkeypatch.setattr(answer_module, "run_checked", run)
     out = answer(READY, llm=llm(TWO_HOPS))
     assert out["status"] == "ok" and out["total"] is None
+
+
+def test_count_failure_raised_when_db_fails(monkeypatch):
+    """전체 수를 세다 장애가 나면 total을 비우지 않고 넘긴다."""
+    rows = [{"person_id": f"V{i:04d}", "person_name": "a"} for i in range(MAX_ROWS)]
+    not_found = Neo4jError._hydrate_neo4j(code="Neo.ClientError.Database.DatabaseNotFound", message="x")
+
+    def run(cypher, params):
+        if cypher.startswith("CALL {"):
+            raise not_found
+        return rows, True
+    monkeypatch.setattr(answer_module, "run_checked", run)
+    with pytest.raises(type(not_found)):
+        answer(READY, llm=llm(TWO_HOPS))
 
 
 # ---------------------------------------------------------------- Neo4j에서 실행
