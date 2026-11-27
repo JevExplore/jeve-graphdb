@@ -24,6 +24,9 @@ def shape_of(columns, rows, answer_shape):
     if (answer_shape or {}).get("type") == "count":
         if columns != ["count"] or len(rows) != 1:
             raise BadShape(f"count는 count 한 칸, 한 줄이어야 한다: {columns}, {len(rows)}줄")
+        count = rows[0]["count"]
+        if type(count) is not int or count < 0:  # bool도 int라 type으로 본다. 0은 정상 답
+            raise BadShape(f"count는 0 이상의 정수여야 한다: {count!r}")
         return {"type": "value"}
     m = ID_COLUMN.fullmatch(columns[0]) if columns else None
     if not m or m[1] not in KINDS or columns[1:2] != [f"{m[1]}_name"]:
