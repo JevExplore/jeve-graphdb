@@ -172,17 +172,25 @@ def mask(question, names=None):
 
 
 def remask(node, names):
-    """원래 글자로 코드를 찾은 뒤 결과의 text를 다시 가린다 ("LG전자" → "[고객사1]전자")."""
-    if isinstance(node, list):
-        return [remask(n, names) for n in node]
-    if not isinstance(node, dict):
+    """원래 글자로 코드를 찾은 뒤 결과의 text를 다시 가린다 ("LG전자" → "[고객사1]전자").
+    이름을 다시 찾지 않고 되돌린 글자를 그대로 바꿔서, 영문·숫자가 붙어도("SKT2차") 가려진다."""
+    tags = {n["text"]: tag for tag, n in names.items() if kind_of(tag) != "person"}
+    if not tags:
         return node
-    node = {k: remask(v, names) for k, v in node.items()}
-    if "text" in node:
-        node["text"] = mask(node["text"], names)[0]
-    if "texts" in node:
-        node["texts"] = [mask(t, names)[0] for t in node["texts"]]
-    return node
+    original = re.compile("|".join(map(re.escape, sorted(tags, key=len, reverse=True))))
+
+    def hide(node):
+        if isinstance(node, list):
+            return [hide(n) for n in node]
+        if not isinstance(node, dict):
+            return node
+        node = {k: hide(v) for k, v in node.items()}
+        if "text" in node:
+            node["text"] = original.sub(lambda m: tags[m[0]], node["text"])
+        if "texts" in node:
+            node["texts"] = [original.sub(lambda m: tags[m[0]], t) for t in node["texts"]]
+        return node
+    return hide(node)
 
 
 def leaked_names(text):
