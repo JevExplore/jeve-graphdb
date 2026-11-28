@@ -13,7 +13,7 @@ from query_normalization.masking import FIELDS, ROOT, TAGS, kind_of, leaked_name
 from query_normalization.matching import match
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
-PERSON_TAG = re.compile(rf'(")?\[{TAGS["person"]}\d+\](")?')
+PERSON_TAG = re.compile(rf"\[{TAGS['person']}\d+\]")
 ATTEMPTS = 2
 SESSIONS = {}
 
@@ -113,7 +113,7 @@ def interpret(session, previous, asking_user):
 
     decomposed, notes = copy.deepcopy(got), []
     result = match(unmask(got, session["names"]))
-    if glued_person(result):
+    if glued_person(result["blocks"]):
         return decomposed, None, notes
     if pending := [(kind, value) for kind, value in unresolved(result) if value["status"] == "pending"]:
         state, questions = jev.request(session["masked"], [(kind, value["text"]) for kind, value in pending])
@@ -137,9 +137,12 @@ def interpret(session, previous, asking_user):
     return decomposed, result, notes
 
 
-def glued_person(result):
-    """사람 자리표시가 다른 말과 붙어 남았는지. 값 전체가 자리표시("[사람1]")면 JSON에서 양쪽에 따옴표가 붙는다."""
-    return any(not (m[1] and m[2]) for m in PERSON_TAG.finditer(to_json(result["blocks"])))
+def glued_person(node):
+    """사람 자리표시가 다른 말과 붙어 남은 값이 있는지 ("[사람1] PM")."""
+    if isinstance(node, str):
+        return bool(PERSON_TAG.search(node)) and not PERSON_TAG.fullmatch(node)
+    values = node.values() if isinstance(node, dict) else node if isinstance(node, list) else []
+    return any(glued_person(v) for v in values)
 
 
 def valid(result):
