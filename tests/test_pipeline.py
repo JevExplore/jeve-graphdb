@@ -210,10 +210,12 @@ def test_quiet_includes_all_names(model, quiet):
 GLUED = {"type": "worked_with", "role": {"match": "any", "texts": ["[사람1] PM"]}}
 
 
+@pytest.mark.parametrize("glued", ["[사람1] PM", '담당자 "[사람1]'])
 @pytest.mark.parametrize("fallback", [None, {"reason": "PATH"}])
-def test_glued_person_decomposes_again(model, quiet, fallback):
+def test_glued_person_decomposes_again(model, quiet, fallback, glued):
     calls, outputs = model
-    outputs += [output(GLUED, fallback=fallback), output({"type": "worked_with", "person": "[사람1]"}, fallback=fallback)]
+    outputs += [output({**GLUED, "role": {"match": "any", "texts": [glued]}}, fallback=fallback),
+                output({"type": "worked_with", "person": "[사람1]"}, fallback=fallback)]
     got = pipeline.ask("이서연 PM이랑 일한 사람")
     assert len(calls) == 2 and got["result"]["blocks"][0]["person"]["codes"] == ["V0159"]
     assert leaked_names(json.dumps(got["result"], ensure_ascii=False)) == []
