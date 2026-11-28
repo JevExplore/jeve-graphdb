@@ -1,5 +1,6 @@
 import copy
 import os
+import re
 import uuid
 
 from dotenv import load_dotenv
@@ -8,10 +9,11 @@ from cypher_conversion.build import check_query
 from query_normalization import jev
 from query_normalization.ask import apply_answers, end_message, given_name_notes, include_all, name_questions
 from query_normalization.decompose import decompose, to_json, user_message
-from query_normalization.masking import FIELDS, ROOT, kind_of, leaked_names, mask, unmask, value_object
+from query_normalization.masking import FIELDS, ROOT, TAGS, kind_of, leaked_names, mask, remask, unmask, value_object
 from query_normalization.matching import match
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
+PERSON_TAG = re.compile(rf'(")?\[{TAGS["person"]}\d+\](")?')
 ATTEMPTS = 2
 SESSIONS = {}
 
@@ -72,10 +74,11 @@ def proceed(sid):
     try:
         if leaked_names(user_message(session["masked"], previous)):
             raise Stop(GUARD_MESSAGE)
-        # Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸, 날짜가 아닌 기간)이면 분해를 한 번 더 한다
+        # 사람 자리표시가 다른 말과 붙었거나, Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸,
+        # 날짜가 아닌 기간)이면 분해를 한 번 더 한다
         for _ in range(ATTEMPTS):
             decomposed, result, found = interpret(session, previous, asking_user)
-            if result["fallback"] or valid(result):
+            if result and (result["fallback"] or valid(result)):
                 break
         else:
             raise Stop(GUARD_MESSAGE)
@@ -93,14 +96,15 @@ def proceed(sid):
         "previous_masked_question": prior.get("masked"),
         "placeholders": {tag: {"type": kind_of(tag).capitalize(), "codes": value_object(name)["codes"]}
                          for tag, name in session["names"].items() if tag in used},
-        "blocks": result["blocks"],
+        "blocks": remask(result["blocks"], session["names"]),
         "answer_shape": result["answer_shape"],
         "fallback": result["fallback"],
     }}
 
 
 def interpret(session, previous, asking_user):
-    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, 후보로 넣은 안내)."""
+    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, 후보로 넣은 안내).
+    사람 자리표시가 다른 말과 붙어 있으면("[사람1] PM") 짐작해서 나누지 않고 결과 없이 돌려 다시 분해하게 한다."""
     got, _ = decompose(session["masked"], previous)
     check_shared(got)
     if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
@@ -109,6 +113,8 @@ def interpret(session, previous, asking_user):
 
     decomposed, notes = copy.deepcopy(got), []
     result = match(unmask(got, session["names"]))
+    if glued_person(result):
+        return decomposed, None, notes
     if pending := [(kind, value) for kind, value in unresolved(result) if value["status"] == "pending"]:
         state, questions = jev.request(session["masked"], [(kind, value["text"]) for kind, value in pending])
         if leaked_names(to_json([state, [q["instructions"] for q in questions.values()]])):
@@ -129,6 +135,11 @@ def interpret(session, previous, asking_user):
         kind, value = hit
         raise Stop(end_message(kind, value["text"]))
     return decomposed, result, notes
+
+
+def glued_person(result):
+    """사람 자리표시가 다른 말과 붙어 남았는지. 값 전체가 자리표시("[사람1]")면 JSON에서 양쪽에 따옴표가 붙는다."""
+    return any(not (m[1] and m[2]) for m in PERSON_TAG.finditer(to_json(result["blocks"])))
 
 
 def valid(result):

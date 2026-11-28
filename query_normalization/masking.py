@@ -19,6 +19,7 @@ LEGAL_FORMS = ("주식회사", "유한회사", "(주)", "(유)", "(사)", "(학)
 PROGRAM_ALIAS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
 GROUP_PREFIX = re.compile(r"[A-Za-z]{2,}(?![A-Za-z0-9])")
 HONORIFIC = re.compile(r"\s?[님씨]")
+HONORED_TAG = re.compile(rf"(\[{TAGS['person']}\d+\]){HONORIFIC.pattern}")
 UNKNOWN_NAME = re.compile(r"(?<![가-힣])[가-힣]{3}(?=\s?[님씨])")
 
 
@@ -170,6 +171,20 @@ def mask(question, names=None):
     return masked + question[last:], names
 
 
+def remask(node, names):
+    """원래 글자로 코드를 찾은 뒤 결과의 text를 다시 가린다 ("LG전자" → "[고객사1]전자")."""
+    if isinstance(node, list):
+        return [remask(n, names) for n in node]
+    if not isinstance(node, dict):
+        return node
+    node = {k: remask(v, names) for k, v in node.items()}
+    if "text" in node:
+        node["text"] = mask(node["text"], names)[0]
+    if "texts" in node:
+        node["texts"] = [mask(t, names)[0] for t in node["texts"]]
+    return node
+
+
 def leaked_names(text):
     """가리기와 같은 규칙으로 찾은 이름의 조회 키. 기술·역할·도메인 구간은 뺀다."""
     text = unicodedata.normalize("NFC", text)
@@ -189,9 +204,10 @@ def value_object(name):
 def unmask(result, names):
     """자리표시를 값 객체로 되돌린다. 값의 text는 자리표시로 둬서 결과에 실명이 남지 않게 한다.
     모델이 다른 칸에 넣었으면 종류에 맞는 칸으로 옮기고, 그 칸이 이미 차 있으면 같은 블록을 하나 더 만든다.
-    글자 중간에 낀 자리표시("[고객사1]전자")는 사전에서 찾을 수 있게 원래 글자로 되돌린다."""
+    글자 중간에 낀 자리표시("[고객사1]전자")는 사전에서 찾을 수 있게 원래 글자로 되돌린다. 사람은 되돌리지 않는다.
+    호칭만 붙은 사람("[사람1]님")은 호칭을 뗀다."""
     def restore(text):
-        return PLACEHOLDER.sub(lambda m: names[m[0]]["text"] if m[0] in names else m[0], text)
+        return PLACEHOLDER.sub(lambda m: names[m[0]]["text"] if m[0] in names and kind_of(m[0]) != "person" else m[0], text)
 
     blocks = []
     for block in result["blocks"]:
@@ -200,7 +216,7 @@ def unmask(result, names):
         for kind in FIELDS:
             if (value := block.pop(kind, None)) is None:
                 continue
-            texts = [t.strip() for t in (value["texts"] if isinstance(value, dict) else [value])]
+            texts = [HONORED_TAG.sub(r"\1", t.strip()) for t in (value["texts"] if isinstance(value, dict) else [value])]
             found += [t for t in texts if t in names]
             if kept := [restore(t) for t in texts if t not in names]:
                 block[kind] = {"match": value["match"], "texts": kept} if isinstance(value, dict) else kept[0]
