@@ -207,6 +207,41 @@ def test_quiet_includes_all_names(model, quiet):
     assert got["result"]["blocks"][0]["person"]["method"] == "all_candidates"
 
 
+GLUED = {"type": "worked_with", "role": {"match": "any", "texts": ["[사람1] PM"]}}
+
+
+@pytest.mark.parametrize("fallback", [None, {"reason": "PATH"}])
+def test_glued_person_decomposes_again(model, quiet, fallback):
+    calls, outputs = model
+    outputs += [output(GLUED, fallback=fallback), output({"type": "worked_with", "person": "[사람1]"}, fallback=fallback)]
+    got = pipeline.ask("이서연 PM이랑 일한 사람")
+    assert len(calls) == 2 and got["result"]["blocks"][0]["person"]["codes"] == ["V0159"]
+    assert leaked_names(json.dumps(got["result"], ensure_ascii=False)) == []
+
+
+def test_glued_person_twice_ends(model, quiet):
+    calls, outputs = model
+    outputs += [output(GLUED), output(GLUED)]
+    assert pipeline.ask("이서연 PM이랑 일한 사람") == {"status": "end", "message": pipeline.GUARD_MESSAGE}
+    assert len(calls) == 2
+
+
+def test_honorific_only_is_person(model, quiet):
+    calls, outputs = model
+    outputs.append(output({"type": "worked_with", "person": "[사람1]님"}))
+    person = pipeline.ask("이서연님이랑 일한 사람")["result"]["blocks"][0]["person"]
+    assert len(calls) == 1 and (person["text"], person["codes"]) == ("[사람1]", ["V0159"])
+
+
+def test_glued_client_text_masked_again(model, quiet):
+    _, outputs = model
+    outputs.append(output({"type": "participation", "role": {"match": "any", "texts": ["[고객사1] PM"]}}))
+    got = pipeline.ask("SKT PM 해 본 사람")
+    role = got["result"]["blocks"][0]["role"]["values"][0]
+    assert (role["text"], role["codes"]) == ("[고객사1] PM", ["R0001"])
+    assert leaked_names(json.dumps(got["result"], ensure_ascii=False)) == []
+
+
 def test_ready_result_has_no_names(model, quiet):
     _, outputs = model
     outputs.append(output(SKT, {"type": "worked_with", "person": "[사람1]"}))

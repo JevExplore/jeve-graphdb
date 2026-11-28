@@ -106,6 +106,12 @@ def test_unmask_moves_placeholder_out_of_term_fields():
     assert block["program"]["codes"] == ["B0011"] and block["role"] == {"match": "any", "texts": ["PM"]}
 
 
+def test_unmask_keeps_glued_person_masked():
+    _, names = mask("이서연 PM이랑 일한 사람")
+    result = {"blocks": [{"type": "worked_with", "negate": False, "role": {"match": "any", "texts": ["[사람1] PM"]}}]}
+    assert unmask(result, names)["blocks"][0]["role"] == {"match": "any", "texts": ["[사람1] PM"]}
+
+
 def test_unmask_restores_placeholder_inside_text():
     masked, names = mask("입사 전에 LG전자 일 해 본 사람")
     result = {"blocks": [{"type": "pre_hire", "negate": False, "client": {"match": "any", "texts": ["[고객사1]전자"]}}]}
