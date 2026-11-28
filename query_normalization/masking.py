@@ -171,13 +171,22 @@ def mask(question, names=None):
     return masked + question[last:], names
 
 
-def remask(node, names):
-    """원래 글자로 코드를 찾은 뒤 결과의 text를 다시 가린다 ("LG전자" → "[고객사1]전자").
-    이름을 다시 찾지 않고 되돌린 글자를 그대로 바꿔서, 영문·숫자가 붙어도("SKT2차") 가려진다."""
-    tags = {n["text"]: tag for tag, n in names.items() if kind_of(tag) != "person"}
-    if not tags:
-        return node
-    original = re.compile("|".join(map(re.escape, sorted(tags, key=len, reverse=True))))
+def strings(node):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, (dict, list)):
+        for value in node.values() if isinstance(node, dict) else node:
+            yield from strings(value)
+
+
+def restore(text, names):
+    return PLACEHOLDER.sub(lambda m: names[m[0]]["text"] if m[0] in names and kind_of(m[0]) != "person" else m[0], text)
+
+
+def remask(node, decomposed, names):
+    """원래 글자로 코드를 찾은 값의 text를 분해 결과에 있던 모양으로 돌린다 ("LG전자" → "[고객사1]전자").
+    값 전체가 같을 때만 바꿔서 자리표시가 없던 값("DNS")은 건드리지 않는다."""
+    masked = {restore(t.strip(), names): t.strip() for t in strings(decomposed) if PLACEHOLDER.search(t)}
 
     def hide(node):
         if isinstance(node, list):
@@ -186,9 +195,9 @@ def remask(node, names):
             return node
         node = {k: hide(v) for k, v in node.items()}
         if "text" in node:
-            node["text"] = original.sub(lambda m: tags[m[0]], node["text"])
+            node["text"] = masked.get(node["text"], node["text"])
         if "texts" in node:
-            node["texts"] = [original.sub(lambda m: tags[m[0]], t) for t in node["texts"]]
+            node["texts"] = [masked.get(t, t) for t in node["texts"]]
         return node
     return hide(node)
 
@@ -214,9 +223,6 @@ def unmask(result, names):
     모델이 다른 칸에 넣었으면 종류에 맞는 칸으로 옮기고, 그 칸이 이미 차 있으면 같은 블록을 하나 더 만든다.
     글자 중간에 낀 자리표시("[고객사1]전자")는 사전에서 찾을 수 있게 원래 글자로 되돌린다. 사람은 되돌리지 않는다.
     호칭만 붙은 사람("[사람1]님")은 호칭을 뗀다."""
-    def restore(text):
-        return PLACEHOLDER.sub(lambda m: names[m[0]]["text"] if m[0] in names and kind_of(m[0]) != "person" else m[0], text)
-
     blocks = []
     for block in result["blocks"]:
         match = block.get("client", {}).get("match", "any")
@@ -226,7 +232,7 @@ def unmask(result, names):
                 continue
             texts = [HONORED_TAG.sub(r"\1", t.strip()) for t in (value["texts"] if isinstance(value, dict) else [value])]
             found += [t for t in texts if t in names]
-            if kept := [restore(t) for t in texts if t not in names]:
+            if kept := [restore(t, names) for t in texts if t not in names]:
                 block[kind] = {"match": value["match"], "texts": kept} if isinstance(value, dict) else kept[0]
         for tag in found:
             kind, restored = kind_of(tag), {**value_object(names[tag]), "text": tag}

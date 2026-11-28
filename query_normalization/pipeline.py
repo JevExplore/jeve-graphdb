@@ -9,7 +9,8 @@ from cypher_conversion.build import check_query
 from query_normalization import jev
 from query_normalization.ask import apply_answers, end_message, given_name_notes, include_all, name_questions
 from query_normalization.decompose import decompose, to_json, user_message
-from query_normalization.masking import FIELDS, ROOT, TAGS, kind_of, leaked_names, mask, remask, unmask, value_object
+from query_normalization.masking import (FIELDS, ROOT, TAGS, kind_of, leaked_names, mask, remask, strings, unmask,
+                                         value_object)
 from query_normalization.matching import match
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
@@ -96,7 +97,7 @@ def proceed(sid):
         "previous_masked_question": prior.get("masked"),
         "placeholders": {tag: {"type": kind_of(tag).capitalize(), "codes": value_object(name)["codes"]}
                          for tag, name in session["names"].items() if tag in used},
-        "blocks": remask(result["blocks"], session["names"]),
+        "blocks": remask(result["blocks"], decomposed, session["names"]),
         "answer_shape": result["answer_shape"],
         "fallback": result["fallback"],
     }}
@@ -137,12 +138,9 @@ def interpret(session, previous, asking_user):
     return decomposed, result, notes
 
 
-def glued_person(node):
+def glued_person(blocks):
     """사람 자리표시가 다른 말과 붙어 남은 값이 있는지 ("[사람1] PM")."""
-    if isinstance(node, str):
-        return bool(PERSON_TAG.search(node)) and not PERSON_TAG.fullmatch(node)
-    values = node.values() if isinstance(node, dict) else node if isinstance(node, list) else []
-    return any(glued_person(v) for v in values)
+    return any(PERSON_TAG.search(s) and not PERSON_TAG.fullmatch(s) for s in strings(blocks))
 
 
 def valid(result):

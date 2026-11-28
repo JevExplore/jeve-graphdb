@@ -248,6 +248,13 @@ def test_glued_client_text_masked_again(model, quiet, question, text):
     assert "SKT" not in json.dumps(got["result"], ensure_ascii=False)
 
 
+def test_unmasked_text_kept(model, quiet):
+    _, outputs = model
+    outputs.append(output({**SKT, "tech": {"match": "any", "texts": ["DNS"]}}))
+    tech = pipeline.ask("NS에서 DNS 써 본 사람")["result"]["blocks"][0]["tech"]["values"][0]
+    assert tech["text"] == "DNS" and tech["status"] == "confirmed"
+
+
 def test_ready_result_has_no_names(model, quiet):
     _, outputs = model
     outputs.append(output(SKT, {"type": "worked_with", "person": "[사람1]"}))
