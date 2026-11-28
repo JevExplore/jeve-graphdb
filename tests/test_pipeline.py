@@ -233,13 +233,17 @@ def test_honorific_only_is_person(model, quiet):
     assert len(calls) == 1 and (person["text"], person["codes"]) == ("[사람1]", ["V0159"])
 
 
-def test_glued_client_text_masked_again(model, quiet):
+@pytest.mark.parametrize("question, text", [
+    ("SKT PM 해 본 사람", "[고객사1] PM"),
+    ("SKT 2차 PM 해 본 사람", "[고객사1]2차 PM"),
+])
+def test_glued_client_text_masked_again(model, quiet, question, text):
     _, outputs = model
-    outputs.append(output({"type": "participation", "role": {"match": "any", "texts": ["[고객사1] PM"]}}))
-    got = pipeline.ask("SKT PM 해 본 사람")
+    outputs.append(output({"type": "participation", "role": {"match": "any", "texts": [text]}}))
+    got = pipeline.ask(question)
     role = got["result"]["blocks"][0]["role"]["values"][0]
-    assert (role["text"], role["codes"]) == ("[고객사1] PM", ["R0001"])
-    assert leaked_names(json.dumps(got["result"], ensure_ascii=False)) == []
+    assert (role["text"], role["codes"]) == (text, ["R0001"])
+    assert "SKT" not in json.dumps(got["result"], ensure_ascii=False)
 
 
 def test_ready_result_has_no_names(model, quiet):
