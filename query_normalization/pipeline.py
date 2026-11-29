@@ -9,8 +9,8 @@ from cypher_conversion.build import check_query
 from query_normalization import jev
 from query_normalization.ask import apply_answers, end_message, given_name_notes, include_all, name_questions
 from query_normalization.decompose import decompose, to_json, user_message
-from query_normalization.masking import (FIELDS, ROOT, TAGS, kind_of, leaked_names, mask, remask, strings, unmask,
-                                         value_object)
+from query_normalization.masking import (FIELDS, ROOT, TAGS, kind_of, leaked_names, mask, masked_texts, remask,
+                                         strings, unmask, value_object)
 from query_normalization.matching import match
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
@@ -97,7 +97,7 @@ def proceed(sid):
         "previous_masked_question": prior.get("masked"),
         "placeholders": {tag: {"type": kind_of(tag).capitalize(), "codes": value_object(name)["codes"]}
                          for tag, name in session["names"].items() if tag in used},
-        "blocks": remask(result["blocks"], decomposed, session["names"]),
+        "blocks": remask(result["blocks"], masked_texts(decomposed, session["names"])),
         "answer_shape": result["answer_shape"],
         "fallback": result["fallback"],
     }}
@@ -117,7 +117,8 @@ def interpret(session, previous, asking_user):
     if glued_person(result["blocks"]):
         return decomposed, None, notes
     if pending := [(kind, value) for kind, value in unresolved(result) if value["status"] == "pending"]:
-        state, questions = jev.request(session["masked"], [(kind, value["text"]) for kind, value in pending])
+        masked = masked_texts(decomposed, session["names"])
+        state, questions = jev.request(session["masked"], [(kind, masked.get(v["text"], v["text"])) for kind, v in pending])
         if leaked_names(to_json([state, [q["instructions"] for q in questions.values()]])):
             raise Stop(GUARD_MESSAGE)
         answers = jev.ask(state, questions)

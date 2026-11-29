@@ -183,11 +183,14 @@ def restore(text, names):
     return PLACEHOLDER.sub(lambda m: names[m[0]]["text"] if m[0] in names and kind_of(m[0]) != "person" else m[0], text)
 
 
-def remask(node, decomposed, names):
+def masked_texts(decomposed, names):
+    """되돌린 글자 → 분해 결과에 있던 모양 ("SKT2차 PM" → "[고객사1]2차 PM")."""
+    return {restore(t.strip(), names): t.strip() for t in strings(decomposed) if PLACEHOLDER.search(t)}
+
+
+def remask(node, masked):
     """원래 글자로 코드를 찾은 값의 text를 분해 결과에 있던 모양으로 돌린다 ("LG전자" → "[고객사1]전자").
     값 전체가 같을 때만 바꿔서 자리표시가 없던 값("DNS")은 건드리지 않는다."""
-    masked = {restore(t.strip(), names): t.strip() for t in strings(decomposed) if PLACEHOLDER.search(t)}
-
     def hide(node):
         if isinstance(node, list):
             return [hide(n) for n in node]

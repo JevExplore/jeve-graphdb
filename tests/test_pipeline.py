@@ -161,8 +161,17 @@ def test_jev_unsure_ends(model, judge):
 
 def test_jev_guard(model):
     _, outputs = model
-    outputs.append(output({**MONGO, "tech": {"match": "all", "texts": ["[고객사1] 클라우드"]}}))
+    outputs.append(output({**MONGO, "tech": {"match": "all", "texts": ["SKT 클라우드"]}}))
     assert pipeline.ask("SKT 프로젝트에서 클라우드 쓴 사람")["message"] == pipeline.GUARD_MESSAGE
+
+
+def test_jev_gets_masked_text(model, judge):
+    (_, outputs), (judged, answers) = model, judge
+    outputs.append(output({"type": "participation", "role": {"match": "any", "texts": ["[고객사1]2차 개발자"]}}))
+    answers.append({"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97}})
+    pipeline.ask("SKT 2차 개발자 해 본 사람")
+    assert "[고객사1]2차 개발자" in judged[0][1]["q0"]["instructions"]
+    assert "SKT" not in json.dumps(judged, ensure_ascii=False)
 
 
 def test_failed_ask_leaves_no_session(model, monkeypatch):
