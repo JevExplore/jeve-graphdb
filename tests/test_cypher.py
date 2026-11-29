@@ -388,8 +388,8 @@ def test_top_n_tie_without_latest_goes_last(run_cypher):
             {"id": "V2", "value": 2, "latest": D("2023-01-01")},
             {"id": "V0", "value": 1, "latest": D("2025-01-01")},
             {"id": "V4", "value": 2, "latest": None}]
-    got = run_cypher(f"UNWIND $rows AS x WITH x.id AS id, x.value AS value, x.latest AS latest "
-                     f"RETURN id ORDER BY {build.TOP_ORDER}", {"rows": rows})
+    got = run_cypher(f"UNWIND $rows AS x WITH x.id AS person_id, x.value AS value, x.latest AS latest "
+                     f"RETURN person_id AS id ORDER BY {build.TOP_ORDER}", {"rows": rows})
     expected = sorted(rows, key=lambda x: (-x["value"], -(x["latest"].toordinal() if x["latest"] else 0), x["id"]))
     assert [r["id"] for r in got] == [r["id"] for r in expected] == ["V2", "V1", "V3", "V4", "V0"]
 

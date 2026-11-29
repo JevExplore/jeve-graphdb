@@ -507,20 +507,22 @@ def group_count(query, params):
 
 
 def group_tail(label):
+    """칸 이름은 Text2Cypher와 같게 종류_id, 종류_name (role_id, skill_name 등)."""
+    kind = label.lower()
     return ["WITH key, count(DISTINCT p) AS count",
             f"OPTIONAL MATCH (k:{label} {{id: key}})",
-            "RETURN key, k.name AS name, count ORDER BY count DESC, key"]
+            f"RETURN key AS {kind}_id, k.name AS {kind}_name, count ORDER BY count DESC, {kind}_id"]
 
 
 # 값이 큰 순, 같으면 최근에 한 사람 먼저, 그래도 같으면 사람 코드 순 (5절).
 # 기간을 아는 이력이 없어 latest가 없으면 동점 중 맨 뒤 (Neo4j는 DESC에서 null을 맨 앞에 두므로 따로 건다).
-TOP_ORDER = "value DESC, latest IS NULL, latest DESC, id"
+TOP_ORDER = "value DESC, latest IS NULL, latest DESC, person_id"
 
 
 def top_n(query, params):
     shape = query["answer_shape"]
     return measure(query, shape.get("by") or "project_count", params) + [
-        f"RETURN p.id AS id, p.name AS name, value ORDER BY {TOP_ORDER} LIMIT {params.add(shape['n'])}"]
+        f"RETURN p.id AS person_id, p.name AS person_name, value ORDER BY {TOP_ORDER} LIMIT {params.add(shape['n'])}"]
 
 
 AGGREGATES = {"avg": "avg", "sum": "sum"}
@@ -533,7 +535,7 @@ def aggregate(query, params):
 
 
 SHAPES = {
-    "find": lambda query, params: ["RETURN p.id AS id, p.name AS name ORDER BY id"],
+    "find": lambda query, params: ["RETURN p.id AS person_id, p.name AS person_name ORDER BY person_id"],
     "count": lambda query, params: ["RETURN count(p) AS count"],
     "group_count": group_count,
     "top_n": top_n,
