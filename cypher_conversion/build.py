@@ -336,6 +336,9 @@ def check_period(period):
     for key in ("from", "to"):
         if period.get(key) is not None and not is_date(period[key]):
             raise ValueError(f"기간 {key}는 YYYY-MM-DD 날짜여야 한다: {period!r}")
+    # YYYY-MM-DD는 글자 비교가 날짜 비교와 같다
+    if period.get("from") is not None and period.get("to") is not None and period["from"] > period["to"]:
+        raise ValueError(f"기간 from이 to보다 늦다: {period!r}")
 
 
 def check_block(block):
@@ -375,6 +378,20 @@ def check_block(block):
                 raise ValueError(f"{name}은 {sorted(CHOICES[name])} 중 하나여야 한다: {field!r}")
         elif name == "period":
             check_period(field)
+    check_ranges(block)
+
+
+# 아래가 위보다 크면 조용히 0명이 나와 "해당자 없음"과 구분되지 않는다
+RANGES = [("min_years", "max_years"), ("min_project_count", "max_project_count")]
+
+
+def check_ranges(block):
+    for lo, hi in RANGES:
+        if block.get(lo) is not None and block.get(hi) is not None and block[lo] > block[hi]:
+            raise ValueError(f"{lo}가 {hi}보다 크다: {block!r}")
+    lo, hi = block.get("min_proficiency"), block.get("max_proficiency")
+    if lo is not None and hi is not None and PROFICIENCY_RANK[lo] > PROFICIENCY_RANK[hi]:
+        raise ValueError(f"min_proficiency가 max_proficiency보다 높다: {block!r}")
 
 
 def check_shape(query):
