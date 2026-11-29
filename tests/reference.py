@@ -301,8 +301,9 @@ def group_count(query, found):
             for k in keys:
                 if k is not None and (keep is None or k in keep):  # 입사 전 이력의 빈 도메인은 세지 않는다
                     groups.setdefault(k, set()).add(r["person"])
-    out = [{"key": k, "name": names.get(k), "count": len(ps)} for k, ps in groups.items()]
-    return sorted(out, key=lambda x: (-x["count"], x["key"]))
+    kind = "skill" if by == "tech" else by
+    out = [{f"{kind}_id": k, f"{kind}_name": names.get(k), "count": len(ps)} for k, ps in groups.items()]
+    return sorted(out, key=lambda x: (-x["count"], x[f"{kind}_id"]))
 
 
 def answer(query):
@@ -316,9 +317,9 @@ def answer(query):
     if shape["type"] == "top_n":
         scored = [(p, *measure(query, p, shape.get("by") or "project_count")) for p in found]
         scored.sort(key=lambda x: (-x[1], -(x[2].toordinal() if x[2] else 0), x[0]))
-        return [{"id": p, "name": people[p]["name"], "value": value} for p, value, _ in scored[:shape["n"]]]
+        return [{"person_id": p, "person_name": people[p]["name"], "value": value} for p, value, _ in scored[:shape["n"]]]
     if shape["type"] == "aggregate":
         values = [measure(query, p, "days")[0] for p in found]
         total = {"avg": sum(values) / len(values) if values else None, "sum": sum(values) if values else None}
         return [{"value": total[shape["func"]], "people": len(values)}]
-    return [{"id": p, "name": people[p]["name"]} for p in found]
+    return [{"person_id": p, "person_name": people[p]["name"]} for p in found]
