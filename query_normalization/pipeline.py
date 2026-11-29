@@ -26,39 +26,40 @@ def asking():
     return os.getenv("ASK_USER") == "1"
 
 
-def ask(question, previous_id=None):
-    """새 질문. 재질의면 이전 ready의 session을 previous_id로 넘긴다. 결과는 ask, end, ready 중 하나다."""
-    prior = SESSIONS.get(previous_id, {})
+def ask(question, previous_id=None, sessions=SESSIONS):
+    """새 질문. 재질의면 이전 ready의 session을 previous_id로 넘긴다. 결과는 ask, end, ready 중 하나다.
+    sessions는 세션 저장소다. 검색 에이전트는 요청마다 Redis에서 꺼낸 세션만 담아 넘긴다."""
+    prior = sessions.get(previous_id, {})
     if previous_id and not prior:
         raise ValueError(f"{previous_id}는 없거나 만료된 검색이다")
     if prior and "decomposed" not in prior:
         raise ValueError(f"{previous_id}는 아직 결과가 나오지 않은 검색이다")
     masked, names = mask(question, prior.get("names"))
     sid = str(uuid.uuid4())
-    SESSIONS[sid] = {"masked": masked, "names": names, "previous_id": previous_id, "asked": None}
+    sessions[sid] = {"masked": masked, "names": names, "previous_id": previous_id, "asked": None}
     try:
-        return proceed(sid)
+        return proceed(sid, sessions)
     except Exception:
-        SESSIONS.pop(sid, None)
+        sessions.pop(sid, None)
         raise
 
 
-def reply(sid, answers):
+def reply(sid, answers, sessions=SESSIONS):
     """되묻기 답 ({"q1": [0]})을 반영하고 이어서 처리한다. 분해나 Jev가 실패하면 같은 답으로 다시 부를 수 있다."""
-    session = SESSIONS[sid]
+    session = sessions[sid]
     if not session["asked"]:
         raise ValueError(f"{sid}에는 답할 질문이 없다")
     names, message = apply_answers(session["names"], session["asked"], answers)
     if message:
-        return end(sid, message)
+        return end(sid, message, sessions)
     session["names"] = names
-    return proceed(sid)
+    return proceed(sid, sessions)
 
 
-def proceed(sid):
-    session, asking_user = SESSIONS[sid], asking()
+def proceed(sid, sessions):
+    session, asking_user = sessions[sid], asking()
     if unknown := next((name["text"] for name in session["names"].values() if not name["codes"]), None):
-        return end(sid, end_message("person", unknown))
+        return end(sid, end_message("person", unknown), sessions)
     notes = given_name_notes(session["names"], session["masked"])
     if not asking_user:
         session["names"], included = include_all(session["names"])
@@ -67,7 +68,7 @@ def proceed(sid):
         session["asked"] = asked
         return {"status": "ask", "session": sid, "questions": list(asked.values())}
 
-    prior = SESSIONS.get(session["previous_id"], {})
+    prior = sessions.get(session["previous_id"], {})
     previous = (prior["masked"], prior["decomposed"]) if prior else None
     try:
         if leaked_names(user_message(session["masked"], previous)):
@@ -80,7 +81,7 @@ def proceed(sid):
         else:
             raise Stop(GUARD_MESSAGE)
     except Stop as stop:
-        return end(sid, str(stop))
+        return end(sid, str(stop), sessions)
 
     session.update(decomposed=decomposed, asked=None)
     prior = prior if result["mode"] == "continue" else {}
@@ -158,6 +159,6 @@ def unresolved(result):
                 yield from ((kind, v) for v in value.get("values", [value]) if v["status"] != "confirmed")
 
 
-def end(sid, message):
-    SESSIONS.pop(sid)
+def end(sid, message, sessions):
+    sessions.pop(sid)
     return {"status": "end", "message": message}
