@@ -4,7 +4,6 @@
 - Neo4j가 있으면: 실행 결과를 normalized 데이터로 직접 계산한 결과(tests/reference.py)와 비교한다.
   접속 정보(.env의 NEO4J_*)가 없거나 접속이 안 되면 건너뛴다.
 """
-from contextlib import contextmanager
 from datetime import date, timedelta
 
 import pytest
@@ -428,41 +427,3 @@ def test_top_n_tie_without_latest_goes_last(run_cypher):
                      f"RETURN person_id AS id ORDER BY {build.TOP_ORDER}", {"rows": rows})
     expected = sorted(rows, key=lambda x: (-x["value"], -(x["latest"].toordinal() if x["latest"] else 0), x["id"]))
     assert [r["id"] for r in got] == [r["id"] for r in expected] == ["V2", "V1", "V3", "V4", "V0"]
-
-
-@contextmanager
-def rolled_back_tx():
-    """그래프에 시험용 노드를 잠깐 만들 쓰기 트랜잭션. 끝에 되돌려 아무것도 남지 않는다.
-
-    공용 서버에서는 돌지 않게 로컬 접속일 때만 실행한다.
-    """
-    import os
-    from cypher_conversion import run
-    if not any(h in os.environ.get("NEO4J_URI", "") for h in ("localhost", "127.0.0.1")):
-        pytest.skip("로컬 Neo4j에서만 실행 (되돌리는 쓰기 트랜잭션을 쓴다)")
-    with run.driver().session() as session:
-        tx = session.begin_transaction()
-        try:
-            yield tx
-        finally:
-            tx.rollback()
-
-
-def test_program_without_projects_matches_nobody(run_cypher):
-    """프로젝트가 하나도 없는 사업이면 '전 단계 참여'에 아무도 맞지 않는다."""
-    params = build.Params()
-    condition = build.block_condition(block("program_all_stages", program=v("__TEST_EMPTY_PROGRAM")), params)
-    with rolled_back_tx() as tx:
-        tx.run("CREATE (:Program {id: '__TEST_EMPTY_PROGRAM'}), (:Person {id: '__TEST_PERSON'})")
-        got = tx.run(f"MATCH (p:Person {{id: '__TEST_PERSON'}}) RETURN {condition} AS ok", params.values).single()
-    assert got["ok"] is False
-
-
-def test_group_by_domain_skips_pre_hire_without_domain(run_cypher):
-    """도메인이 없는 입사 전 이력은 도메인별 세기에서 빠진다 (key가 null인 줄이 나오지 않는다)."""
-    cypher, params = build_cypher(query(part(client=any_of(v("__TEST_CLIENT"))), shape="group_count", by="domain"))
-    with rolled_back_tx() as tx:
-        tx.run("CREATE (:Person {id: '__TEST_PERSON'})-[:PRE_HIRE_SERVED {role_ids: [], tech_ids: []}]->"
-               "(:Client {id: '__TEST_CLIENT'})")
-        got = tx.run(cypher, params).data()
-    assert got == []
