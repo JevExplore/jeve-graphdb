@@ -279,6 +279,13 @@ BAD_QUERIES = {
     "codes가 문자열": query(part(client=any_of({**v(SKT), "codes": "C0001"}))),
     "codes 안에 숫자": query(part(client=any_of({**v(SKT), "codes": [1]}))),
     "codes 안에 빈 문자열": query(part(project={**v("P0815"), "codes": [""]})),
+    "연수 범위 거꾸로": query(part(client=SKT_ANY, min_years=5, max_years=1)),
+    "입사 연수 범위 거꾸로": query(block("hire_period", min_years=10, max_years=3)),
+    "프로젝트 수 범위 거꾸로": query(block("has_skill", tech=any_of(v(JAVA)), min_project_count=5, max_project_count=2)),
+    "숙련도 범위 거꾸로": query(block("has_skill", tech=any_of(v(JAVA)), min_proficiency="상", max_proficiency="하")),
+    "기간 범위 거꾸로": query(part(client=SKT_ANY, period={"kind": "range", "from": "2023-01-01", "to": "2020-12-31"})),
+    "입사 전 기간 범위 거꾸로": query(block("pre_hire", client=SKT_ANY,
+                                           period={"kind": "range", "from": "2023-01-01", "to": "2020-12-31"})),
 }
 
 
@@ -287,6 +294,16 @@ def test_bad_input_is_value_error(name):
     """잘못된 입력은 KeyError, TypeError로 새지 않고 모두 ValueError로 멈춘다."""
     with pytest.raises(ValueError):
         build_cypher(BAD_QUERIES[name])
+
+
+@pytest.mark.parametrize("q", [
+    query(part(client=SKT_ANY, min_years=3, max_years=3)),
+    query(block("has_skill", tech=any_of(v(JAVA)), min_proficiency="중", max_proficiency="중")),
+    query(part(client=SKT_ANY, period={"kind": "range", "from": "2020-01-01", "to": "2020-01-01"})),
+], ids=["연수 같음", "숙련도 같음", "기간 하루"])
+def test_same_bounds_allowed(q):
+    """아래와 위가 같은 범위는 거꾸로 된 범위가 아니다."""
+    build_cypher(q)
 
 
 def test_fallback_rejected():
