@@ -267,6 +267,18 @@ BAD_QUERIES = {
     "숫자 칸에 문자열": query(part(client=SKT_ANY, min_count="3")),
     "숫자 칸에 음수": query(part(client=SKT_ANY, min_years=-1)),
     "숫자 칸에 True": query(part(client=SKT_ANY, min_count=True)),
+    "negate가 문자열": query({**part(client=SKT_ANY), "negate": "false"}),
+    "negate가 숫자": query({**part(client=SKT_ANY), "negate": 0}),
+    "숫자 칸에 nan": query(part(client=SKT_ANY, min_years=float("nan"))),
+    "숫자 칸에 inf": query(part(client=SKT_ANY, min_count=float("inf"))),
+    "recent_years value inf": query(part(client=SKT_ANY, period={"kind": "recent_years", "value": float("inf")})),
+    "recent_years 100년 넘음": query(part(client=SKT_ANY, period={"kind": "recent_years", "value": 101})),
+    "연수 100년 넘음": query(part(client=SKT_ANY, min_years=101)),
+    "입사 연수 100년 넘음": query(block("hire_period", min_years=1e9)),
+    "top_n n 1000 넘음": query(part(client=SKT_ANY), shape="top_n", n=1001),
+    "codes가 문자열": query(part(client=any_of({**v(SKT), "codes": "C0001"}))),
+    "codes 안에 숫자": query(part(client=any_of({**v(SKT), "codes": [1]}))),
+    "codes 안에 빈 문자열": query(part(project={**v("P0815"), "codes": [""]})),
 }
 
 

@@ -9,6 +9,7 @@
 
 블록 하나는 사람 p에 대한 조건식 하나가 된다. 값은 문장에 넣지 않고 모두 $파라미터로 넘긴다.
 """
+import math
 import re
 from datetime import date
 
@@ -31,6 +32,9 @@ def codes(value):
     """값 객체의 확정 코드. 확정 전 값이 오면 멈춘다 (되묻기는 앞 단계에서 끝내기로 했다)."""
     if value.get("status") != "confirmed" or not value.get("codes"):
         raise ValueError(f"확정되지 않은 값: {value}")
+    # 문자열 "ABC"는 p.id IN 'ABC'가 되어 실행 중에 타입 오류가 난다
+    if not isinstance(value["codes"], list) or not all(isinstance(c, str) and c for c in value["codes"]):
+        raise ValueError(f"codes는 비어 있지 않은 문자열 목록이어야 한다: {value['codes']!r}")
     return value["codes"]
 
 
@@ -292,6 +296,10 @@ VALUE_LIST = {"client", "domain", "role", "tech"}      # {"match", "values"}
 NUMBERS = {"min_count", "min_years", "max_years", "min_project_count", "max_project_count", "min_shared_projects"}
 CHOICES = {"min_proficiency": set(PROFICIENCY_RANK), "max_proficiency": set(PROFICIENCY_RANK), "basis": set(HIRE_BASIS)}
 PERIOD_KINDS = {"recent_years", "range"}
+# 연수가 너무 크면 Neo4j duration 범위를 넘어 실행 중에 오류가 난다. top_n.n은 그대로 LIMIT이 된다
+YEARS = {"min_years", "max_years"}
+MAX_YEARS = 100
+MAX_TOP_N = 1000
 
 
 def one_of(x, options):
@@ -299,7 +307,8 @@ def one_of(x, options):
 
 
 def is_number(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool)
+    """inf는 months()의 round에서 OverflowError, nan은 크기 비교가 늘 False라 검사를 지나가므로 막는다."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
 def is_date(x):
@@ -322,8 +331,8 @@ def check_value(name, value):
 def check_period(period):
     if not isinstance(period, dict) or not one_of(period.get("kind"), PERIOD_KINDS):
         raise ValueError(f"기간 kind는 {sorted(PERIOD_KINDS)} 중 하나여야 한다: {period!r}")
-    if period["kind"] == "recent_years" and not (is_number(period.get("value")) and period["value"] > 0):
-        raise ValueError(f"recent_years의 value는 0보다 큰 수여야 한다: {period!r}")
+    if period["kind"] == "recent_years" and not (is_number(period.get("value")) and 0 < period["value"] <= MAX_YEARS):
+        raise ValueError(f"recent_years의 value는 0보다 크고 {MAX_YEARS} 이하인 수여야 한다: {period!r}")
     for key in ("from", "to"):
         if period.get(key) is not None and not is_date(period[key]):
             raise ValueError(f"기간 {key}는 YYYY-MM-DD 날짜여야 한다: {period!r}")
@@ -342,6 +351,9 @@ def check_block(block):
     missing = {f for f in REQUIRED.get(kind, ()) if not block.get(f)}
     if missing:
         raise ValueError(f"{kind} 블록에 꼭 있어야 하는 칸이 없다: {sorted(missing)}")
+    # 문자열 "false"는 참으로 읽혀 조건이 조용히 뒤집힌다
+    if "negate" in block and not isinstance(block["negate"], bool):
+        raise ValueError(f"negate는 true/false여야 한다: {block['negate']!r}")
     for name, field in block.items():
         if field is None or name in COMMON_FIELDS:
             continue
@@ -356,6 +368,8 @@ def check_block(block):
         elif name in NUMBERS:
             if not is_number(field) or field < 0:
                 raise ValueError(f"{name}은 0 이상의 수여야 한다: {field!r}")
+            if name in YEARS and field > MAX_YEARS:
+                raise ValueError(f"{name}은 {MAX_YEARS} 이하여야 한다: {field!r}")
         elif name in CHOICES:
             if not one_of(field, CHOICES[name]):
                 raise ValueError(f"{name}은 {sorted(CHOICES[name])} 중 하나여야 한다: {field!r}")
@@ -372,8 +386,8 @@ def check_shape(query):
         raise ValueError(f"group_count의 by는 {sorted(GROUP_KEYS)} 중 하나여야 한다: {shape.get('by')!r}")
     if kind == "top_n":
         n = shape.get("n")
-        if not isinstance(n, int) or isinstance(n, bool) or n < 1:
-            raise ValueError(f"top_n의 n은 1 이상의 정수여야 한다: {n!r}")
+        if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= MAX_TOP_N:
+            raise ValueError(f"top_n의 n은 1 이상 {MAX_TOP_N} 이하의 정수여야 한다: {n!r}")
         if shape.get("by") is not None and not one_of(shape["by"], MEASURES):
             raise ValueError(f"top_n의 by는 {MEASURES} 중 하나여야 한다: {shape['by']!r}")
     if kind == "aggregate" and (shape.get("field") != "days" or not one_of(shape.get("func"), AGGREGATES)):
