@@ -426,7 +426,7 @@ def check_query(query):
 # ---------------------------------------------------------------- 조합과 결과 형태
 
 def block_condition(block, params):
-    check_block(block)
+    """블록 하나 → 조건식. 블록 검사는 build_cypher의 check_query가 먼저 한다."""
     condition = BLOCKS[block["type"]](block, params)
     return f"NOT ({condition})" if block.get("negate") else f"({condition})"
 
