@@ -507,11 +507,10 @@ def group_count(query, params):
 
 
 def group_tail(label):
-    """칸 이름은 Text2Cypher와 같게 종류_id, 종류_name (role_id, skill_name 등)."""
-    kind = label.lower()
+    """칸 이름은 group_id, group_name, count (프론트 안내 기준). 무엇으로 묶었는지는 answer_shape.by로 안다."""
     return ["WITH key, count(DISTINCT p) AS count",
             f"OPTIONAL MATCH (k:{label} {{id: key}})",
-            f"RETURN key AS {kind}_id, k.name AS {kind}_name, count ORDER BY count DESC, {kind}_id"]
+            "RETURN key AS group_id, k.name AS group_name, count ORDER BY count DESC, group_id"]
 
 
 # 값이 큰 순, 같으면 최근에 한 사람 먼저, 그래도 같으면 사람 코드 순 (5절).

@@ -301,9 +301,8 @@ def group_count(query, found):
             for k in keys:
                 if k is not None and (keep is None or k in keep):  # 입사 전 이력의 빈 도메인은 세지 않는다
                     groups.setdefault(k, set()).add(r["person"])
-    kind = "skill" if by == "tech" else by
-    out = [{f"{kind}_id": k, f"{kind}_name": names.get(k), "count": len(ps)} for k, ps in groups.items()]
-    return sorted(out, key=lambda x: (-x["count"], x[f"{kind}_id"]))
+    out = [{"group_id": k, "group_name": names.get(k), "count": len(ps)} for k, ps in groups.items()]
+    return sorted(out, key=lambda x: (-x["count"], x["group_id"]))
 
 
 def answer(query):
