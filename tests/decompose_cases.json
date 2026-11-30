@@ -258,12 +258,12 @@
     {
       "id": "D18",
       "covers": ["pre_hire"],
-      "question": "입사 전에 LG전자 일 해 본 사람",
+      "question": "입사 전에 SK(주) 일 해 본 사람",
       "expected": {
         "mode": "new",
         "blocks": [
           {"type": "pre_hire", "negate": false,
-           "client": {"match": "any", "texts": ["LG전자"]}}
+           "client": {"match": "any", "texts": ["SK(주)"]}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": null
