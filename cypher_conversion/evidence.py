@@ -12,11 +12,18 @@
 | program_all_stages | 사람 → PARTICIPATED_IN → 프로젝트 → IN_PROGRAM → 사업 |
 | person, hire_period | 없음 (사람 노드만) |
 
-쿼리마다 경로 목록 한 칸(paths)을 돌려준다.
+쿼리마다 경로 목록 한 칸(paths)을 돌려준다. graph()는 이 경로를 화면에 넘길 노드, 선 목록으로 바꾼다.
+
+    {"nodes": [{"id", "label", "name"}], "edges": [{"source", "target", "type"}]}
 """
 from datetime import date
 
+from neo4j import READ_ACCESS
+
 from cypher_conversion.build import Params, codes, in_house_conditions, pre_hire_conditions, skill_edge, tech_codes
+from cypher_conversion.run import driver
+
+TIMEOUT_SECONDS = 3
 
 AROUND = "OPTIONAL MATCH around = (pj)-[:FOR_CLIENT|IN_DOMAIN|IN_PROGRAM]->()\nWITH path, collect(around) AS around"
 
@@ -82,3 +89,30 @@ def evidence_queries(query, ids, today=None):
     if any("$today" in c for c in cyphers):
         values["today"] = str(today or date.today())
     return cyphers, values
+
+
+def node(n):
+    return {"id": n["id"], "label": next(iter(n.labels)), "name": n.get("name")}
+
+
+def edge(r):
+    return {"source": r.start_node["id"], "target": r.end_node["id"], "type": r.type}
+
+
+def graph(query, ids, today=None):
+    """답인 사람(ids)과 근거 경로의 노드, 선. 같은 노드, 선은 한 번만 넣는다."""
+    cyphers, params = evidence_queries(query, ids, today)
+    nodes, edges = {}, {}
+    with driver().session(default_access_mode=READ_ACCESS) as session:
+        with session.begin_transaction(timeout=TIMEOUT_SECONDS) as tx:
+            for record in tx.run("MATCH (p:Person) WHERE p.id IN $ids RETURN p", {"ids": list(ids)}):
+                nodes.setdefault(record["p"]["id"], node(record["p"]))
+            for cypher in cyphers:
+                for record in tx.run(cypher, params):
+                    for path in record["paths"]:
+                        for n in path.nodes:
+                            nodes.setdefault(n["id"], node(n))
+                        for r in path.relationships:
+                            e = edge(r)
+                            edges.setdefault((e["source"], e["target"], e["type"]), e)
+    return {"nodes": list(nodes.values()), "edges": list(edges.values())}
