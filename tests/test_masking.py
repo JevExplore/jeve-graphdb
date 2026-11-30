@@ -34,6 +34,7 @@ def test_program_aliases():
     ("SK하이닉스랑 일한 PM", "[고객사1]랑 일한 PM", {"[고객사1]": ("SK하이닉스", ["C0007"])}),
     ("SKT향 프로젝트, KT출신", "[고객사1]향 프로젝트, [고객사2]출신", {"[고객사1]": ("SKT", ["C0001"]), "[고객사2]": ("KT", ["C0004"])}),
     ("LG이노텍출신", "[고객사1]출신", {"[고객사1]": ("LG이노텍", [])}),
+    ("LG디스플레이랑 일한 사람", "[고객사1]랑 일한 사람", {"[고객사1]": ("LG디스플레이", [])}),
     ("SOFA 끝나고 KEPLA", "[사업1] 끝나고 [사업2]", {"[사업1]": ("SOFA", ["B0011"]), "[사업2]": ("KEPLA", ["B0012"])}),
     ("김민수 님이랑 일한 사람", "[사람1] 님이랑 일한 사람", {"[사람1]": ("김민수", ["V0067", "V0074"])}),
     ("한국HP에서 HP-UX 써본 사람", "[고객사1]에서 HP-UX 써본 사람", {"[고객사1]": ("한국HP", ["C0016"])}),
@@ -47,6 +48,11 @@ def test_program_aliases():
 ])
 def test_mask(question, masked, names):
     assert masked_names(question) == (masked, names)
+
+
+def test_long_glued_client():
+    glued = "SKT" + "이나" * 40 + "쿄"
+    assert masked_names(f"{glued} 해본 사람") == ("[고객사1] 해본 사람", {"[고객사1]": (glued, [])})
 
 
 def test_decomposed_hangul():
