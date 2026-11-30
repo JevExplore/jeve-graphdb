@@ -23,6 +23,18 @@ def test_person_and_hire_blocks_have_no_path():
     assert cyphers == []
 
 
+def test_negate_block_has_no_path():
+    """"SKT는 안 해 본 사람"은 없다는 게 근거라 그릴 경로가 없다."""
+    cyphers, _ = evidence_queries(query({**part(client=any_of(v(SKT))), "negate": True}), ["V0001"])
+    assert cyphers == []
+
+
+@pytest.mark.parametrize("shape, extra", [("count", {}), ("group_count", {"by": "role"}),
+                                          ("aggregate", {"func": "avg", "field": "days"})])
+def test_number_answers_have_no_graph(shape, extra):
+    assert graph(query(part(client=any_of(v(SKT))), shape=shape, **extra), ["V0001"]) is None
+
+
 def test_participation_shows_project_surroundings():
     cyphers, _ = evidence_queries(query(part(client=any_of(v(SKT)))), ["V0001"])
     assert len(cyphers) == 1 and "FOR_CLIENT|IN_DOMAIN|IN_PROGRAM" in cyphers[0]

@@ -12,6 +12,9 @@
 | program_all_stages | 사람 → PARTICIPATED_IN → 프로젝트 → IN_PROGRAM → 사업 |
 | person, hire_period | 없음 (사람 노드만) |
 
+NOT 블록("SKT는 안 해 본")은 없다는 게 근거라 그릴 선이 없어 뺀다.
+숫자로 답하는 질문(count, group_count, aggregate)은 그래프 없이 숫자만 넘긴다 (graph()가 None).
+
 쿼리마다 경로 목록 한 칸(paths)을 돌려준다. graph()는 이 경로를 화면에 넘길 노드, 선 목록으로 바꾼다.
 
     {"nodes": [{"id", "label", "name"}], "edges": [{"source", "target", "type"}]}
@@ -24,6 +27,7 @@ from cypher_conversion.build import Params, codes, in_house_conditions, pre_hire
 from cypher_conversion.run import driver
 
 TIMEOUT_SECONDS = 3
+NUMBER_SHAPES = {"count", "group_count", "aggregate"}
 
 AROUND = "OPTIONAL MATCH around = (pj)-[:FOR_CLIENT|IN_DOMAIN|IN_PROGRAM]->()\nWITH path, collect(around) AS around"
 
@@ -81,7 +85,7 @@ def evidence_queries(query, ids, today=None):
     cyphers = []
     for block in query["blocks"]:
         make = PATHS.get(block["type"])
-        if make is None:
+        if make is None or block.get("negate"):
             continue
         made = make(block, params)
         cyphers += made if isinstance(made, list) else [made]
@@ -100,7 +104,9 @@ def edge(r):
 
 
 def graph(query, ids, today=None):
-    """답인 사람(ids)과 근거 경로의 노드, 선. 같은 노드, 선은 한 번만 넣는다."""
+    """답인 사람(ids)과 근거 경로의 노드, 선. 같은 노드, 선은 한 번만 넣는다. 숫자로 답하는 질문이면 None."""
+    if query["answer_shape"]["type"] in NUMBER_SHAPES:
+        return None
     cyphers, params = evidence_queries(query, ids, today)
     nodes, edges = {}, {}
     with driver().session(default_access_mode=READ_ACCESS) as session:
