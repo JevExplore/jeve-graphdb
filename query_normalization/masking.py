@@ -21,9 +21,10 @@ GROUP_PREFIX = re.compile(r"[A-Za-z]{2,}(?![A-Za-z0-9])")
 HONORIFIC = re.compile(r"\s?[님씨]")
 HONORED_TAG = re.compile(rf"(\[{TAGS['person']}\d+\]){HONORIFIC.pattern}")
 UNKNOWN_NAME = re.compile(r"(?<![가-힣])[가-힣]{3}(?=\s?[님씨])")
-CLIENT_TAIL = ("(?:계열사|계열|그룹|프로젝트|사업|고객사|주식회사|유한회사|관련|쪽|측|건|에서|에선|에게|으로|이랑|하고|부터|까지|"
-               "처럼|보다|이나|은|는|이|가|을|를|에|의|와|과|도|로|랑|만|나)*")
-GLUED_CLIENT = re.compile(rf"(.+?){CLIENT_TAIL}")
+CLIENT_TAIL = re.compile("(?:계열사|계열|그룹사|그룹|관계사|자회사|고객사|주식회사|유한회사|프로젝트|사업|전체|관련|출신|경력|근무|재직|"
+                         "시절|담당|향|쪽|측|건|일|때|등|외|에서|에선|에게|으로|이랑|하고|부터|까지|처럼|보다|이나|"
+                         "은|는|이|가|을|를|에|의|와|과|도|로|랑|만|나)*")
+GLUED_CLIENT = re.compile(rf"(.+?){CLIENT_TAIL.pattern}")
 
 
 def lookup_key(text):
@@ -162,7 +163,7 @@ def find_names(text):
         limit, stop = chosen[i + 1][0] if i + 1 < len(chosen) else len(text), end
         while stop < limit and "가" <= text[stop] <= "힣":
             stop += 1
-        if (glued := text[end:stop]) and not re.fullmatch(CLIENT_TAIL, glued):
+        if (glued := text[end:stop]) and not CLIENT_TAIL.fullmatch(glued):
             chosen[i] = (start, end + len(GLUED_CLIENT.fullmatch(glued)[1]), kind, {})
     return chosen
 
