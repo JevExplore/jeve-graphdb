@@ -3,6 +3,7 @@ from functools import cache
 from query_normalization.masking import TAGS, kind_of, people, read
 
 COUNTS = {2: "두 ", 3: "세 ", 4: "네 "}
+TERM_OBJECTS = {"tech": "기술을", "role": "역할을", "domain": "분야를"}
 
 
 @cache
@@ -81,6 +82,19 @@ def end_message(kind, text):
     return f"'{text}'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요."
 
 
+def term_questions(choices):
+    """Jev가 하나로 정하지 못한 표현마다 묻는 말. choices는 {종류: {표현: [(코드, 이름)]}}, 결과는 {종류: {표현: 질문}}.
+    후보는 Jev 확률 높은 순이고, 여러 개 고르면 "또는"이다."""
+    asked, n = {}, 0
+    for kind, texts in choices.items():
+        for text, found in texts.items():
+            n += 1
+            asked.setdefault(kind, {})[text] = {
+                "id": f"q{n}", "text": f"'{text}'에 맞는 {TERM_OBJECTS[kind]} 골라 주세요.", "multi": True,
+                "options": [*({"label": name, "codes": [code]} for code, name in found), {"label": "목록에 없어요", "codes": []}]}
+    return asked
+
+
 def picked(asked, answers):
     """{키: 고른 보기}. 답이 빠졌거나, 범위 밖 번호거나, 하나만 고르는 질문에 여러 개면 ValueError."""
     selected = {}
@@ -105,3 +119,14 @@ def apply_answers(names, asked, answers):
             return None, end_message(kind_of(tag), names[tag]["text"])
         names[tag] = {**names[tag], "chosen": chosen_codes(options)}
     return names, None
+
+
+def term_answers(asked, answers):
+    """고른 표현 코드 ({종류: {표현: 코드}}, None), "목록에 없어요"를 고르면 (None, 안내 문구)."""
+    flat = {(kind, text): q for kind, texts in asked.items() for text, q in texts.items()}
+    chosen = {}
+    for (kind, text), options in picked(flat, answers).items():
+        if any(not o["codes"] for o in options):
+            return None, end_message(kind, text)
+        chosen.setdefault(kind, {})[text] = chosen_codes(options)
+    return chosen, None

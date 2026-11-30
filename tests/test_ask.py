@@ -1,6 +1,6 @@
 import pytest
 
-from query_normalization.ask import apply_answers, include_all, name_questions
+from query_normalization.ask import apply_answers, include_all, name_questions, term_answers, term_questions
 from query_normalization.masking import mask, value_object
 
 
@@ -62,3 +62,13 @@ def test_invalid_answers(answers):
     _, names = mask("김민수님이랑 일한 사람")
     with pytest.raises(ValueError):
         apply_answers(names, name_questions(names), answers)
+
+
+def test_term_questions_and_answers():
+    asked = term_questions({"domain": {"금융": [("D0007", "제1금융"), ("D0008", "제2금융")]}, "role": {"설계": [("R0003", "AA")]}})
+    assert [q["text"] for texts in asked.values() for q in texts.values()] == [
+        "'금융'에 맞는 분야를 골라 주세요.", "'설계'에 맞는 역할을 골라 주세요."]
+    assert term_answers(asked, {"q1": [1, 0], "q2": [0]}) == ({"domain": {"금융": ["D0007", "D0008"]}, "role": {"설계": ["R0003"]}}, None)
+    assert term_answers(asked, {"q1": [2], "q2": [0]})[1].startswith("'금융'에 맞는 항목이")
+    with pytest.raises(ValueError):
+        term_answers(asked, {"q1": [0]})

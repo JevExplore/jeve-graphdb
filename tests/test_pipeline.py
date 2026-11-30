@@ -151,12 +151,61 @@ def test_jev_confirms(model, judge):
         {"text": "몽고", "codes": ["S0075"], "status": "confirmed", "method": "jev"}]
 
 
-def test_jev_unsure_ends(model, judge):
+UNSURE = {"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.7, "S0074 Redis": 0.2}}
+
+
+def test_jev_unsure_asks(model, judge):
+    (calls, outputs), (judged, answers) = model, judge
+    outputs.append(output(MONGO))
+    answers.append(UNSURE)
+    got = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    assert got["questions"] == [{"id": "q1", "text": "'몽고'에 맞는 기술을 골라 주세요.", "multi": True, "options": [
+        {"label": "MongoDB", "codes": ["S0075"]}, {"label": "Redis", "codes": ["S0074"]},
+        {"label": "목록에 없어요", "codes": []}]}]
+
+    with pytest.raises(ValueError):
+        pipeline.reply(got["session"], {"q1": [3]})
+    ready = pipeline.reply(got["session"], {"q1": [0, 1]})
+    assert ready["status"] == "ready" and ready["session"] == got["session"] and ready["notes"] == []
+    assert ready["result"]["blocks"][0]["tech"]["values"] == [
+        {"text": "몽고", "codes": ["S0074", "S0075"], "status": "confirmed", "method": "user"}]
+    assert len(calls) == 1 and len(judged) == 1
+
+    outputs.append(output(MONGO, mode="continue"))
+    again = pipeline.ask("그중에 몽고 오래 쓴 사람", previous_id=got["session"])
+    assert again["result"]["blocks"][0]["tech"]["values"][0]["codes"] == ["S0074", "S0075"] and len(judged) == 1
+
+
+def test_jev_unsure_none_answer_ends(model, judge):
     (_, outputs), (_, answers) = model, judge
     outputs.append(output(MONGO))
-    answers.append({"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.7}})
-    assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"] == (
-        "'몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")
+    answers.append(UNSURE)
+    got = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    assert pipeline.reply(got["session"], {"q1": [2]}) == {"status": "end", "message": (
+        "'몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")}
+    assert got["session"] not in pipeline.SESSIONS
+
+
+def test_jev_without_candidates_ends(model, judge):
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(MONGO))
+    answers.append({"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97, "S0075 MongoDB": 0.03}})
+    assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"].startswith("'몽고'에 맞는 항목이")
+
+
+def test_name_then_term_asks(model, judge):
+    (_, outputs), (_, answers) = model, judge
+    first = pipeline.ask("김민수님이랑 몽고 쓴 사람")
+    outputs.append(output({"type": "worked_with", "person": "[사람1]"},
+                          {"type": "has_skill", "tech": {"match": "all", "texts": ["몽고"]}}))
+    answers.append(UNSURE)
+    second = pipeline.reply(first["session"], {"q1": [1]})
+    assert second["status"] == "ask" and second["session"] == first["session"]
+    with pytest.raises(ValueError, match="아직 결과가"):
+        pipeline.ask("그중에 PL만", previous_id=first["session"])
+    ready = pipeline.reply(first["session"], {"q1": [0]})
+    assert ready["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": ["V0074"]}}
+    assert ready["result"]["blocks"][1]["tech"]["values"][0]["codes"] == ["S0075"]
 
 
 def test_jev_guard(model):
