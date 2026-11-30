@@ -26,6 +26,7 @@ CLIENT_TAILS = ("계열사", "계열", "그룹사", "그룹", "관계사", "자�
                 "에서", "에선", "에게서", "에게", "에겐", "엔", "한테서", "한테", "한텐", "으로", "이랑", "하고", "부터", "까지", "처럼", "보다", "이나", "이든지", "이든", "든지", "든",
                 "뿐", "은", "는", "이", "가", "을", "를", "에", "의", "와", "과", "도", "로", "랑", "만", "나")
 CODA_TAILS = {"이", "이랑", "이나", "이든", "이든지", "은", "을", "과", "으로"}
+END_TAILS = {"이", "가", "은", "는", "을", "를", "의", "나", "이나"}
 
 
 def lookup_key(text):
@@ -121,10 +122,12 @@ def bounded(text, start, end):
 
 def tail_start(text):
     """끝까지 조사나 "계열", "그룹" 같은 말로만 이어지는 부분이 시작하는 위치. 없으면 len(text).
-    받침이 있어야 붙는 조사("이", "은")는 받침 없는 글자 뒤에서 떼지 않는다 ("LG디스플레이"를 "LG디스플레"로 자르지 않게)."""
+    받침이 있어야 붙는 조사("이", "은")는 받침 없는 글자 뒤에서 떼지 않는다 ("LG디스플레이"를 "LG디스플레"로 자르지 않게).
+    뒤에 다른 조사가 붙지 않는 조사("가", "나")는 맨 끝에서만 뗀다 ("LG마그나에서"를 "LG마그"로 자르지 않게)."""
     valid, start = [False] * len(text) + [True], len(text)
     for i in range(len(text) - 1, -1, -1):
         valid[i] = any(text.startswith(tail, i) and valid[i + len(tail)]
+                       and (tail not in END_TAILS or i + len(tail) == len(text))
                        and not (i and tail in CODA_TAILS and (ord(text[i - 1]) - ord("가")) % 28 == 0)
                        for tail in CLIENT_TAILS)
         if valid[i]:
