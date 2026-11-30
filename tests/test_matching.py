@@ -4,6 +4,8 @@ from query_normalization.masking import mask, unmask
 from query_normalization.matching import match, resolve
 from scripts.eval_decompose import load_cases
 
+pytestmark = pytest.mark.needs_data
+
 
 @pytest.mark.parametrize("kind, text, expected", [
     ("tech", "Kafka", ("S0050", "name")),

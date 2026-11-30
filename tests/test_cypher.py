@@ -322,6 +322,7 @@ def run_cypher():
     return run.run_cypher
 
 
+@pytest.mark.needs_data  # tests/reference.py가 n_data를 읽는다
 @pytest.mark.parametrize("name", CASES)
 def test_same_as_reference(run_cypher, name):
     got = run_cypher(*build_cypher(CASES[name]))

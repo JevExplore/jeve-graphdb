@@ -6,6 +6,8 @@ from query_normalization.decompose import SYSTEM_PROMPT
 from query_normalization.masking import leaked_names, mask, name_index, read, unmask
 from scripts.eval_decompose import compare, hidden, load_cases, masked_request
 
+pytestmark = pytest.mark.needs_data
+
 CASES = load_cases()
 
 
