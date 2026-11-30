@@ -344,7 +344,8 @@ def test_same_as_reference(run_cypher, hire_dates_are_text, name):
 # ---------------------------------------------------------------- 날짜 규칙 (지금 데이터와 무관하게)
 #
 # 그래프 대신 값을 직접 넣어 Neo4j에서 계산하고, 같은 규칙의 Python 계산과 비교한다.
-# 종료일 없음 = 진행 중(오늘까지), 시작일 없음 = 기간을 모름.
+# 종료일 없음 = 진행 중(오늘까지), 시작일 없음 = 기간을 모름, 둘 다 없음(개월 수만) = 날짜 조건에 안 맞음.
+# 종료 예정일이 오늘 뒤면 기간 겹침은 예정일까지, 기간 합은 오늘까지.
 
 TODAY = date.today()
 D = date.fromisoformat
@@ -373,12 +374,15 @@ ROWS = {
     "종료일 없음 (진행 중)": {"start": D("2019-01-01"), "end": None},
     "시작일 없음": {"start": None, "end": D("2021-06-30")},
     "둘 다 없음": {"start": None, "end": None},
+    "종료 예정 (오늘 뒤)": {"start": TODAY - timedelta(days=100), "end": TODAY + timedelta(days=400)},
+    "아직 시작 안 함": {"start": TODAY + timedelta(days=10), "end": TODAY + timedelta(days=400)},
 }
 PERIODS = {
     "최근 3년": {"kind": "recent_years", "value": 3},
     "~부터": {"kind": "range", "from": "2022-01-01"},
     "~까지": {"kind": "range", "to": "2020-12-31"},
     "범위": {"kind": "range", "from": "2020-01-01", "to": "2020-12-31"},
+    "내년부터": {"kind": "range", "from": (TODAY + timedelta(days=200)).isoformat()},
 }
 
 
@@ -397,6 +401,20 @@ def test_ongoing_row_counts_until_today(run_cypher):
     got = run_cypher(f"WITH $row AS r RETURN {build.merged_days(f'[{build.SPAN}]')} AS days",
                      {"row": {"start": start, "end": None}})
     assert got[0]["days"] == 100
+
+
+def test_planned_row_counts_until_today(run_cypher):
+    """종료 예정일이 오늘 뒤여도 기간 합은 오늘까지만 센다."""
+    row = {"start": TODAY - timedelta(days=99), "end": TODAY + timedelta(days=300)}
+    got = run_cypher(f"WITH $row AS r RETURN {build.merged_days(f'[{build.SPAN}]')} AS days", {"row": row})
+    assert got[0]["days"] == 100 == reference.merged_days(reference.spans([row]))
+
+
+def test_not_started_row_left_out_of_total(run_cypher):
+    """아직 시작하지 않은 예정 이력은 기간 합에 넣지 않는다."""
+    row = {"start": TODAY + timedelta(days=10), "end": TODAY + timedelta(days=300)}
+    got = run_cypher(f"WITH $row AS r RETURN {build.STARTED} AS counted", {"row": row})
+    assert got[0]["counted"] is False and reference.spans([row]) == []
 
 
 @pytest.mark.parametrize("negate", [False, True])
