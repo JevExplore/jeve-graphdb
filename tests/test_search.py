@@ -7,7 +7,6 @@ from neo4j.exceptions import Neo4jError
 
 from cypher_conversion import search as search_module
 from cypher_conversion.search import block_answer, search
-from text2cypher.answer import MESSAGES
 from text2cypher.result import SHOW_ROWS
 
 SKT = {"match": "any", "values": [{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "name"}]}
@@ -100,15 +99,23 @@ def test_value_shapes(monkeypatch, shape, rows):
     assert got["status"] == "ok" and got["shape"] == {"type": shape, **fields} and got["rows"] == rows
 
 
-@pytest.mark.parametrize("shape, rows", [
-    ("find", []),
-    ("aggregate", [{"value": None, "people": 0}]),
+@pytest.mark.parametrize("shape, fields, columns", [
+    ("find", {}, ["person_id", "person_name"]),
+    ("top_n", {"by": "days", "n": 3}, ["person_id", "person_name", "value"]),
+    ("group_count", {"by": "role"}, ["group_id", "group_name", "count"]),
 ])
-def test_nobody_is_empty(monkeypatch, shape, rows):
-    fake_run(monkeypatch, rows)
-    fields = {"func": "avg", "field": "days"} if shape == "aggregate" else {}
+def test_nobody_is_empty_table(monkeypatch, shape, fields, columns):
+    """블록 결과 0명은 안내 문구가 아니라 빈 표다."""
+    fake_run(monkeypatch, [])
     got = block_answer(ready(shape, **fields))
-    assert got["status"] == "empty" and got["message"] == MESSAGES["empty"]
+    assert got["status"] == "ok" and got["rows"] == [] and got["total"] == 0 and got["columns"] == columns
+
+
+def test_aggregate_nobody_is_one_row(monkeypatch):
+    rows = [{"value": None, "people": 0}]
+    fake_run(monkeypatch, rows)
+    got = block_answer(ready("aggregate", func="avg", field="days"))
+    assert got["status"] == "ok" and got["rows"] == rows and got["total"] == 1
 
 
 def test_timeout_is_failure(monkeypatch):
