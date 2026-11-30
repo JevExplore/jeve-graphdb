@@ -3,6 +3,8 @@ import pytest
 from query_normalization.ask import apply_answers, include_all, name_questions
 from query_normalization.masking import mask, value_object
 
+pytestmark = pytest.mark.needs_data
+
 
 def test_same_name_question():
     _, names = mask("김민수님이랑 일한 사람")

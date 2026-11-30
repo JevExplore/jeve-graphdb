@@ -6,6 +6,8 @@ import pytest
 from query_normalization import jev, pipeline
 from query_normalization.masking import leaked_names
 
+pytestmark = pytest.mark.needs_data
+
 MONGO = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]},
          "tech": {"match": "all", "texts": ["몽고"]}}
 

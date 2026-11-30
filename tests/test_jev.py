@@ -2,6 +2,8 @@ import pytest
 
 from query_normalization import jev
 
+pytestmark = pytest.mark.needs_data
+
 
 def test_request():
     state, questions = jev.request("[고객사1] 금융 프로젝트에서 오라클 쓴 사람", [("domain", "금융"), ("tech", "오라클")])
