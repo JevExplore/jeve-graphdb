@@ -57,9 +57,13 @@ def has_any(list_expr):
 # 이력 기간에 빈 값이 올 수 있다.
 # - 종료일이 없으면 진행 중으로 보고 오늘까지 친다.
 # - 시작일이 없으면 기간을 알 수 없어 기간 합에서 빼고, 시작일이 필요한 비교("~까지")에서는 맞지 않는 것으로 본다.
+# - 날짜가 둘 다 없는 이력(개월 수만 있음)은 날짜 조건에도 맞지 않는 것으로 본다.
+# - 종료 예정일이 오늘 뒤인 이력은 기간 겹침에는 예정일을 쓰고, 기간 합은 오늘까지만 센다.
 END = "coalesce(r.end, date())"
-SPAN = f"[r.start, {END}]"
 HAS_START = "r.start IS NOT NULL"
+HAS_DATE = "(r.start IS NOT NULL OR r.end IS NOT NULL)"
+STARTED = f"{HAS_START} AND r.start <= date()"  # 기간 합에 넣을 줄. 아직 시작 안 한 예정 이력은 뺀다
+SPAN = f"[r.start, CASE WHEN {END} > date() THEN date() ELSE {END} END]"
 
 
 def months(years):
@@ -75,10 +79,10 @@ def ago(years, params):
 def period_conditions(period, params):
     """이력 선 r의 기간이 주어진 기간과 하루라도 겹치는지 (2026-11-16 결정)."""
     if period["kind"] == "recent_years":
-        return [f"{END} >= {ago(period['value'], params)}"]
+        return [HAS_DATE, f"{END} >= {ago(period['value'], params)}"]
     out = []
     if period.get("from"):
-        out.append(f"{END} >= date({params.add(period['from'])})")
+        out += [HAS_DATE, f"{END} >= date({params.add(period['from'])})"]
     if period.get("to"):
         out.append(f"r.start <= date({params.add(period['to'])})")
     return out
@@ -464,10 +468,10 @@ def measured_rows(query, params):
 
 
 def intervals_expr(in_house, pre):
-    """기간을 아는 이력 줄의 [시작일, 종료일] 목록. pre가 None이면 입사 전 이력은 넣지 않는다."""
-    out = f"COLLECT {{ MATCH {IN_HOUSE}{where([*in_house, HAS_START])} RETURN {SPAN} }}"
+    """기간을 아는 이력 줄의 [시작일, 오늘까지 자른 종료일] 목록. pre가 None이면 입사 전 이력은 넣지 않는다."""
+    out = f"COLLECT {{ MATCH {IN_HOUSE}{where([*in_house, STARTED])} RETURN {SPAN} }}"
     if pre is not None:
-        out += f" + COLLECT {{ MATCH {PRE_HIRE}{where([*pre, HAS_START])} RETURN {SPAN} }}"
+        out += f" + COLLECT {{ MATCH {PRE_HIRE}{where([*pre, STARTED])} RETURN {SPAN} }}"
     return out
 
 

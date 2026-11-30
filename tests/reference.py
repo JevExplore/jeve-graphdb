@@ -72,11 +72,14 @@ def end_of(row):
 
 
 def spans(rows):
-    """기간을 아는 줄(시작일 있음)의 (시작일, 종료일)."""
-    return [(r["start"], end_of(r)) for r in rows if r["start"]]
+    """기간 합에 넣을 줄(시작일이 오늘이나 그 전)의 (시작일, 오늘까지 자른 종료일)."""
+    today = date.today()
+    return [(r["start"], min(end_of(r), today)) for r in rows if r["start"] and r["start"] <= today]
 
 
 def period_ok(period, row):
+    if row["start"] is None and row["end"] is None and (period["kind"] == "recent_years" or period.get("from")):
+        return False  # 개월 수만 있는 이력은 날짜 조건에 맞지 않는다
     if period["kind"] == "recent_years":
         return end_of(row) >= years_ago(period["value"])
     return ((not period.get("from") or end_of(row) >= date.fromisoformat(period["from"]))
