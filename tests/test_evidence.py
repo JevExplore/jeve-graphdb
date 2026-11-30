@@ -107,15 +107,14 @@ def test_only_shown_people(run_cypher):
 
 def test_program_paths_only_fully_done(run_cypher):
     """사업 코드가 여럿이면 그 사람이 전 단계를 다 한 사업만 근거로 그린다."""
+    from cypher_conversion.run import driver
     programs = [r["id"] for r in run_cypher("MATCH (g:Program) RETURN g.id AS id ORDER BY id", {})]
     q = query(block("program_all_stages", program=v(*programs)))
-    got = graph(q, answer_ids(run_cypher, None, q))
-    project_of = {}
-    for e in got["edges"]:
-        if e["type"] == "IN_PROGRAM":
-            project_of.setdefault(e["target"], set()).add(e["source"])
-    drawn = {(e["source"], g) for e in got["edges"] if e["type"] == "PARTICIPATED_IN"
-             for g, ps in project_of.items() if e["target"] in ps}
+    cyphers, params = evidence_queries(q, answer_ids(run_cypher, None, q))
+    # 그래프로 합치기 전 경로 하나하나에서 (사람, 사업)을 읽는다. 합친 뒤에는 프로젝트를 같이 쓰는 사업끼리 섞일 수 있다
+    with driver().session(default_access_mode="READ") as session:
+        records = list(session.run(cyphers[0], params))
+    drawn = {(path.nodes[0]["id"], path.nodes[-1]["id"]) for record in records for path in record["paths"]}
     assert drawn
     undone = run_cypher("""UNWIND $pairs AS pair
         MATCH (stage:Project)-[:IN_PROGRAM]->(:Program {id: pair[1]})
