@@ -14,6 +14,7 @@
 
 NOT 블록("SKT는 안 해 본")은 없다는 게 근거라 그릴 선이 없어 뺀다.
 숫자로 답하는 질문(count, group_count, aggregate)은 그래프 없이 숫자만 넘긴다 (graph()가 None).
+경로는 화면에 넘기는 사람(앞 SHOW_ROWS명)만 찾는다.
 
 쿼리마다 경로 목록 한 칸(paths)을 돌려준다. graph()는 이 경로를 화면에 넘길 노드, 선 목록으로 바꾼다.
 
@@ -25,6 +26,7 @@ from neo4j import READ_ACCESS
 
 from cypher_conversion.build import Params, codes, in_house_conditions, pre_hire_conditions, skill_edge, tech_codes
 from cypher_conversion.run import driver
+from text2cypher.result import SHOW_ROWS
 
 TIMEOUT_SECONDS = 3
 NUMBER_SHAPES = {"count", "group_count", "aggregate"}
@@ -107,11 +109,12 @@ def graph(query, ids, today=None):
     """답인 사람(ids)과 근거 경로의 노드, 선. 같은 노드, 선은 한 번만 넣는다. 숫자로 답하는 질문이면 None."""
     if query["answer_shape"]["type"] in NUMBER_SHAPES:
         return None
+    ids = list(ids)[:SHOW_ROWS]
     cyphers, params = evidence_queries(query, ids, today)
     nodes, edges = {}, {}
     with driver().session(default_access_mode=READ_ACCESS) as session:
         with session.begin_transaction(timeout=TIMEOUT_SECONDS) as tx:
-            for record in tx.run("MATCH (p:Person) WHERE p.id IN $ids RETURN p", {"ids": list(ids)}):
+            for record in tx.run("MATCH (p:Person) WHERE p.id IN $ids RETURN p", {"ids": ids}):
                 nodes.setdefault(record["p"]["id"], node(record["p"]))
             for cypher in cyphers:
                 for record in tx.run(cypher, params):

@@ -5,6 +5,7 @@ from cypher_conversion.build import build_cypher
 from cypher_conversion.evidence import evidence_queries, graph
 from tests.test_cypher import CASES, any_of, block, part, query, v
 from text2cypher.guard import check_cypher
+from text2cypher.result import SHOW_ROWS
 
 SKT = "C0001"
 
@@ -93,3 +94,12 @@ def test_client_block_reaches_client(run_cypher):
 def test_person_only_block_gives_person_nodes(run_cypher):
     got = graph(query(block("person", person=v("V0001"))), ["V0001"])
     assert got == {"nodes": [got["nodes"][0]], "edges": []} and got["nodes"][0]["label"] == "Person"
+
+
+def test_only_shown_people(run_cypher):
+    """화면에 넘기는 100명까지만 그린다."""
+    everyone = [r["id"] for r in run_cypher("MATCH (p:Person) RETURN p.id AS id ORDER BY id", {})]
+    assert len(everyone) > SHOW_ROWS
+    got = graph(query(part(client=any_of(v(SKT)))), everyone)
+    people = {n["id"] for n in got["nodes"] if n["label"] == "Person"}
+    assert people == set(everyone[:SHOW_ROWS])
