@@ -57,20 +57,22 @@ def agent(monkeypatch):
     for key in server.REQUIRED:
         monkeypatch.setenv(key, os.environ.get(key) or "test")
     monkeypatch.setenv("ASK_USER", "0")
+    monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
     monkeypatch.setattr(server, "store", lambda: redis)
     monkeypatch.setattr(pipeline, "decompose", lambda *_: (copy.deepcopy(outputs.pop(0)), None))
     monkeypatch.setattr(server, "run", lambda result: rows)
     return redis, outputs, rows
 
 
-def call(endpoint, body):
+def call(endpoint, body, token=None):
     """(HTTP 상태, 본문)."""
-    got = endpoint(body)
+    got = endpoint(body, x_internal_token=token)
     return (got.status_code, json.loads(got.body)) if isinstance(got, JSONResponse) else (200, got)
 
 
-def question(text, previous=None, user="u1"):
-    return call(server.post_question, server.Question(question=text, previous_session_id=previous, user_id=user))
+def question(text, previous=None, user="u1", token=None):
+    body = server.Question(question=text, previous_session_id=previous, user_id=user)
+    return call(server.post_question, body, token)
 
 
 def answers(sid, picked, user="u1"):
@@ -161,6 +163,17 @@ def test_deadline(agent, monkeypatch):
     assert question("SKT 프로젝트 한 사람") == (502, {"error": "UPSTREAM_FAILED"})
     time.sleep(0.4)
     assert redis.data == {}
+
+
+def test_internal_token(agent, monkeypatch):
+    _, outputs, _ = agent
+    outputs.append(output(SKT))
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "secret")
+    unauthorized = (401, {"error": "UNAUTHORIZED"})
+    assert question("SKT 프로젝트 한 사람") == unauthorized
+    assert question("SKT 프로젝트 한 사람", token="wrong") == unauthorized
+    assert answers("없는-id", {"q1": [0]}) == unauthorized
+    assert question("SKT 프로젝트 한 사람", token="secret")[0] == 200
 
 
 def test_config_missing(agent, monkeypatch):

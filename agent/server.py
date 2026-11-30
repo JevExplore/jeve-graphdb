@@ -2,9 +2,11 @@
 
 세션은 Redis에 두고, 요청이 55초 안에 끝까지 성공했을 때만 저장한다. 실패하면 세션이 요청 전 그대로라 같은 요청으로 다시 하면 된다.
 notes, 되묻기 보기, rows에 실명이 들어가서 요청과 응답 본문은 로그에 남기지 않는다.
+INTERNAL_API_TOKEN이 있으면 Spring이 보낸 X-Internal-Token 헤더와 같을 때만 받는다 (비어 있으면 로컬이라 안 본다).
 
     uvicorn agent.server:app --port 8000
 """
+import hmac
 import json
 import logging
 import os
@@ -14,7 +16,7 @@ from functools import cache
 import openai
 import redis
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Header
 from fastapi.responses import JSONResponse
 from neo4j.exceptions import DriverError, Neo4jError
 from pydantic import BaseModel
@@ -28,7 +30,7 @@ from text2cypher.result import SHOW_ROWS
 
 DEADLINE_SECONDS = 55
 REQUIRED = ("DATA_DIR", "OPENAI_API_KEY", "JEV_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
-STATUS = {"INVALID_PREVIOUS": 400, "INVALID_ANSWER": 400, "SESSION_NOT_FOUND": 404,
+STATUS = {"INVALID_PREVIOUS": 400, "INVALID_ANSWER": 400, "UNAUTHORIZED": 401, "SESSION_NOT_FOUND": 404,
           "UPSTREAM_FAILED": 502, "CONFIG_MISSING": 500}
 # 외부 호출 실패와 시간 초과(TimeoutError는 OSError). Jev는 HTTP 오류를 RuntimeError로 올린다
 UPSTREAM = (openai.APIError, Neo4jError, DriverError, redis.RedisError, OSError, RuntimeError)
@@ -62,7 +64,7 @@ def health():
 
 
 @app.post("/search/questions")
-def post_question(body: Question):
+def post_question(body: Question, x_internal_token: str | None = Header(None)):
     def prepare():
         sessions = {}
         if previous := body.previous_session_id:
@@ -72,11 +74,11 @@ def post_question(body: Question):
             sessions[previous] = prior
         return lambda s: pipeline.ask(body.question, previous, s), sessions
 
-    return handle(prepare, body.user_id)
+    return handle(prepare, body.user_id, x_internal_token)
 
 
 @app.post("/search/answers")
-def post_answers(body: Answers):
+def post_answers(body: Answers, x_internal_token: str | None = Header(None)):
     def prepare():
         session = load(body.session_id, body.user_id)
         if not session or not session["asked"]:
@@ -90,11 +92,13 @@ def post_answers(body: Answers):
             sessions[previous] = prior
         return lambda s: pipeline.reply(body.session_id, body.answers, s), sessions
 
-    return handle(prepare, body.user_id)
+    return handle(prepare, body.user_id, x_internal_token)
 
 
-def handle(prepare, user_id):
+def handle(prepare, user_id, token):
     """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다."""
+    if not authorized(token):
+        return error("UNAUTHORIZED")
     if missing := [k for k in REQUIRED if not os.getenv(k)]:
         log.error("설정 없음: %s", ", ".join(missing))
         return error("CONFIG_MISSING")
@@ -113,6 +117,11 @@ def handle(prepare, user_id):
         log.warning("외부 호출 실패: %s", type(e).__name__)
         return error("UPSTREAM_FAILED")
     return body
+
+
+def authorized(token):
+    expected = os.getenv("INTERNAL_API_TOKEN")
+    return not expected or hmac.compare_digest((token or "").encode(), expected.encode())
 
 
 def shown(got, sessions):
