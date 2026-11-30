@@ -222,7 +222,7 @@ def test_group_keys_from_pre_hire_never_null():
 def test_years_and_count_built_once():
     cypher, params = build_cypher(query(part(client=any_of(v(SKT)), min_count=2, min_years=1, max_years=5)))
     assert cypher.count("reduce(n = 0") == 1
-    assert len(params) == 5  # SKT(사내), SKT(입사 전), min_count, min_years, max_years. 입사 전 조건은 한 번만
+    assert len(params) == 6  # SKT(사내), SKT(입사 전), min_count, min_years, max_years, today. 입사 전 조건은 한 번만
 
 
 SKT_ANY = any_of(v(SKT))
@@ -328,13 +328,16 @@ def hire_dates_are_text(run_cypher):
     return run_cypher("MATCH (p:Person) WHERE p.ax_start_year IS :: STRING RETURN count(p) > 0 AS text", {})[0]["text"]
 
 
+AS_OF = "2026-12-01"  # n_data 기준일. 실행하는 날과 상관없이 같은 결과가 나오게 고정한다
+
+
 @pytest.mark.needs_data  # tests/reference.py가 n_data를 읽는다
 @pytest.mark.parametrize("name", CASES)
 def test_same_as_reference(run_cypher, hire_dates_are_text, name):
     if hire_dates_are_text and any(b["type"] == "hire_period" for b in CASES[name]["blocks"]):
         pytest.skip("그래프의 입사일이 문자열이라 건너뜀 (#31 재적재 때 날짜로 수정)")
-    got = run_cypher(*build_cypher(CASES[name]))
-    expected = reference.answer(CASES[name])
+    got = run_cypher(*build_cypher(CASES[name], today=AS_OF))
+    expected = reference.answer(CASES[name], today=AS_OF)
     if CASES[name]["answer_shape"]["type"] == "aggregate":  # 평균은 소수 계산 순서에 따라 끝자리가 다를 수 있다
         assert len(got) == 1 and got[0] == pytest.approx(expected[0])
     else:
@@ -348,6 +351,7 @@ def test_same_as_reference(run_cypher, hire_dates_are_text, name):
 # 종료 예정일이 오늘 뒤면 기간 겹침은 예정일까지, 기간 합은 오늘까지.
 
 TODAY = date.today()
+NOW = {"today": TODAY.isoformat()}  # build의 $today
 D = date.fromisoformat
 
 INTERVALS = {
@@ -392,28 +396,28 @@ def test_period_rule_with_missing_dates(run_cypher, row, period):
     params = build.Params()
     conditions = build.period_conditions(PERIODS[period], params)
     got = run_cypher(f"WITH $row AS r RETURN coalesce({' AND '.join(conditions)}, false) AS ok",
-                     {**params.values, "row": ROWS[row]})
+                     {**params.values, **NOW, "row": ROWS[row]})
     assert got[0]["ok"] == reference.period_ok(PERIODS[period], ROWS[row])
 
 
 def test_ongoing_row_counts_until_today(run_cypher):
     start = TODAY - timedelta(days=99)
     got = run_cypher(f"WITH $row AS r RETURN {build.merged_days(f'[{build.SPAN}]')} AS days",
-                     {"row": {"start": start, "end": None}})
+                     {**NOW, "row": {"start": start, "end": None}})
     assert got[0]["days"] == 100
 
 
 def test_planned_row_counts_until_today(run_cypher):
     """종료 예정일이 오늘 뒤여도 기간 합은 오늘까지만 센다."""
     row = {"start": TODAY - timedelta(days=99), "end": TODAY + timedelta(days=300)}
-    got = run_cypher(f"WITH $row AS r RETURN {build.merged_days(f'[{build.SPAN}]')} AS days", {"row": row})
+    got = run_cypher(f"WITH $row AS r RETURN {build.merged_days(f'[{build.SPAN}]')} AS days", {**NOW, "row": row})
     assert got[0]["days"] == 100 == reference.merged_days(reference.spans([row]))
 
 
 def test_not_started_row_left_out_of_total(run_cypher):
     """아직 시작하지 않은 예정 이력은 기간 합에 넣지 않는다."""
     row = {"start": TODAY + timedelta(days=10), "end": TODAY + timedelta(days=300)}
-    got = run_cypher(f"WITH $row AS r RETURN {build.STARTED} AS counted", {"row": row})
+    got = run_cypher(f"WITH $row AS r RETURN {build.STARTED} AS counted", {**NOW, "row": row})
     assert got[0]["counted"] is False and reference.spans([row]) == []
 
 
@@ -424,7 +428,7 @@ def test_unknown_hire_date(run_cypher, negate):
     params = build.Params()
     condition = build.block_condition(b, params)
     got = run_cypher(f"WITH {{ax_start_year: null, start_year: null}} AS p RETURN coalesce({condition}, false) AS ok",
-                     params.values)
+                     {**params.values, **NOW})
     assert got[0]["ok"] == negate
 
 
@@ -432,7 +436,7 @@ def test_unknown_hire_date(run_cypher, negate):
 def test_years_ago_rule(run_cypher, years):
     """N년 전: 달력 기준, 소수 연수는 개월로 (1.5년 = 18개월)."""
     params = build.Params()
-    got = run_cypher(f"RETURN {build.ago(years, params)} AS day", params.values)
+    got = run_cypher(f"RETURN {build.ago(years, params)} AS day", {**params.values, **NOW})
     assert got[0]["day"].to_native() == reference.years_ago(years)
 
 

@@ -33,6 +33,6 @@ def run_cypher(cypher, params):
         return session.execute_read(read)
 
 
-def run(query):
-    """조건 블록 결과 → 실행 결과 행 목록."""
-    return run_cypher(*build_cypher(query))
+def run(query, today=None):
+    """조건 블록 결과 → 실행 결과 행 목록. today는 오늘로 볼 날짜 (없으면 실제 오늘)."""
+    return run_cypher(*build_cypher(query, today))

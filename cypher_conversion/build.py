@@ -8,6 +8,7 @@
     RETURN ...
 
 블록 하나는 사람 p에 대한 조건식 하나가 된다. 값은 문장에 넣지 않고 모두 $파라미터로 넘긴다.
+오늘 날짜는 $today로 받는다. 정답을 만든 기준일(n_data 2026-12-01)로 고정해 비교할 수 있게 하기 위해서다.
 """
 import math
 import re
@@ -59,11 +60,12 @@ def has_any(list_expr):
 # - 시작일이 없으면 기간을 알 수 없어 기간 합에서 빼고, 시작일이 필요한 비교("~까지")에서는 맞지 않는 것으로 본다.
 # - 날짜가 둘 다 없는 이력(개월 수만 있음)은 날짜 조건에도 맞지 않는 것으로 본다.
 # - 종료 예정일이 오늘 뒤인 이력은 기간 겹침에는 예정일을 쓰고, 기간 합은 오늘까지만 센다.
-END = "coalesce(r.end, date())"
+TODAY = "date($today)"
+END = f"coalesce(r.end, {TODAY})"
 HAS_START = "r.start IS NOT NULL"
 HAS_DATE = "(r.start IS NOT NULL OR r.end IS NOT NULL)"
-STARTED = f"{HAS_START} AND r.start <= date()"  # 기간 합에 넣을 줄. 아직 시작 안 한 예정 이력은 뺀다
-SPAN = f"[r.start, CASE WHEN {END} > date() THEN date() ELSE {END} END]"
+STARTED = f"{HAS_START} AND r.start <= {TODAY}"  # 기간 합에 넣을 줄. 아직 시작 안 한 예정 이력은 뺀다
+SPAN = f"[r.start, CASE WHEN {END} > {TODAY} THEN {TODAY} ELSE {END} END]"
 
 
 def months(years):
@@ -73,7 +75,7 @@ def months(years):
 
 def ago(years, params):
     """오늘에서 N년 전 (달력 기준, 소수 연수는 개월로)."""
-    return f"date() - duration({{months: {params.add(months(years))}}})"
+    return f"{TODAY} - duration({{months: {params.add(months(years))}}})"
 
 
 def period_conditions(period, params):
@@ -580,8 +582,10 @@ SHAPES = {
 }
 
 
-def build_cypher(query):
+def build_cypher(query, today=None):
     """조건 블록 결과 → (cypher, params). fallback이 있는 질문은 Text2Cypher 몫이라 받지 않는다.
+
+    today는 오늘로 볼 날짜('YYYY-MM-DD' 또는 date). 없으면 실제 오늘. 쿼리에 날짜 계산이 있을 때만 넘긴다.
 
     모양이 잘못된 입력은 실행 전에 모두 ValueError로 멈춘다 (호출부는 ValueError 하나만 잡으면 된다).
     """
@@ -593,4 +597,7 @@ def build_cypher(query):
     if conditions:
         lines.append("WHERE " + "\n  AND ".join(conditions))
     lines += SHAPES[shape](query, params)
-    return "\n".join(lines), params.values
+    cypher = "\n".join(lines)
+    if "$today" in cypher:
+        params.values["today"] = str(today or date.today())
+    return cypher, params.values
