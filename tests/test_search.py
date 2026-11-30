@@ -63,10 +63,17 @@ def test_fallback_goes_to_text2cypher(monkeypatch):
 def test_find_shape(monkeypatch):
     fake_run(monkeypatch, people(3))
     got = block_answer(ready())
-    assert got["shape"] == {"type": "table", "kind": "person"}
+    assert got["shape"] == {"type": "find"}
     assert got["columns"] == ["person_id", "person_name"]
     assert got["total"] == 3 and len(got["rows"]) == 3
     assert got["cypher"].startswith("MATCH (p:Person)")
+
+
+def test_top_n_keeps_by(monkeypatch):
+    """프론트가 value가 일수인지 프로젝트 수인지 알 수 있게 answer_shape를 그대로 넘긴다."""
+    fake_run(monkeypatch, [{"person_id": "V0001", "person_name": "a", "value": 900}])
+    got = block_answer(ready("top_n", by="days", n=3))
+    assert got["shape"] == {"type": "top_n", "by": "days", "n": 3}
 
 
 def test_rows_cut_but_total_kept(monkeypatch):
@@ -78,6 +85,7 @@ def test_rows_cut_but_total_kept(monkeypatch):
 def test_group_count_kind(monkeypatch):
     fake_run(monkeypatch, [{"group_id": "S0036", "group_name": "Java", "count": 4}])
     got = block_answer(ready("group_count", by="tech"))
+    assert got["shape"] == {"type": "group_count", "by": "tech"}
     assert got["columns"] == ["group_id", "group_name", "count"]
 
 
@@ -89,7 +97,7 @@ def test_value_shapes(monkeypatch, shape, rows):
     fake_run(monkeypatch, rows)
     fields = {"func": "avg", "field": "days"} if shape == "aggregate" else {}
     got = block_answer(ready(shape, **fields))
-    assert got["status"] == "ok" and got["shape"] == {"type": "value"} and got["rows"] == rows
+    assert got["status"] == "ok" and got["shape"] == {"type": shape, **fields} and got["rows"] == rows
 
 
 @pytest.mark.parametrize("shape, rows", [

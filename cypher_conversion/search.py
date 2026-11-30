@@ -3,9 +3,13 @@
 fallback이 없으면 블록 변환(build_cypher), 있으면 Text2Cypher로 보낸다. 실행해 보고 넘기는 게 아니라 fallback 칸으로 미리 갈린다.
 블록 변환 결과가 0명이어도 Text2Cypher로 넘기지 않는다.
 
-결과 모양은 둘 다 Text2Cypher(text2cypher/answer.py)와 같다.
+결과는 둘 다 같은 칸을 쓴다.
 
     {"status": "ok", "shape", "columns", "rows", "total", "cypher"}
+
+shape는 경로마다 다르다 (프론트 안내 기준).
+- 블록 변환: ready의 answer_shape 그대로 ({"type": "top_n", "by": "days", "n": 3} 등). top_n의 by, aggregate의 func를 프론트가 쓴다
+- Text2Cypher: {"type": "table", "kind": ...} 또는 {"type": "value"}
 
     {"status": "empty" | "failed", "reason", "message", "cypher", "detail"}
 
@@ -17,9 +21,6 @@ from cypher_conversion.build import build_cypher
 from cypher_conversion.run import run_cypher
 from text2cypher import answer as text2cypher
 from text2cypher.result import SHOW_ROWS
-
-# 답 노드 없이 값 한 줄로 끝나는 모양
-VALUE_SHAPES = {"count", "aggregate"}
 
 
 def block_answer(ready):
@@ -40,12 +41,7 @@ def block_answer(ready):
     # count 0은 정상 답이다. aggregate는 맞는 사람이 없으면 value가 null인 한 줄이 나온다
     if not rows or (shape_type == "aggregate" and rows[0]["people"] == 0):
         return text2cypher.failed("empty", cypher)
-    columns = list(rows[0])
-    if shape_type in VALUE_SHAPES:
-        shape = {"type": "value"}
-    else:
-        shape = {"type": "table", "kind": columns[0].removesuffix("_id")}
-    return {"status": "ok", "shape": shape, "columns": columns, "rows": rows[:SHOW_ROWS],
+    return {"status": "ok", "shape": ready["answer_shape"], "columns": list(rows[0]), "rows": rows[:SHOW_ROWS],
             "total": len(rows), "cypher": cypher}
 
 
