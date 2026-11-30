@@ -10,6 +10,13 @@ from cypher_conversion.build import DAYS_PER_YEAR
 from query_normalization.masking import data_dir, read
 
 
+TODAY = None  # answer(today=...)로 정한다. 없으면 실제 오늘
+
+
+def today():
+    return TODAY or date.today()
+
+
 def to_date(text):
     if not text:
         return None
@@ -58,23 +65,23 @@ def list_ok(field, have):
 
 def years_ago(n):
     """오늘에서 N년 전. 소수 연수는 개월로 반올림하고, 없는 날(2월 29일, 31일)은 그 달 마지막 날 (Neo4j duration과 같게)."""
-    today = date.today()
-    total = today.year * 12 + today.month - 1 - round(n * 12)
+    day = today()
+    total = day.year * 12 + day.month - 1 - round(n * 12)
     year, month = divmod(total, 12)
     month += 1
     last = (date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)).day
-    return date(year, month, min(today.day, last))
+    return date(year, month, min(day.day, last))
 
 
 def end_of(row):
     """종료일이 없으면 진행 중으로 보고 오늘."""
-    return row["end"] or date.today()
+    return row["end"] or today()
 
 
 def spans(rows):
     """기간 합에 넣을 줄(시작일이 오늘이나 그 전)의 (시작일, 오늘까지 자른 종료일)."""
-    today = date.today()
-    return [(r["start"], min(end_of(r), today)) for r in rows if r["start"] and r["start"] <= today]
+    day = today()
+    return [(r["start"], min(end_of(r), day)) for r in rows if r["start"] and r["start"] <= day]
 
 
 def period_ok(period, row):
@@ -167,9 +174,13 @@ def has_skill(block, person):
     return list_ok(block["tech"], lambda g: any(ok(t) for t in held & g))
 
 
-@cache
 def coworkers():
-    """같은 사내 프로젝트에서 기간이 하루라도 겹친 쌍 → 함께한 프로젝트 집합."""
+    return coworkers_on(today())
+
+
+@cache
+def coworkers_on(day):
+    """같은 사내 프로젝트에서 기간이 하루라도 겹친 쌍 → 함께한 프로젝트 집합 (day를 오늘로 봄)."""
     _, rows = data()
     by_project = {}
     for r in rows:
@@ -308,7 +319,17 @@ def group_count(query, found):
     return sorted(out, key=lambda x: (-x["count"], x["group_id"]))
 
 
-def answer(query):
+def answer(query, today=None):
+    """today는 오늘로 볼 날짜 ('YYYY-MM-DD'). 없으면 실제 오늘. 끝나면 다시 실제 오늘로 돌린다."""
+    global TODAY
+    TODAY = date.fromisoformat(today) if today else None
+    try:
+        return answer_today(query)
+    finally:
+        TODAY = None
+
+
+def answer_today(query):
     people, _ = data()
     found = sorted(p for p in people if all(matches(b, p) for b in query["blocks"]))
     shape = query["answer_shape"]
