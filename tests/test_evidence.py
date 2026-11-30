@@ -67,8 +67,8 @@ def test_queries_run_for_answers(run_cypher, name):
         run_cypher(cypher, params)
 
 
-def answer_ids(run_cypher, name):
-    return [r["id"] for r in run_cypher(*build_cypher(CASES[name]))][:100]
+def answer_ids(run_cypher, name, q=None):
+    return [r["id"] for r in run_cypher(*build_cypher(q or CASES[name]))][:100]
 
 
 @pytest.mark.parametrize("name", ["고객사", "보유 기술 둘 다 중 이상", "함께 일함", "사업 전 단계 (프로젝트 3개)", "입사 전 고객사"])
@@ -103,3 +103,22 @@ def test_only_shown_people(run_cypher):
     got = graph(query(part(client=any_of(v(SKT)))), everyone)
     people = {n["id"] for n in got["nodes"] if n["label"] == "Person"}
     assert people == set(everyone[:SHOW_ROWS])
+
+
+def test_program_paths_only_fully_done(run_cypher):
+    """사업 코드가 여럿이면 그 사람이 전 단계를 다 한 사업만 근거로 그린다."""
+    programs = [r["id"] for r in run_cypher("MATCH (g:Program) RETURN g.id AS id ORDER BY id", {})]
+    q = query(block("program_all_stages", program=v(*programs)))
+    got = graph(q, answer_ids(run_cypher, None, q))
+    project_of = {}
+    for e in got["edges"]:
+        if e["type"] == "IN_PROGRAM":
+            project_of.setdefault(e["target"], set()).add(e["source"])
+    drawn = {(e["source"], g) for e in got["edges"] if e["type"] == "PARTICIPATED_IN"
+             for g, ps in project_of.items() if e["target"] in ps}
+    assert drawn
+    undone = run_cypher("""UNWIND $pairs AS pair
+        MATCH (stage:Project)-[:IN_PROGRAM]->(:Program {id: pair[1]})
+        WHERE NOT (:Person {id: pair[0]})-[:PARTICIPATED_IN]->(stage)
+        RETURN count(*) AS n""", {"pairs": [list(x) for x in drawn]})
+    assert undone[0]["n"] == 0
