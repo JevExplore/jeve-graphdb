@@ -21,6 +21,9 @@ GROUP_PREFIX = re.compile(r"[A-Za-z]{2,}(?![A-Za-z0-9])")
 HONORIFIC = re.compile(r"\s?[님씨]")
 HONORED_TAG = re.compile(rf"(\[{TAGS['person']}\d+\]){HONORIFIC.pattern}")
 UNKNOWN_NAME = re.compile(r"(?<![가-힣])[가-힣]{3}(?=\s?[님씨])")
+CLIENT_TAIL = ("(?:계열사|계열|그룹|프로젝트|사업|고객사|주식회사|유한회사|관련|쪽|측|건|에서|에선|에게|으로|이랑|하고|부터|까지|"
+               "처럼|보다|이나|은|는|이|가|을|를|에|의|와|과|도|로|랑|만|나)*")
+GLUED_CLIENT = re.compile(rf"(.+?){CLIENT_TAIL}")
 
 
 def lookup_key(text):
@@ -123,7 +126,9 @@ def find_names(text):
     """긴 이름부터, 겹치지 않게 (시작, 끝, 종류, {코드: 방법}).
     성을 뺀 이름과 명단에 없는 세 글자 이름(코드 없음)은 뒤에 "님", "씨"가 붙을 때만 사람으로 본다.
     성을 뺀 이름 앞에 한글이 붙어 있으면 그 한글까지 명단에 없는 이름으로 본다 ("봉광호님"을 최광호, 이광호로 잡지 않게).
-    길이와 종류가 같으면 명단에 있는 이름을 먼저 고른다 ("이서연님"을 명단 밖 이름으로 잡지 않게)."""
+    길이와 종류가 같으면 명단에 있는 이름을 먼저 고른다 ("이서연님"을 명단 밖 이름으로 잡지 않게).
+    고객사 바로 뒤에 조사나 "계열", "그룹" 같은 말이 아닌 한글이 붙으면 거기까지 목록에 없는 고객사로 본다
+    ("LG전자"를 LG유플러스, LG화학으로 잡지 않게)."""
     flat, origin = "", []
     for i, char in enumerate(text):
         piece = lookup_key(char)
@@ -150,7 +155,16 @@ def find_names(text):
     for span in sorted(found, key=lambda s: (s[0] - s[1], PRIORITY.index(s[2]), not s[3])):
         if all(span[1] <= c[0] or c[1] <= span[0] for c in chosen):
             chosen.append(span)
-    return sorted(chosen)
+    chosen.sort()
+    for i, (start, end, kind, _) in enumerate(chosen):
+        if kind != "client":
+            continue
+        limit, stop = chosen[i + 1][0] if i + 1 < len(chosen) else len(text), end
+        while stop < limit and "가" <= text[stop] <= "힣":
+            stop += 1
+        if (glued := text[end:stop]) and not re.fullmatch(CLIENT_TAIL, glued):
+            chosen[i] = (start, end + len(GLUED_CLIENT.fullmatch(glued)[1]), kind, {})
+    return chosen
 
 
 def mask(question, names=None):

@@ -27,6 +27,11 @@ def test_program_aliases():
     ("SK 텔레콤이랑 SKT", "[고객사1]이랑 [고객사1]", {"[고객사1]": ("SK 텔레콤", ["C0001"])}),
     ("LG 프로젝트 해본 사람", "[고객사1] 프로젝트 해본 사람", {"[고객사1]": ("LG", ["C0006", "C0018"])}),
     ("SK(주) 프로젝트", "[고객사1] 프로젝트", {"[고객사1]": ("SK(주)", ["C0019"])}),
+    ("LG전자에서 일한 사람", "[고객사1]에서 일한 사람", {"[고객사1]": ("LG전자", [])}),
+    ("SK에코플랜트랑 KT", "[고객사1]랑 [고객사2]", {"[고객사1]": ("SK에코플랜트", []), "[고객사2]": ("KT", ["C0004"])}),
+    ("LG계열이랑 SKT프로젝트", "[고객사1]계열이랑 [고객사2]프로젝트",
+     {"[고객사1]": ("LG", ["C0006", "C0018"]), "[고객사2]": ("SKT", ["C0001"])}),
+    ("SK하이닉스랑 일한 PM", "[고객사1]랑 일한 PM", {"[고객사1]": ("SK하이닉스", ["C0007"])}),
     ("SOFA 끝나고 KEPLA", "[사업1] 끝나고 [사업2]", {"[사업1]": ("SOFA", ["B0011"]), "[사업2]": ("KEPLA", ["B0012"])}),
     ("김민수 님이랑 일한 사람", "[사람1] 님이랑 일한 사람", {"[사람1]": ("김민수", ["V0067", "V0074"])}),
     ("한국HP에서 HP-UX 써본 사람", "[고객사1]에서 HP-UX 써본 사람", {"[고객사1]": ("한국HP", ["C0016"])}),
@@ -114,7 +119,7 @@ def test_unmask_keeps_glued_person_masked():
 
 
 def test_unmask_restores_placeholder_inside_text():
-    masked, names = mask("입사 전에 LG전자 일 해 본 사람")
-    result = {"blocks": [{"type": "pre_hire", "negate": False, "client": {"match": "any", "texts": ["[고객사1]전자"]}}]}
-    assert masked == "입사 전에 [고객사1]전자 일 해 본 사람"
-    assert unmask(result, names)["blocks"][0]["client"] == {"match": "any", "texts": ["LG전자"]}
+    masked, names = mask("입사 전에 KT-DS 일 해 본 사람")
+    result = {"blocks": [{"type": "pre_hire", "negate": False, "client": {"match": "any", "texts": ["[고객사1]-DS"]}}]}
+    assert masked == "입사 전에 [고객사1]-DS 일 해 본 사람"
+    assert unmask(result, names)["blocks"][0]["client"] == {"match": "any", "texts": ["KT-DS"]}

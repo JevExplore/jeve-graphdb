@@ -295,6 +295,13 @@ def test_unknown_name_ends_before_decompose(model, quiet, name):
     assert calls == [] and set(pipeline.SESSIONS) == before
 
 
+def test_unknown_client_ends_before_decompose(model, quiet):
+    calls, _ = model
+    got = pipeline.ask("KT스카이라이프에서 일한 사람")
+    assert got == {"status": "end", "message": "고객사 목록에서 'KT스카이라이프'에 맞는 회사를 찾지 못해 검색할 수 없어요."}
+    assert calls == []
+
+
 def test_given_name_asks(model):
     got = pipeline.ask("광호님이랑 일한 사람")
     (question,) = got["questions"]

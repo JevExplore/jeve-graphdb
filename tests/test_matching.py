@@ -30,14 +30,14 @@ def test_eval_terms_resolved():
 
 
 def test_match_after_unmask():
-    _, names = mask("SKT랑 LG전자에서 k8s, 몽고 써본 PM")
+    _, names = mask("SKT랑 KT-DS에서 k8s, 몽고 써본 PM")
     result = {"blocks": [{"type": "participation", "negate": False,
-                          "client": {"match": "any", "texts": ["[고객사1]", "[고객사2]전자"]},
+                          "client": {"match": "any", "texts": ["[고객사1]", "[고객사2]-DS"]},
                           "tech": {"match": "all", "texts": ["k8s", "몽고"]},
                           "role": {"match": "any", "texts": ["PM"]}}]}
     block = match(unmask(result, names))["blocks"][0]
     assert [(v["text"], v["codes"], v["status"]) for v in block["client"]["values"]] == [
-        ("[고객사1]", ["C0001"], "confirmed"), ("LG전자", [], "ask_user")]
+        ("[고객사1]", ["C0001"], "confirmed"), ("KT-DS", [], "ask_user")]
     assert [(v["text"], v["codes"], v["status"]) for v in block["tech"]["values"]] == [
         ("k8s", ["S0116"], "confirmed"), ("몽고", [], "pending")]
     assert block["role"] == {"match": "any", "values": [

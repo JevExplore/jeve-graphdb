@@ -60,8 +60,8 @@ def reply(sid, answers):
 
 def proceed(sid):
     session, asking_user = SESSIONS[sid], asking()
-    if unknown := next((name["text"] for name in session["names"].values() if not name["codes"]), None):
-        return end(sid, end_message("person", unknown))
+    if unknown := next((tag for tag, name in session["names"].items() if not name["codes"]), None):
+        return end(sid, end_message(kind_of(unknown), session["names"][unknown]["text"]))
     notes = given_name_notes(session["names"], session["masked"])
     if not asking_user:
         session["names"], included = include_all(session["names"])
