@@ -81,16 +81,27 @@ def end_message(kind, text):
     return f"'{text}'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요."
 
 
+def picked(asked, answers):
+    """{키: 고른 보기}. 답이 빠졌거나, 범위 밖 번호거나, 하나만 고르는 질문에 여러 개면 ValueError."""
+    selected = {}
+    for key, question in asked.items():
+        numbers = answers.get(question["id"], [])
+        valid = numbers and (question["multi"] or len(numbers) == 1)
+        if not valid or not all(0 <= i < len(question["options"]) for i in numbers):
+            raise ValueError(f"{question['id']}의 답이 잘못됐다: {numbers}")
+        selected[key] = [question["options"][i] for i in numbers]
+    return selected
+
+
+def chosen_codes(options):
+    return sorted({c for o in options for c in o["codes"]})
+
+
 def apply_answers(names, asked, answers):
     """고른 보기의 코드를 chosen에 담는다. (names, None), "없음"을 고르면 (None, 안내 문구)."""
     names = dict(names)
-    for tag, question in asked.items():
-        picked = answers.get(question["id"], [])
-        valid = picked and (question["multi"] or len(picked) == 1)
-        if not valid or not all(0 <= i < len(question["options"]) for i in picked):
-            raise ValueError(f"{question['id']}의 답이 잘못됐다: {picked}")
-        selected = [question["options"][i] for i in picked]
-        if any(not o["codes"] for o in selected):
+    for tag, options in picked(asked, answers).items():
+        if any(not o["codes"] for o in options):
             return None, end_message(kind_of(tag), names[tag]["text"])
-        names[tag] = {**names[tag], "chosen": sorted({c for o in selected for c in o["codes"]})}
+        names[tag] = {**names[tag], "chosen": chosen_codes(options)}
     return names, None
