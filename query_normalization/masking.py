@@ -93,6 +93,7 @@ def name_index():
     clients += [(e["id"], a, "dictionary") for e in read("nor_dict/client.json")["entries"] for a in e["aliases"]]
     for code, name, method in clients:
         add("client", code, [name], method, client_key)
+        add("client", code, [name], method)
     for code, name, _ in clients:
         if name and (m := GROUP_PREFIX.match(name)) and len(m[0]) < len(name) and lookup_key(m[0]) not in terms:
             add("client", code, [m[0]], "prefix")
