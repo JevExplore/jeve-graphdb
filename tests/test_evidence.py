@@ -2,7 +2,7 @@
 import pytest
 
 from cypher_conversion.build import build_cypher
-from cypher_conversion.evidence import evidence_queries
+from cypher_conversion.evidence import evidence_queries, graph
 from tests.test_cypher import CASES, any_of, block, part, query, v
 from text2cypher.guard import check_cypher
 
@@ -48,7 +48,36 @@ def run_cypher():
 
 @pytest.mark.parametrize("name", [n for n in CASES if CASES[n]["answer_shape"]["type"] in ("find", "top_n")])
 def test_queries_run_for_answers(run_cypher, name):
-    ids = [r["id"] for r in run_cypher(*build_cypher(CASES[name]))][:100]
+    ids = answer_ids(run_cypher, name)
     cyphers, params = evidence_queries(CASES[name], ids)
     for cypher in cyphers:
         run_cypher(cypher, params)
+
+
+def answer_ids(run_cypher, name):
+    return [r["id"] for r in run_cypher(*build_cypher(CASES[name]))][:100]
+
+
+@pytest.mark.parametrize("name", ["고객사", "보유 기술 둘 다 중 이상", "함께 일함", "사업 전 단계 (프로젝트 3개)", "입사 전 고객사"])
+def test_graph_nodes_and_edges(run_cypher, name):
+    ids = answer_ids(run_cypher, name)
+    got = graph(CASES[name], ids)
+    by_id = {n["id"]: n for n in got["nodes"]}
+    assert set(ids) <= set(by_id)  # 답인 사람은 모두 노드에 있다
+    assert all(e["source"] in by_id and e["target"] in by_id for e in got["edges"])
+    assert len({(e["source"], e["target"], e["type"]) for e in got["edges"]}) == len(got["edges"])
+
+
+def test_client_block_reaches_client(run_cypher):
+    """SKT 참여 블록이면 참여 선은 SKT 프로젝트로만 가고, 답인 사람 모두 SKT 고객사까지 이어진다."""
+    ids = answer_ids(run_cypher, "고객사")
+    got = graph(CASES["고객사"], ids)
+    skt_projects = {e["source"] for e in got["edges"] if e["type"] == "FOR_CLIENT" and e["target"] == SKT}
+    joined = [e for e in got["edges"] if e["type"] == "PARTICIPATED_IN"]
+    assert all(e["target"] in skt_projects for e in joined)
+    assert {e["source"] for e in joined} == set(ids)
+
+
+def test_person_only_block_gives_person_nodes(run_cypher):
+    got = graph(query(block("person", person=v("V0001"))), ["V0001"])
+    assert got == {"nodes": [got["nodes"][0]], "edges": []} and got["nodes"][0]["label"] == "Person"
