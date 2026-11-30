@@ -76,9 +76,9 @@ def test_rows_cut_but_total_kept(monkeypatch):
 
 
 def test_group_count_kind(monkeypatch):
-    fake_run(monkeypatch, [{"skill_id": "S0036", "skill_name": "Java", "count": 4}])
+    fake_run(monkeypatch, [{"group_id": "S0036", "group_name": "Java", "count": 4}])
     got = block_answer(ready("group_count", by="tech"))
-    assert got["shape"] == {"type": "table", "kind": "skill"}
+    assert got["columns"] == ["group_id", "group_name", "count"]
 
 
 @pytest.mark.parametrize("shape, rows", [
