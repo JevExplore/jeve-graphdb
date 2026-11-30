@@ -68,8 +68,10 @@ def worked_with(block, params):
 
 
 def program_all_stages(block, params):
+    """사업 코드가 여럿이면 답 쿼리처럼 그 사람이 전 단계를 다 한 사업만 그린다 (일부만 한 사업은 근거가 아님)."""
+    missing = "EXISTS { MATCH (stage:Project)-[:IN_PROGRAM]->(g) WHERE NOT (p)-[:PARTICIPATED_IN]->(stage) }"
     return (f"MATCH path = (p:Person)-[:PARTICIPATED_IN]->(:Project)-[:IN_PROGRAM]->(g:Program) "
-            f"WHERE p.id IN $ids AND g.id IN {params.add(codes(block['program']))}\nRETURN [path] AS paths")
+            f"WHERE p.id IN $ids AND g.id IN {params.add(codes(block['program']))} AND NOT {missing}\nRETURN [path] AS paths")
 
 
 PATHS = {
