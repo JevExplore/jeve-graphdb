@@ -530,7 +530,10 @@ AGGREGATES = {"avg": "avg", "sum": "sum"}
 def aggregate(query, params):
     """사람마다 잰 값(field)의 평균이나 합. 지금 field는 days(참여 기간 합, 4-1 기준)뿐이다."""
     shape = query["answer_shape"]
-    return measure(query, "days", params) + [f"RETURN {AGGREGATES[shape['func']]}(value) AS value, count(p) AS people"]
+    # 대상이 없으면 avg는 null, sum은 0이 나온다. 둘 다 null로 맞춘다 ("해당자 없음"과 "합이 0"을 구분)
+    value = f"{AGGREGATES[shape['func']]}(value)"
+    return measure(query, "days", params) + [
+        f"RETURN CASE WHEN count(p) = 0 THEN null ELSE {value} END AS value, count(p) AS people"]
 
 
 SHAPES = {

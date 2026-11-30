@@ -381,6 +381,13 @@ def test_years_ago_rule(run_cypher, years):
     assert got[0]["day"].to_native() == reference.years_ago(years)
 
 
+@pytest.mark.parametrize("func", ["avg", "sum"])
+def test_aggregate_nobody_is_null(run_cypher, func):
+    """대상이 없으면 평균, 합 모두 value가 null인 한 줄 (sum은 그냥 두면 0이 나온다)."""
+    got = run_cypher(*build_cypher(query(part(client=any_of(v("__NO_CLIENT"))), shape="aggregate", func=func, field="days")))
+    assert got == [{"value": None, "people": 0}]
+
+
 def test_top_n_tie_without_latest_goes_last(run_cypher):
     """값이 같으면 최근에 한 사람 먼저, 기간을 아는 이력이 없는 사람(latest 없음)은 동점 중 맨 뒤."""
     rows = [{"id": "V3", "value": 2, "latest": None},
