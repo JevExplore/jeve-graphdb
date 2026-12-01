@@ -62,7 +62,7 @@ def reply(sid, answers, sessions=SESSIONS):
 def proceed(sid, sessions):
     session, asking_user = sessions[sid], asking()
     if unknown := next((name["text"] for name in session["names"].values() if not name["codes"]), None):
-        return end(sid, end_message("person", unknown), sessions)
+        return end(sid, end_message([("person", unknown)]), sessions)
     notes = given_name_notes(session["names"], session["masked"])
     if not asking_user:
         session["names"], included = include_all(session["names"])
@@ -79,7 +79,7 @@ def proceed(sid, sessions):
         # 사람 자리표시가 다른 말과 붙었거나, Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸,
         # 날짜가 아닌 기간)이면 분해를 한 번 더 한다
         for _ in range(ATTEMPTS):
-            decomposed, result, found = interpret(session, previous, asking_user)
+            decomposed, result = interpret(session, previous)
             if result and (result["fallback"] or valid(result)):
                 break
         else:
@@ -90,7 +90,7 @@ def proceed(sid, sessions):
     session.update(decomposed=decomposed, asked=None)
     prior = prior if result["mode"] == "continue" else {}
     used = session["masked"] + prior.get("masked", "") + to_json(decomposed)
-    return {"status": "ready", "session": sid, "notes": notes + found, "result": {
+    return {"status": "ready", "session": sid, "notes": notes, "result": {
         "query_id": sid,
         "mode": result["mode"],
         "previous_query_id": session["previous_id"] if prior else None,
@@ -104,8 +104,8 @@ def proceed(sid, sessions):
     }}
 
 
-def interpret(session, previous, asking_user):
-    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, 후보로 넣은 안내).
+def interpret(session, previous):
+    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과). Jev도 정하지 못한 값이 있으면 모두 모아 안내하고 끝낸다.
     사람 자리표시가 다른 말과 붙어 있으면("[사람1] PM") 짐작해서 나누지 않고 결과 없이 돌려 다시 분해하게 한다."""
     got, _ = decompose(session["masked"], previous)
     check_shared(got)
@@ -113,10 +113,10 @@ def interpret(session, previous, asking_user):
         missing = ", ".join(fallback.get("missing") or ["그"])
         raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
 
-    decomposed, notes = copy.deepcopy(got), []
+    decomposed = copy.deepcopy(got)
     result = match(unmask(got, session["names"]))
     if glued_person(result["blocks"]):
-        return decomposed, None, notes
+        return decomposed, None
     if pending := [(kind, value) for kind, value in unresolved(result) if value["status"] == "pending"]:
         masked = masked_texts(decomposed, session["names"])
         state, questions = jev.request(session["masked"], [(kind, masked.get(v["text"], v["text"])) for kind, v in pending])
@@ -124,20 +124,11 @@ def interpret(session, previous, asking_user):
             raise Stop(GUARD_MESSAGE)
         answers = jev.ask(state, questions)
         for qid, (kind, value) in zip(questions, pending):
-            answer = answers.get(qid, {})
-            if code := jev.decided(kind, answer):
+            if code := jev.decided(kind, answers.get(qid, {})):
                 value.update(codes=[code], status="confirmed", method="jev")
-            elif not asking_user and (found := jev.candidates(kind, answer)):
-                value.update(codes=sorted(c for c, _ in found), status="confirmed", method="jev_candidates")
-                labels = ", ".join(n for _, n in found)
-                notes.append(f"'{value['text']}'에 맞는 항목이 확실하지 않아 가장 가까운 항목으로 찾았어요: {labels}"
-                             if len(found) == 1 else
-                             f"'{value['text']}'에 맞는 항목을 하나로 정하지 못해 후보를 모두 조건에 넣었어요: {labels}")
-    # 되묻기 B(#14)가 붙기 전까지 확정 못 한 값은 안내하고 끝낸다
-    if hit := next(unresolved(result), None):
-        kind, value = hit
-        raise Stop(end_message(kind, value["text"]))
-    return decomposed, result, notes
+    if failed := [(kind, value["text"]) for kind, value in unresolved(result)]:
+        raise Stop(end_message(failed))
+    return decomposed, result
 
 
 def glued_person(blocks):

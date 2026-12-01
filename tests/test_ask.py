@@ -1,6 +1,6 @@
 import pytest
 
-from query_normalization.ask import apply_answers, include_all, name_questions
+from query_normalization.ask import apply_answers, end_message, include_all, name_questions
 from query_normalization.masking import mask, value_object
 
 pytestmark = pytest.mark.needs_data
@@ -64,3 +64,9 @@ def test_invalid_answers(answers):
     _, names = mask("김민수님이랑 일한 사람")
     with pytest.raises(ValueError):
         apply_answers(names, name_questions(names), answers)
+
+
+def test_end_message_groups_texts():
+    assert end_message([("tech", "몽고"), ("domain", "금융"), ("tech", "몽고"), ("client", "LG전자")]) == (
+        "'몽고', '금융'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.\n"
+        "고객사 목록에서 'LG전자'에 맞는 회사를 찾지 못해 검색할 수 없어요.")

@@ -3,6 +3,12 @@ from functools import cache
 from query_normalization.masking import TAGS, kind_of, people, read
 
 COUNTS = {2: "두 ", 3: "세 ", 4: "네 "}
+END_MESSAGES = {
+    "person": "{}님을 찾을 수 없어서 검색할 수 없어요. 이름을 확인해 주세요.",
+    "client": "고객사 목록에서 {}에 맞는 회사를 찾지 못해 검색할 수 없어요.",
+    "name": "목록에서 {}에 맞는 것을 찾지 못해 검색할 수 없어요.",
+    "term": "{}에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.",
+}
 
 
 @cache
@@ -71,14 +77,13 @@ def name_questions(names):
     return asked
 
 
-def end_message(kind, text):
-    if kind == "person":
-        return f"'{text}'님을 찾을 수 없어서 검색할 수 없어요. 이름을 확인해 주세요."
-    if kind == "client":
-        return f"고객사 목록에서 '{text}'에 맞는 회사를 찾지 못해 검색할 수 없어요."
-    if kind in TAGS:
-        return f"목록에서 '{text}'에 맞는 것을 찾지 못해 검색할 수 없어요."
-    return f"'{text}'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요."
+def end_message(failed):
+    """[(종류, 표현)] → 끝낼 때의 안내. 같은 문구를 쓰는 표현은 한 문장에 모은다."""
+    grouped = {}
+    for kind, text in failed:
+        key = kind if kind in ("person", "client") else "name" if kind in TAGS else "term"
+        grouped.setdefault(key, {})[text] = None
+    return "\n".join(END_MESSAGES[key].format(", ".join(f"'{t}'" for t in texts)) for key, texts in grouped.items())
 
 
 def apply_answers(names, asked, answers):
@@ -91,6 +96,6 @@ def apply_answers(names, asked, answers):
             raise ValueError(f"{question['id']}의 답이 잘못됐다: {picked}")
         selected = [question["options"][i] for i in picked]
         if any(not o["codes"] for o in selected):
-            return None, end_message(kind_of(tag), names[tag]["text"])
+            return None, end_message([(kind_of(tag), names[tag]["text"])])
         names[tag] = {**names[tag], "chosen": sorted({c for o in selected for c in o["codes"]})}
     return names, None
