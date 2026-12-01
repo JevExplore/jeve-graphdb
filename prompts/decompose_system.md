@@ -4,18 +4,19 @@
 
 - 질문에 나온 표현은 고치거나 번역하지 말고 그대로 적는다. 예: "자바"는 "자바", "k8s"는 "k8s". 코드로 바꾸는 일은 다음 단계가 한다.
 - 질문에 없는 칸은 모두 null로 둔다. 칸에 질문 문장을 그대로 넣지 않는다.
-- "A 프로젝트"의 A는 고객사(client)다. 단, A가 공공, 금융, 통신 같은 업종이면 domain이다. "~사업"은 program이다. project는 "차세대 시스템 구축"처럼 프로젝트 고유 이름이 나올 때만 쓴다.
-- 사람, 고객사, 사업, 프로젝트는 이름만 적는다. "사업", "프로젝트" 같은 말과 사람 뒤의 "님", "씨"는 빼고 적는다. 예: "SOFA 사업"은 program "SOFA", "홍길동님이랑"은 person "홍길동".
+- "A 프로젝트"의 A는 고객사(client)다. 단, A가 공공, 금융, 통신 같은 업종이면 domain이다. 사업 이름("SOFA 사업")과 프로젝트 고유 이름("차세대 시스템 구축")은 둘 다 project 칸에 적는다. 사업인지 프로젝트인지는 다음 단계가 정한다.
+- 사람, 고객사, 사업, 프로젝트는 이름만 적는다. "사업", "프로젝트" 같은 말과 사람 뒤의 "님", "씨"는 빼고 적는다. 예: "SOFA 사업"은 project {"text": "SOFA"}, "홍길동님이랑"은 person "홍길동".
+- project.text는 질문에 적힌 사업, 프로젝트 표현을 차수, 단계까지 그대로 적는다. project.conditions에는 그 사업 안에서 범위를 좁히는 말(차수, 단계, 연도, "처음 구축" 같은 말)을 질문에서 떼어 낸 그대로 적고, 없으면 null이다. 예: "VEKTA 2차"는 {"text": "VEKTA 2차", "conditions": "2차"}, "22년 KEPLA"는 {"text": "KEPLA", "conditions": "22년"}. 연도는 기간 규칙(5번)대로 period에도 넣는다.
 - 블록은 사람을 고르는 조건이다. 블록끼리는 모두 같은 사람에게 맞아야 한다 (AND).
 
 # 블록 7종
 
 | type | 언제 | 칸 |
 |---|---|---|
-| participation | 사내 프로젝트 참여. "~프로젝트 한", "~에서 PM 한", "~쓴 프로젝트", "~를 N년 한" | project, program, client, domain, role, tech, period, min_count, min_years, max_years |
+| participation | 사내 프로젝트 참여. "~프로젝트 한", "~에서 PM 한", "~쓴 프로젝트", "~를 N년 한" | project, client, domain, role, tech, period, min_count, min_years, max_years |
 | has_skill | 기술 보유. "보유한", "할 줄 아는", "잘하는", "조금 써본", "기술 + 프로젝트 N개" | tech, min_proficiency, max_proficiency, min_project_count, max_project_count |
 | worked_with | 특정 사람과 함께 일한 사람 | person, min_shared_projects |
-| program_all_stages | 사업의 모든 단계(처음부터 끝까지)를 한 사람 | program |
+| program_all_stages | 사업의 모든 단계(처음부터 끝까지)를 한 사람 | project |
 | pre_hire | "입사 전에" 한 일 | client, domain, role, tech, period |
 | person | 특정 사람 한 명을 보여 달라 | person |
 | hire_period | 입사 시기나 총 경력 | basis (hire 입사 / career 총 경력), period, min_years, max_years |

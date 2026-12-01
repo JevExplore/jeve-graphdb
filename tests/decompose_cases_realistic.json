@@ -282,7 +282,7 @@
       "expected": {
         "mode": "new",
         "blocks": [
-          {"type": "program_all_stages", "negate": false, "program": "MIRAK"}
+          {"type": "program_all_stages", "negate": false, "project": {"text": "MIRAK"}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": null
@@ -566,6 +566,21 @@
         "fallback": null
       },
       "note": "group_count는 by 칸을 가진 블록을 잰다 (2026-11-25)"
+    },
+    {
+      "id": "R37",
+      "covers": ["participation", "project", "conditions", "차수", "role"],
+      "question": "KEPLA 고도화 1~2차 때 PL 했던 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false,
+           "project": {"text": "KEPLA 고도화 1~2차", "conditions": "1~2차"},
+           "role": {"match": "any", "texts": ["PL"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
     }
   ]
 }

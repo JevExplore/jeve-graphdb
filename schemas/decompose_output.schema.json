@@ -199,6 +199,22 @@
         }
       }
     },
+    "project": {
+      "$comment": "사업 또는 프로젝트 표현 (#70). 사업인지 프로젝트인지는 질의 정규화가 master로 정한다.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "conditions": {
+          "type": "string"
+        }
+      }
+    },
     "period": {
       "type": "object",
       "additionalProperties": false,
@@ -248,10 +264,7 @@
           "type": "boolean"
         },
         "project": {
-          "type": "string"
-        },
-        "program": {
-          "type": "string"
+          "$ref": "#/$defs/project"
         },
         "person": {
           "type": "string"

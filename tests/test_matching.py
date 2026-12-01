@@ -41,6 +41,8 @@ def test_eval_terms_resolved():
     ("client", "SOFA", ("program", ["B0011"], "abbr")),
     ("project", "MIRAK", ("program", ["B0001"], "abbr")),
     ("client", "LG전자", ("client", [], None)),
+    ("project", "SK하이닉스 생산 실행 시스템 통합 전환(SOFA)", ("project", ["P0700"], "name")),
+    ("program", "SK하이닉스 생산 실행 시스템 통합 전환(SOFA)", ("program", ["B0011"], "name")),
 ])
 def test_name_value(kind, text, expected):
     found, value = name_value(kind, text)
@@ -60,6 +62,17 @@ def test_match():
         ("k8s", ["S0116"], "confirmed"), ("몽고", [], "pending")]
     assert block["role"] == {"match": "any", "values": [
         {"text": "PM", "codes": ["R0001"], "status": "confirmed", "method": "name"}]}
+
+
+@pytest.mark.parametrize("block, field, codes, conditions", [
+    ({"type": "participation", "project": {"text": "KEPLA", "conditions": "22년"}}, "program", ["B0012"], "22년"),
+    ({"type": "participation", "project": {"text": "SKT", "conditions": "2차"}}, "client", ["C0001"], None),
+    ({"type": "program_all_stages", "project": {"text": "NEXOLA"}}, "program", ["B0040"], None),
+])
+def test_project_field_splits(block, field, codes, conditions):
+    got = match({"blocks": [{"negate": False, **block}]})["blocks"][0]
+    value = got[field]["values"][0] if field == "client" else got[field]
+    assert "project" not in got and value["codes"] == codes and value.get("conditions") == conditions
 
 
 def test_two_programs_split():
