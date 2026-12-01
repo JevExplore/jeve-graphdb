@@ -27,9 +27,8 @@
   "query_id": "q-0001",
   "mode": "new",
   "previous_query_id": null,
-  "masked_question": "최근 3년 [고객사1] 프로젝트에서 k8s 쓴 사람 몇 명?",
-  "previous_masked_question": null,
-  "placeholders": {"[고객사1]": {"type": "Client", "codes": ["C0001"]}},
+  "question": "최근 3년 SKT 프로젝트에서 k8s 쓴 사람 몇 명?",
+  "previous_question": null,
   "blocks": [ ... ],
   "answer_shape": {"type": "count"},
   "fallback": null
@@ -41,14 +40,13 @@
 | `query_id` | 문자열 | 질문 하나의 ID |
 | `mode` | `new` / `continue` | 새 검색인지, 이전 검색에 이어서인지 (재질의) |
 | `previous_query_id` | 문자열 또는 `null` | `continue`일 때 이어 붙일 이전 질문 |
-| `masked_question` | 문자열 | 이름을 자리표시로 가린 질문 |
-| `previous_masked_question` | 문자열 또는 `null` | `continue`일 때 이전 질문을 가린 것. 맥락 참고용이고 조건은 `blocks`가 기준이다 |
-| `placeholders` | 객체 | 자리표시 → 그래프 노드(`Person`, `Client`, `Program`, `Project`)와 확정 코드. 코드는 하나여도 목록이다 |
+| `question` | 문자열 | User1 원문 질문 |
+| `previous_question` | 문자열 또는 `null` | `continue`일 때 이전 질문. 맥락 참고용이고 조건은 `blocks`가 기준이다 |
 | `blocks` | 블록 목록 | 3절 |
 | `answer_shape` | 객체 | 5절 |
 | `fallback` | `null` 또는 객체 | 6절. 블록으로 표현할 수 없는 질문 |
 
-질문 분해(LLM)는 `mode`, `blocks`, `answer_shape`, `fallback`만 낸다 (스키마 `schemas/decompose_output.schema.json`). 나머지 칸은 코드가 붙인다. User1 원문 질문은 넣지 않는다. 원문은 질의 정규화 세션 안에서만 쓰고, Cypher 변환에는 가린 질문만 넘긴다 (`question_masking_design.md` 8절).
+질문 분해(LLM)는 `mode`, `blocks`, `answer_shape`, `fallback`만 낸다 (스키마 `schemas/decompose_output.schema.json`). 나머지 칸은 코드가 붙인다. 사내에서만 쓰는 서비스라 이름을 가리지 않고 원문 질문을 그대로 넘긴다 (2026-12-01, #69).
 
 ---
 
@@ -73,15 +71,15 @@
 블록 안에서 코드로 바꿔야 하는 표현은 모두 이 모양이다. 질문 분해 출력에서는 `text` 문자열만 쓴다 (`"program": "SOFA"`). 질의 정규화가 이 모양으로 펼친다.
 
 ```json
-{"text": "[고객사1]", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}
+{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}
 ```
 
 | 칸 | 값 | 뜻 |
 |---|---|---|
-| `text` | 문자열 | 질문에 나온 표현. 사람, 고객사, 사업, 프로젝트처럼 가린 이름에서 온 값은 자리표시(`[고객사1]`)로 둬서 결과에 실명이 남지 않게 한다 (2026-11-26, #27). 기술, 역할, 도메인은 표현 그대로. 자리표시가 다른 말과 붙어 온 값(`"[고객사1]전자"`)은 원래 글자로 코드를 찾고 `text`는 다시 가린다. 사람 자리표시가 붙어 오면(`"[사람1] PM"`) 나누지 않고 질문 분해를 다시 한다 (#44) |
+| `text` | 문자열 | 질문에 나온 표현 그대로. 사람 이름 뒤의 "님", "씨"는 뗀다 |
 | `codes` | 코드 목록 | 확정된 코드. 역할 묶음("품질 담당")처럼 여러 코드로 펼쳐질 수 있어 목록이다 |
-| `status` | `pending` / `confirmed` / `ask_user` | 분해 직후는 `pending`. `ask_user`는 이름 칸(사람, 고객사, 사업, 프로젝트)에서 못 찾은 값이라 안내하고 끝낸다. 다음 단계로 넘길 때는 모두 `confirmed` |
-| `method` | `name` / `full_name` / `ko_name` / `display_name` / `abbr` / `dictionary` / `loose` / `prefix` / `version` / `suffix` / `jev` / `all_candidates` / `given_name` | 어떻게 확정했는지. `given_name`은 성을 뺀 이름("서연님")으로 찾은 사람이다. `all_candidates`는 후보가 여럿인 이름(동명이인, 그룹 이름)에 후보를 모두 넣은 값이다. master에서 찾으면 일치한 칸 이름("SKT" → `abbr`), `prefix`는 우리 쪽에만 있는 그룹 이름 앞부분("SK")이다. 나머지는 jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
+| `status` | `pending` / `confirmed` / `not_found` | 사전에 없는 기술, 역할, 도메인은 Jev 판정 전까지 `pending`. `not_found`는 목록에서 못 찾은 이름(사람, 고객사, 사업, 프로젝트)이나 사전이 정할 수 없다고 한 역할이라 안내하고 끝낸다. 다음 단계로 넘길 때는 모두 `confirmed` |
+| `method` | `name` / `full_name` / `ko_name` / `display_name` / `abbr` / `dictionary` / `loose` / `version` / `suffix` / `jev` / `all_candidates` / `given_name` | 어떻게 확정했는지. `given_name`은 성을 뺀 이름("서연님")으로 찾은 사람이다. `all_candidates`는 후보가 여럿인 이름(동명이인)에 후보를 모두 넣은 값이다. master에서 찾으면 일치한 칸 이름("SKT" → `abbr`). 나머지는 jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
 
 ### 값 목록
 
@@ -94,7 +92,7 @@
 - `match: all` 모두 (AND). "Java와 Spring 둘 다"
 - `match: any` 하나라도 (OR). "Java나 Kotlin"
 
-고객사 칸에 고객사 목록에 없는 도메인 이름이 오면 ("제1금융 프로젝트"), 질의 정규화가 도메인 칸으로 옮긴다 (2026-11-25). 고객사 이름은 질문 분해 전에 자리표시로 가려지므로, 글자 그대로 남은 값은 고객사가 아니다.
+고객사 칸에 고객사 목록에 없는 도메인 이름이 오면 ("제1금융 프로젝트"), 질의 정규화가 도메인 칸으로 옮긴다 (2026-11-25).
 
 "SKT나 제1금융 프로젝트"처럼 고객사와 "또는"으로 묶였으면 옮긴 뒤 "그리고"가 된다 (드물어서 둔다). "금융"처럼 도메인 목록에 정확히 없는 말은 옮기지 않는다. 프롬프트에 따라 처음부터 도메인 칸에 오면 Jev 판정으로 가고, 못 정하면 안내하고 끝낸다.
 
@@ -258,7 +256,7 @@
 | `OTHER` | 사람이 아닌 것을 묻는 질문 | "인원이 제일 많은 프로젝트" |
 | `NO_DATA` | 데이터에 없는 정보가 조건 | "서울 사는 개발자" → `missing: ["거주지"]` |
 
-`fallback`이 있으면 Text2Cypher로 넘긴다. 이때 `blocks`에는 알아낸 만큼 채우고 정규화까지 마친다. Text2Cypher는 그 코드를 쓰고, 가린 질문(`masked_question`, 재질의면 `previous_masked_question`도)과 자리표시 코드(`placeholders`)를 보고 블록에 못 담은 조건만 만든다 (2절). 프롬프트는 Cypher 변환 담당이 만든다.
+`fallback`이 있으면 Text2Cypher로 넘긴다. 이때 `blocks`에는 알아낸 만큼 채우고 정규화까지 마친다. Text2Cypher는 그 코드를 쓰고, 원문 질문(`question`, 재질의면 `previous_question`도)과 블록의 코드를 보고 블록에 못 담은 조건만 만든다 (2절). 프롬프트는 Cypher 변환 담당이 만든다.
 
 `NO_DATA`는 Text2Cypher로 넘기지 않는다. 검색해도 찾을 수 없어서다. `blocks`는 비우고, `missing`에 없는 정보 이름을 담아 User1에게 바로 안내한다: "거주지 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요." 자격증은 곧 데이터에 추가될 예정이라, 추가되면 블록으로 옮긴다.
 
@@ -289,7 +287,7 @@
 질의 정규화 뒤 (`texts`가 값 객체로 펼쳐진 칸만):
 
 ```json
-"client": {"match": "any", "values": [{"text": "[고객사1]", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}]},
+"client": {"match": "any", "values": [{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "abbr"}]},
 "tech":   {"match": "all", "values": [{"text": "k8s", "codes": ["S0116"], "status": "confirmed", "method": "dictionary"}]}
 ```
 
@@ -314,9 +312,8 @@
   "query_id": "q-0002",
   "mode": "continue",
   "previous_query_id": "q-0001",
-  "masked_question": "그중에 PM만",
-  "previous_masked_question": "최근 3년 [고객사1] 프로젝트에서 k8s 쓴 사람 몇 명?",
-  "placeholders": {"[고객사1]": {"type": "Client", "codes": ["C0001"]}},
+  "question": "그중에 PM만",
+  "previous_question": "최근 3년 SKT 프로젝트에서 k8s 쓴 사람 몇 명?",
   "blocks": [ 7-1의 참여 블록에 "role": {"match": "any", "texts": ["PM"]} 추가 ],
   "answer_shape": {"type": "count"},
   "fallback": null
@@ -343,7 +340,7 @@
 | 연결선과 노드 이름 | 로컬 적재 기준 (`graph_load_standard.md`: `PARTICIPATED_IN`, `Skill`, `FOR_CLIENT`, `IN_PROGRAM`) | 확정 (2026-11-18) |
 | 데이터에 없는 정보 | `fallback: NO_DATA` + `missing`. Text2Cypher로 넘기지 않고 User1에게 안내 (6절) | 확정 (2026-11-17) |
 | 재질의 | 이전 조건과 합치는 일은 질문 분해(우리 쪽)에서 끝내고, 고친 결과 전체를 다시 보낸다. Cypher 변환은 새 질문과 똑같이 처리한다 | 확정 (2026-11-16) |
-| Text2Cypher 입력 | 가린 질문, 재질의면 이전 가린 질문, `placeholders`(코드는 늘 목록), `blocks`. 조건은 `blocks` 기준, 이전 질문은 맥락 참고용. 프롬프트는 Cypher 변환 담당이 만든다 (6절) | 확정 (2026-11-20), Cypher 변환 담당 합의 |
+| Text2Cypher 입력 | 원문 질문, 재질의면 이전 질문, `blocks`. 조건은 `blocks` 기준, 이전 질문은 맥락 참고용. 프롬프트는 Cypher 변환 담당이 만든다 (6절) | 확정 (2026-11-20), 마스킹 제거로 원문 질문으로 바꿈 (2026-12-01, Cypher 변환 담당에 요청 예정) |
 | ORDER, COMPARE | 블록으로 넘긴다. ORDER는 `participation` 블록끼리, 앞 블록과 뒤 블록 모두 `negate`가 없을 때만이고 나머지는 `fallback: ORDER`. 기본 7종 템플릿이 끝날 때까지는 지금처럼 `fallback` | 합의 (2026-11-20), 적용 전 |
 | COMPARE 기준 | `days`는 `min_years`와 같은 기준 (겹친 기간은 한 번, 입사 전 이력 포함), `count`는 서로 다른 프로젝트 수 (입사 전 이력 포함) | 합의 (2026-11-20), `count`는 2026-11-23 변경, 적용 전 |
 | 재는 대상 블록 | 맨 앞 블록. 상대 없는 `shared_project_count`는 `fallback: AGG` (5절) | 확정 (2026-11-23), Cypher 변환 담당 합의 |
