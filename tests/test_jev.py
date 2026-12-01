@@ -6,8 +6,8 @@ pytestmark = pytest.mark.needs_data
 
 
 def test_request():
-    state, questions = jev.request("[고객사1] 금융 프로젝트에서 오라클 쓴 사람", [("domain", "금융"), ("tech", "오라클")])
-    assert state == {"작업": jev.TASK, "질문": "[고객사1] 금융 프로젝트에서 오라클 쓴 사람"}
+    state, questions = jev.request("SKT 금융 프로젝트에서 오라클 쓴 사람", [("domain", "금융"), ("tech", "오라클")])
+    assert state == {"작업": jev.TASK, "질문": "SKT 금융 프로젝트에서 오라클 쓴 사람"}
     assert list(questions) == ["q0", "q1"] and questions["q1"]["instructions"].startswith("검색 질문 속 기술 표현 「오라클」")
     domains = questions["q0"]["criteria"]
     assert list(domains)[-2:] == [jev.NONE_LABEL, jev.UNSURE_LABEL] and len(domains) == 12

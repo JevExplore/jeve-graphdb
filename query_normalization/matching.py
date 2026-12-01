@@ -1,16 +1,34 @@
+import copy
 import re
 import unicodedata
+from collections import defaultdict
 from functools import cache
 
-from query_normalization.masking import TAGS, lookup_key, read
+from query_normalization.data import people, read
 
+NAME_FIELDS = ["person", "client", "program", "project"]
 MASTER_FIELDS = {"domain": ["name"], "tech": ["name"], "role": ["name", "full_name", "ko_name"]}
+FIELDS = [*NAME_FIELDS, *MASTER_FIELDS]
+WORKS = ["client", "program", "project"]
+LEGAL_FORMS = ("주식회사", "유한회사", "(주)", "(유)", "(사)", "(학)")
+PROGRAM_ALIAS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
+HONORIFIC = re.compile(r"\s*[님씨]$")
 VERSION = re.compile(r"^(?P<head>.*?\D)\s*v?\d+(?:\.\d+)*[a-z]?$", re.IGNORECASE)
 SPACES = r"\s*"
 
 
+def lookup_key(text):
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).casefold())
+
+
 def loose_key(text):
     return re.sub(r"[-._]", "", lookup_key(text))
+
+
+def client_key(text):
+    for form in LEGAL_FORMS:
+        text = text.replace(form, "")
+    return lookup_key(text)
 
 
 def unique_index(entries, excluded=()):
@@ -42,6 +60,56 @@ def indexes(kind):
     return found
 
 
+def program_aliases(programs, projects):
+    """사업 이름 속 영문 단어(MIRAK, SOFA) 중 기술·역할 이름이 아니고, 다른 사업과 그 사업 밖 프로젝트 이름에 없는 것."""
+    terms = {key for kind in ("tech", "role") for key in [*indexes(kind)["master"], *indexes(kind)["dictionary"]]}
+    project_names = {p["id"]: p["name"] for p in projects}
+    aliases = {}
+    for program in programs:
+        outside = [p["name"] for p in programs if p is not program]
+        outside += [name for pid, name in project_names.items() if pid not in program["project_ids"]]
+        for word in PROGRAM_ALIAS.findall(program["name"]):
+            if lookup_key(word) not in terms and not any(word in name for name in outside):
+                aliases.setdefault(program["id"], []).append(word)
+    return aliases
+
+
+@cache
+def name_index():
+    """이름 칸 종류 → {조회 키: {코드: 방법}}. 먼저 넣은 방법이 남는다. given은 성을 뺀 사람 이름이다."""
+    index = defaultdict(lambda: defaultdict(dict))
+
+    def add(kind, code, names, method, key=lookup_key):
+        for name in filter(None, names):
+            index[kind][key(name)].setdefault(code, method)
+
+    for person in people():
+        add("person", person["person_id"], [person["person_name"]], "name")
+        add("given", person["person_id"], [person["person_name"][1:]], "given_name")
+    for client in read("n_master/client.json"):
+        for field in ("name", "display_name", "abbr"):
+            add("client", client["id"], [client.get(field)], field, client_key)
+    for entry in read("nor_dict/client.json")["entries"]:
+        add("client", entry["id"], entry["aliases"], "dictionary", client_key)
+    programs, projects = read("n_master/program.json"), read("n_master/project_master.json")
+    aliases = program_aliases(programs, projects)
+    for program in programs:
+        add("program", program["id"], [program["name"]], "name")
+        add("program", program["id"], aliases.get(program["id"], []), "abbr")
+    for project in projects:
+        add("project", project["id"], [project["name"]], "name")
+    return index
+
+
+def find_name(kind, text):
+    """이름 칸 표현 → {코드: 방법}. 사람은 전체 이름이 없으면 성을 뺀 이름으로 찾는다."""
+    index = name_index()
+    if kind == "person":
+        key = lookup_key(text)
+        return index["person"].get(key) or index["given"].get(key, {})
+    return index[kind].get(client_key(text) if kind == "client" else lookup_key(text), {})
+
+
 def role_suffix(text):
     """역할 약어로 끝나면 그 역할 ("개발 PL" → PL). 약어 바로 앞이 영문·숫자면 아니다 (DBA를 BA로 읽지 않게)."""
     text = unicodedata.normalize("NFKC", text).strip().upper()
@@ -70,36 +138,67 @@ def resolve(kind, text):
     return None, None
 
 
-def matched_value(kind, text):
-    code, method = resolve(kind, text) if kind in MASTER_FIELDS else (None, None)
+def term_value(kind, text):
+    """기술·역할·도메인 값 객체. 사전에 없으면 Jev 판정(pending), 사전이 정할 수 없다고 한 역할은 not_found."""
+    code, method = resolve(kind, text)
     if code:
         return {"text": text, "codes": [code], "status": "confirmed", "method": method}
-    # 사람·고객사·사업·프로젝트와 사전이 정할 수 없다고 한 역할은 안내하고 끝내고, 나머지는 Jev 판정으로 간다
-    status = "ask_user" if kind in TAGS or method == "no_answer" else "pending"
-    return {"text": text, "codes": [], "status": status}
+    return {"text": text, "codes": [], "status": "not_found" if method == "no_answer" else "pending"}
+
+
+def name_value(kind, text):
+    """(칸, 값 객체). 후보가 여럿이면(동명이인) 모두 넣는다.
+    고객사·사업·프로젝트는 그 칸 목록에 없으면 다른 두 목록에서도 찾아, 찾은 종류의 칸으로 옮긴다 ("SOFA 프로젝트"를 고객사로 분해한 경우)."""
+    if kind == "person":
+        text = HONORIFIC.sub("", text.strip())
+    for found_kind in [kind] if kind == "person" else [kind, *(k for k in WORKS if k != kind)]:
+        if codes := find_name(found_kind, text):
+            method = next(iter(codes.values())) if len(codes) == 1 else "all_candidates"
+            return found_kind, {"text": text, "codes": sorted(codes), "status": "confirmed", "method": method}
+    return kind, {"text": text, "codes": [], "status": "not_found"}
 
 
 def move_domains(block):
     """고객사 칸에 들어간 도메인 이름("제1금융 프로젝트")은 도메인 칸으로 옮긴다."""
     client = block.get("client")
-    if not client or not (domains := [t for t in client.get("texts", []) if resolve("domain", t)[0]]):
+    if not client or not (domains := [t for t in client["texts"] if resolve("domain", t)[0]]):
         return
     client["texts"] = [t for t in client["texts"] if t not in domains]
     block["domain"] = {"match": "any", **block.get("domain", {})}
     block["domain"]["texts"] = block["domain"].get("texts", []) + domains
-    if not client["texts"] and not client.get("values"):
+    if not client["texts"]:
         del block["client"]
 
 
 def match(result):
-    """되돌린 결과에 남은 표현(texts, 문자열 칸)을 값 객체로 바꾼다."""
+    """분해 결과의 표현(texts, 문자열 칸)을 값 객체로 바꾼다.
+    이름을 옮길 칸(사업, 프로젝트)이 이미 차 있으면 같은 블록을 하나 더 만든다 ("SOFA랑 KEPLA 둘 다")."""
+    blocks = []
     for block in result["blocks"]:
         move_domains(block)
-        for kind in (*TAGS, *MASTER_FIELDS):
-            value = block.get(kind)
-            if isinstance(value, str):
-                block[kind] = matched_value(kind, value)
-            elif isinstance(value, dict) and "texts" in value:
-                values = value.get("values", []) + [matched_value(kind, t) for t in value.pop("texts")]
-                block[kind] = {"match": value["match"], "values": values}
+        for kind in MASTER_FIELDS:
+            if value := block.get(kind):
+                block[kind] = {"match": value["match"], "values": [term_value(kind, t) for t in value["texts"]]}
+        client = block.pop("client", None)
+        names = [("client", t) for t in (client or {}).get("texts", [])]
+        names += [(kind, block.pop(kind)) for kind in ("person", "program", "project") if kind in block]
+        extra = []
+        for kind, text in names:
+            kind, value = name_value(kind, text)
+            if kind == "client":
+                block.setdefault("client", {"match": (client or {}).get("match", "any"), "values": []})["values"].append(value)
+            elif kind in block:
+                extra.append((kind, value))
+            else:
+                block[kind] = value
+        blocks += [block, *({**copy.deepcopy(block), kind: value} for kind, value in extra)]
+    result["blocks"] = blocks
     return result
+
+
+def value_objects(blocks):
+    """(칸, 값 객체)."""
+    for block in blocks:
+        for kind in FIELDS:
+            if value := block.get(kind):
+                yield from ((kind, v) for v in value.get("values", [value]))

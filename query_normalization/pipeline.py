@@ -1,17 +1,13 @@
 import copy
-import re
 import uuid
 
 from cypher_conversion.build import check_query
 from query_normalization import jev
-from query_normalization.decompose import decompose, to_json, user_message
-from query_normalization.masking import (FIELDS, TAGS, kind_of, leaked_names, mask, masked_texts, remask, strings,
-                                         unmask, value_object)
-from query_normalization.matching import match
-from query_normalization.notes import end_message, given_name_notes, include_all
+from query_normalization.decompose import decompose
+from query_normalization.matching import match, value_objects
+from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
-PERSON_TAG = re.compile(rf"\[{TAGS['person']}\d+\]")
 ATTEMPTS = 2
 SESSIONS = {}
 
@@ -22,90 +18,56 @@ class Stop(Exception):
 
 def ask(question, previous_id=None, sessions=SESSIONS):
     """새 질문. 재질의면 이전 ready의 session을 previous_id로 넘긴다. 결과는 end, ready 중 하나다.
-    sessions는 세션 저장소다. 검색 에이전트는 요청마다 Redis에서 꺼낸 세션만 담아 넘긴다."""
+    sessions는 세션 저장소다. 검색 에이전트는 요청마다 Redis에서 꺼낸 세션만 담아 넘긴다. ready일 때만 세션을 남긴다."""
     prior = sessions.get(previous_id, {})
     if previous_id and not prior:
         raise ValueError(f"{previous_id}는 없거나 만료된 검색이다")
-    masked, names = mask(question, prior.get("names"))
-    sid = str(uuid.uuid4())
-    sessions[sid] = {"masked": masked, "names": names, "previous_id": previous_id}
+    previous = (prior["question"], prior["decomposed"]) if prior else None
     try:
-        return proceed(sid, sessions)
-    except Exception:
-        sessions.pop(sid, None)
-        raise
-
-
-def proceed(sid, sessions):
-    session = sessions[sid]
-    if unknown := [("person", name["text"]) for name in session["names"].values() if not name["codes"]]:
-        return end(sid, end_message(unknown), sessions)
-    session["names"], included = include_all(session["names"])
-    notes = included + given_name_notes(session["names"], session["masked"])
-
-    prior = sessions.get(session["previous_id"], {})
-    previous = (prior["masked"], prior["decomposed"]) if prior else None
-    try:
-        if leaked_names(user_message(session["masked"], previous)):
-            raise Stop(GUARD_MESSAGE)
-        # 사람 자리표시가 다른 말과 붙었거나, Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸,
-        # 날짜가 아닌 기간)이면 분해를 한 번 더 한다
+        # Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸, 날짜가 아닌 기간)이면 분해를 한 번 더 한다
         for _ in range(ATTEMPTS):
-            decomposed, result = interpret(session, previous)
-            if result and (result["fallback"] or valid(result)):
+            decomposed, result = interpret(question, previous)
+            if result["fallback"] or valid(result):
                 break
         else:
             raise Stop(GUARD_MESSAGE)
     except Stop as stop:
-        return end(sid, str(stop), sessions)
+        return {"status": "end", "message": str(stop)}
 
-    session["decomposed"] = decomposed
-    prior = prior if result["mode"] == "continue" else {}
-    used = session["masked"] + prior.get("masked", "") + to_json(decomposed)
-    return {"status": "ready", "session": sid, "notes": notes, "result": {
+    sid = str(uuid.uuid4())
+    sessions[sid] = {"question": question, "decomposed": decomposed, "previous_id": previous_id}
+    continued = bool(prior) and result["mode"] == "continue"
+    return {"status": "ready", "session": sid, "notes": found_notes(result["blocks"]), "result": {
         "query_id": sid,
         "mode": result["mode"],
-        "previous_query_id": session["previous_id"] if prior else None,
-        "masked_question": session["masked"],
-        "previous_masked_question": prior.get("masked"),
-        "placeholders": {tag: {"type": kind_of(tag).capitalize(), "codes": value_object(name)["codes"]}
-                         for tag, name in session["names"].items() if tag in used},
-        "blocks": remask(result["blocks"], masked_texts(decomposed, session["names"])),
+        "previous_query_id": previous_id if continued else None,
+        "question": question,
+        "previous_question": prior["question"] if continued else None,
+        "blocks": result["blocks"],
         "answer_shape": result["answer_shape"],
         "fallback": result["fallback"],
     }}
 
 
-def interpret(session, previous):
-    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과). Jev도 정하지 못한 값이 있으면 모두 모아 안내하고 끝낸다.
-    사람 자리표시가 다른 말과 붙어 있으면("[사람1] PM") 짐작해서 나누지 않고 결과 없이 돌려 다시 분해하게 한다."""
-    got, _ = decompose(session["masked"], previous)
+def interpret(question, previous):
+    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과). 끝까지 못 찾은 값이 있으면 모두 모아 안내하고 끝낸다."""
+    got, _ = decompose(question, previous)
     check_shared(got)
     if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
         missing = ", ".join(fallback.get("missing") or ["그"])
         raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
 
     decomposed = copy.deepcopy(got)
-    result = match(unmask(got, session["names"]))
-    if glued_person(result["blocks"]):
-        return decomposed, None
-    if pending := [(kind, value) for kind, value in unresolved(result) if value["status"] == "pending"]:
-        masked = masked_texts(decomposed, session["names"])
-        state, questions = jev.request(session["masked"], [(kind, masked.get(v["text"], v["text"])) for kind, v in pending])
-        if leaked_names(to_json([state, [q["instructions"] for q in questions.values()]])):
-            raise Stop(GUARD_MESSAGE)
+    result = match(got)
+    if pending := [(kind, value) for kind, value in value_objects(result["blocks"]) if value["status"] == "pending"]:
+        state, questions = jev.request(question, [(kind, value["text"]) for kind, value in pending])
         answers = jev.ask(state, questions)
         for qid, (kind, value) in zip(questions, pending):
             if code := jev.decided(kind, answers.get(qid, {})):
                 value.update(codes=[code], status="confirmed", method="jev")
-    if failed := [(kind, value["text"]) for kind, value in unresolved(result)]:
+    if failed := [(kind, value["text"]) for kind, value in value_objects(result["blocks"]) if value["status"] != "confirmed"]:
         raise Stop(end_message(failed))
     return decomposed, result
-
-
-def glued_person(blocks):
-    """사람 자리표시가 다른 말과 붙어 남은 값이 있는지 ("[사람1] PM")."""
-    return any(PERSON_TAG.search(s) and not PERSON_TAG.fullmatch(s) for s in strings(blocks))
 
 
 def valid(result):
@@ -125,16 +87,3 @@ def check_shared(got):
         blocks.insert(0, blocks.pop(blocks.index(partner)))
     else:
         got["fallback"] = {"reason": "AGG"}
-
-
-def unresolved(result):
-    """확정되지 않은 (종류, 값 객체)."""
-    for block in result["blocks"]:
-        for kind in FIELDS:
-            if value := block.get(kind):
-                yield from ((kind, v) for v in value.get("values", [value]) if v["status"] != "confirmed")
-
-
-def end(sid, message, sessions):
-    sessions.pop(sid)
-    return {"status": "end", "message": message}
