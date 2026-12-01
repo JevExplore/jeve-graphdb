@@ -3,8 +3,8 @@
   "examples": [
     {
       "id": "E01",
-      "question": "최근 2년 [고객사1] 프로젝트에서 Docker 쓴 사람 몇 명?",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}, "tech": {"match": "all", "texts": ["Docker"]}, "period": {"kind": "recent_years", "value": 2}}], "answer_shape": {"type": "count"}, "fallback": null}
+      "question": "최근 2년 SKT 프로젝트에서 Docker 쓴 사람 몇 명?",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}, "tech": {"match": "all", "texts": ["Docker"]}, "period": {"kind": "recent_years", "value": 2}}], "answer_shape": {"type": "count"}, "fallback": null}
     },
     {
       "id": "E02",
@@ -23,13 +23,13 @@
     },
     {
       "id": "E05",
-      "question": "[고객사1] 프로젝트 3년 이상 한 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}, "min_years": 3}], "answer_shape": {"type": "find"}, "fallback": null}
+      "question": "SKT 프로젝트 3년 이상 한 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}, "min_years": 3}], "answer_shape": {"type": "find"}, "fallback": null}
     },
     {
       "id": "E06",
-      "question": "최근 1년 안에 [고객사1] 프로젝트 들어간 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}, "period": {"kind": "recent_years", "value": 1}}], "answer_shape": {"type": "find"}, "fallback": null}
+      "question": "최근 1년 안에 SKT 프로젝트 들어간 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}, "period": {"kind": "recent_years", "value": 1}}], "answer_shape": {"type": "find"}, "fallback": null}
     },
     {
       "id": "E07",
@@ -48,13 +48,13 @@
     },
     {
       "id": "E10",
-      "question": "[고객사1]이랑 [고객사2] 둘 다 해본 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사2]"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+      "question": "SKT랑 LG유플러스 둘 다 해본 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG유플러스"]}}], "answer_shape": {"type": "find"}, "fallback": null}
     },
     {
       "id": "E11",
-      "question": "[고객사1]이나 [고객사2] 프로젝트 해본 QA",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]", "[고객사2]"]}, "role": {"match": "any", "texts": ["QA"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+      "question": "SKT나 LG유플러스 프로젝트 해본 QA",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT", "LG유플러스"]}, "role": {"match": "any", "texts": ["QA"]}}], "answer_shape": {"type": "find"}, "fallback": null}
     },
     {
       "id": "E12",
@@ -63,8 +63,8 @@
     },
     {
       "id": "E13",
-      "question": "[사람1]이랑 같이 일한 적 있는 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "worked_with", "negate": false, "person": "[사람1]"}], "answer_shape": {"type": "find"}, "fallback": null}
+      "question": "홍길동님이랑 같이 일한 적 있는 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "worked_with", "negate": false, "person": "홍길동"}], "answer_shape": {"type": "find"}, "fallback": null}
     },
     {
       "id": "E14",
@@ -78,28 +78,28 @@
     },
     {
       "id": "E30",
-      "question": "Kafka 잘하는 사람 중에 [고객사1] 프로젝트를 제일 오래 한 2명",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}}, {"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}, "min_proficiency": "중"}], "answer_shape": {"type": "top_n", "n": 2, "by": "days"}, "fallback": null}
+      "question": "Kafka 잘하는 사람 중에 SKT 프로젝트를 제일 오래 한 2명",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}, {"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}, "min_proficiency": "중"}], "answer_shape": {"type": "top_n", "n": 2, "by": "days"}, "fallback": null}
     },
     {
       "id": "E15",
-      "question": "[고객사1] 프로젝트 해본 사람들 평균 참여 기간",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}}], "answer_shape": {"type": "aggregate", "func": "avg", "field": "days"}, "fallback": null}
+      "question": "SKT 프로젝트 해본 사람들 평균 참여 기간",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}], "answer_shape": {"type": "aggregate", "func": "avg", "field": "days"}, "fallback": null}
     },
     {
       "id": "E16",
-      "question": "[고객사1] 프로젝트가 [고객사2] 프로젝트보다 많은 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사2]"]}}], "answer_shape": {"type": "find"}, "fallback": {"reason": "COMPARE"}}
+      "question": "SKT 프로젝트가 LG유플러스 프로젝트보다 많은 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG유플러스"]}}], "answer_shape": {"type": "find"}, "fallback": {"reason": "COMPARE"}}
     },
     {
       "id": "E17",
-      "question": "[사람1]이랑 일한 사람들이 같이 일했던 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "worked_with", "negate": false, "person": "[사람1]"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "PATH"}}
+      "question": "홍길동님이랑 일한 사람들이 같이 일했던 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "worked_with", "negate": false, "person": "홍길동"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "PATH"}}
     },
     {
       "id": "E18",
-      "question": "[고객사1] 프로젝트 마치고 바로 [고객사2]로 간 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사2]"]}}], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}
+      "question": "SKT 프로젝트 마치고 바로 LG유플러스로 간 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG유플러스"]}}], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}
     },
     {
       "id": "E19",
@@ -108,8 +108,8 @@
     },
     {
       "id": "E31",
-      "question": "[고객사1] 프로젝트 해본 사람 중에 같이 한 프로젝트가 제일 많은 3명",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}}], "answer_shape": {"type": "top_n", "n": 3, "by": "shared_project_count"}, "fallback": {"reason": "AGG"}}
+      "question": "SKT 프로젝트 해본 사람 중에 같이 한 프로젝트가 제일 많은 3명",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}], "answer_shape": {"type": "top_n", "n": 3, "by": "shared_project_count"}, "fallback": {"reason": "AGG"}}
     },
     {
       "id": "E20",
@@ -130,13 +130,13 @@
       "id": "E21",
       "previous": "E06",
       "question": "그중에 PL만",
-      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}, "role": {"match": "any", "texts": ["PL"]}, "period": {"kind": "recent_years", "value": 1}}], "answer_shape": {"type": "find"}, "fallback": null}
+      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}, "role": {"match": "any", "texts": ["PL"]}, "period": {"kind": "recent_years", "value": 1}}], "answer_shape": {"type": "find"}, "fallback": null}
     },
     {
       "id": "E26",
       "previous": "E05",
       "question": "그중에 공공 쪽 경험 있는 사람만",
-      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["[고객사1]"]}, "min_years": 3}, {"type": "participation", "negate": false, "domain": {"match": "any", "texts": ["공공"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+      "expected": {"mode": "continue", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}, "min_years": 3}, {"type": "participation", "negate": false, "domain": {"match": "any", "texts": ["공공"]}}], "answer_shape": {"type": "find"}, "fallback": null}
     },
     {
       "id": "E22",
