@@ -3,7 +3,7 @@
   "version": "2026-11-18",
   "expected_format": {
     "note": "분해 결과는 text만 비교한다. codes, status, method는 질의 정규화 단계에서 채우므로 여기서 보지 않는다. null인 칸은 생략한다.",
-    "single_value": "\"program\": \"SOFA\"  (값 객체 하나는 text 문자열로 줄여 쓴다)",
+    "single_value": "\"person\": \"홍길동\", \"project\": {\"text\": \"VEKTA 2차\", \"conditions\": \"2차\"}  (값 객체 하나는 text만 쓴다. 사업과 프로젝트는 project 칸 하나)",
     "value_list": "\"tech\": {\"match\": \"all\", \"texts\": [\"AWS\", \"Redis\"]}",
     "previous": "재질의 케이스는 previous에 이전 케이스 id를 적는다. 기대 blocks는 이전 조건과 합친 전체다"
   },
@@ -133,7 +133,7 @@
       "expected": {
         "mode": "new",
         "blocks": [
-          {"type": "participation", "negate": false, "program": "SOFA"}
+          {"type": "participation", "negate": false, "project": {"text": "SOFA"}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": null
@@ -249,7 +249,7 @@
       "expected": {
         "mode": "new",
         "blocks": [
-          {"type": "program_all_stages", "negate": false, "program": "NEXOLA"}
+          {"type": "program_all_stages", "negate": false, "project": {"text": "NEXOLA"}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": null
@@ -331,7 +331,7 @@
       "expected": {
         "mode": "new",
         "blocks": [
-          {"type": "participation", "negate": false, "program": "SOFA"},
+          {"type": "participation", "negate": false, "project": {"text": "SOFA"}},
           {"type": "has_skill", "negate": true,
            "tech": {"match": "all", "texts": ["Redis"]}}
         ],
@@ -421,8 +421,8 @@
       "expected": {
         "mode": "new",
         "blocks": [
-          {"type": "participation", "negate": false, "program": "SOFA"},
-          {"type": "participation", "negate": false, "program": "KEPLA"}
+          {"type": "participation", "negate": false, "project": {"text": "SOFA"}},
+          {"type": "participation", "negate": false, "project": {"text": "KEPLA"}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "ORDER"}
@@ -592,6 +592,34 @@
         "fallback": null
       },
       "note": "연차 = 총 경력 (팀 확정 2026-11-18)"
+    },
+    {
+      "id": "D41",
+      "covers": ["participation", "project", "conditions", "차수"],
+      "question": "VEKTA 2차 참여자",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "project": {"text": "VEKTA 2차", "conditions": "2차"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D42",
+      "covers": ["participation", "project", "conditions", "연도", "period"],
+      "question": "22년 KEPLA 참여자",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "project": {"text": "KEPLA", "conditions": "22년"},
+           "period": {"kind": "range", "from": "2022-01-01", "to": "2022-12-31"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      },
+      "note": "연도는 conditions와 period에 둘 다 넣는다 (#70)"
     }
   ]
 }

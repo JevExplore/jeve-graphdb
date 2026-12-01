@@ -159,6 +159,16 @@
       "id": "E25",
       "question": "15년부터 18년 사이 입사한 DBA",
       "expected": {"mode": "new", "blocks": [{"type": "hire_period", "negate": false, "basis": "hire", "period": {"kind": "range", "from": "2015-01-01", "to": "2018-12-31"}}, {"type": "participation", "negate": false, "role": {"match": "any", "texts": ["DBA"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E26",
+      "question": "MIRAK 사업에서 PM 했던 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "project": {"text": "MIRAK"}, "role": {"match": "any", "texts": ["PM"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E27",
+      "question": "망품질 관리시스템 처음 구축할 때 있던 개발자",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "project": {"text": "망품질 관리시스템 처음 구축", "conditions": "처음 구축"}, "role": {"match": "any", "texts": ["개발자"]}}], "answer_shape": {"type": "find"}, "fallback": null}
     }
   ]
 }

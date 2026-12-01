@@ -24,7 +24,9 @@ def canonical_block(block):
         if isinstance(value, dict) and "texts" in value:
             texts = sorted(map(lookup_key, value["texts"]))
             out[key] = {"match": value.get("match") if len(texts) > 1 else None, "texts": texts}
-        elif key in ("project", "program", "person"):
+        elif key == "project":
+            out[key] = {k: lookup_key(v) for k, v in value.items()}
+        elif key == "person":
             out[key] = lookup_key(value)
     return json.dumps(out, ensure_ascii=False, sort_keys=True)
 

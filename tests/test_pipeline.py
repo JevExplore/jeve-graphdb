@@ -66,7 +66,7 @@ def test_continue(model):
     assert second["result"]["previous_query_id"] == first["session"]
     assert second["result"]["previous_question"] == "SKT 프로젝트 한 사람"
 
-    outputs.append(output({"type": "participation", "program": "SOFA"}))
+    outputs.append(output({"type": "participation", "project": {"text": "SOFA"}}))
     third = pipeline.ask("SOFA 해 본 사람", previous_id=second["session"])["result"]
     assert third["previous_query_id"] is None and third["previous_question"] is None
 
