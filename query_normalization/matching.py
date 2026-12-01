@@ -12,9 +12,10 @@ FIELDS = [*NAME_FIELDS, *MASTER_FIELDS]
 WORKS = ["client", "program", "project"]
 LEGAL_FORMS = ("주식회사", "유한회사", "(주)", "(유)", "(사)", "(학)")
 PROGRAM_ALIAS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
-HONORIFIC = re.compile(r"\s*[님씨]$")
 VERSION = re.compile(r"^(?P<head>.*?\D)\s*v?\d+(?:\.\d+)*[a-z]?$", re.IGNORECASE)
 SPACES = r"\s*"
+# 분해가 이름 뒤에 남긴 말. 목록에 이 말로 끝나는 이름은 없다
+SUFFIXES = {"person": re.compile(r"\s*[님씨]$"), **dict.fromkeys(WORKS, re.compile(r"\s*(사업|프로젝트)$"))}
 
 
 def lookup_key(text):
@@ -149,8 +150,7 @@ def term_value(kind, text):
 def name_value(kind, text):
     """(칸, 값 객체). 후보가 여럿이면(동명이인) 모두 넣는다.
     고객사·사업·프로젝트는 그 칸 목록에 없으면 다른 두 목록에서도 찾아, 찾은 종류의 칸으로 옮긴다 ("SOFA 프로젝트"를 고객사로 분해한 경우)."""
-    if kind == "person":
-        text = HONORIFIC.sub("", text.strip())
+    text = SUFFIXES[kind].sub("", text.strip())
     for found_kind in [kind] if kind == "person" else [kind, *(k for k in WORKS if k != kind)]:
         if codes := find_name(found_kind, text):
             method = next(iter(codes.values())) if len(codes) == 1 else "all_candidates"
