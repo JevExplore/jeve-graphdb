@@ -12,7 +12,6 @@ from agent import server
 from query_normalization import pipeline
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]}}
-PERSON = {"type": "worked_with", "person": "[사람1]"}
 TTL = 1800
 
 
@@ -52,11 +51,10 @@ class FakeRedis:
 
 @pytest.fixture
 def agent(monkeypatch):
-    """Redis, 질문 분해, Neo4j 검색, Text2Cypher를 정해 둔 값으로 바꾼다. 되묻기는 끈다."""
+    """Redis, 질문 분해, Neo4j 검색, Text2Cypher를 정해 둔 값으로 바꾼다."""
     redis, outputs, rows = FakeRedis(), [], []
     for key in server.REQUIRED:
         monkeypatch.setenv(key, os.environ.get(key) or "test")
-    monkeypatch.setenv("ASK_USER", "0")
     monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
     monkeypatch.setattr(server, "store", lambda: redis)
     monkeypatch.setattr(pipeline, "decompose", lambda *_: (copy.deepcopy(outputs.pop(0)), None))
@@ -73,10 +71,6 @@ def call(endpoint, body, token=None):
 def question(text, previous=None, user="u1", token=None):
     body = server.Question(question=text, previous_session_id=previous, user_id=user)
     return call(server.post_question, body, token)
-
-
-def answers(sid, picked, user="u1"):
-    return call(server.post_answers, server.Answers(session_id=sid, answers=picked, user_id=user))
 
 
 def test_ready_cuts_rows_and_saves_session(agent):
@@ -98,30 +92,6 @@ def test_previous_session(agent):
     assert question("그중에 PL만", previous="없는-id") == (400, {"error": "INVALID_PREVIOUS"})
     status, got = question("그중에 PL만", previous=first)
     assert status == 200 and redis.session(got["session_id"])["previous_id"] == first
-
-
-def test_ask_then_answers(agent, monkeypatch):
-    redis, outputs, _ = agent
-    monkeypatch.setenv("ASK_USER", "1")
-    status, asked = question("김민수님이랑 일한 사람")
-    sid = asked["session_id"]
-    assert status == 200 and asked["status"] == "ask" and redis.session(sid)["asked"]
-    assert answers(sid, {"q1": [9]}) == (400, {"error": "INVALID_ANSWER"})
-    assert answers(sid, {"q1": [0]}, user="u2") == (404, {"error": "SESSION_NOT_FOUND"})
-    outputs.append(output(PERSON))
-    status, got = answers(sid, {"q1": [0]})
-    assert status == 200 and got["status"] == "ready" and got["session_id"] == sid
-    assert redis.session(sid)["asked"] is None
-    assert answers(sid, {"q1": [0]}) == (404, {"error": "SESSION_NOT_FOUND"})
-
-
-def test_none_answer_ends_and_deletes(agent, monkeypatch):
-    redis, _, _ = agent
-    monkeypatch.setenv("ASK_USER", "1")
-    sid = question("김민수님이랑 일한 사람")[1]["session_id"]
-    status, got = answers(sid, {"q1": [2]})
-    assert status == 200 and got["status"] == "end" and got["guide"]
-    assert redis.session(sid) is None
 
 
 def test_fallback_failure_ends_without_session(agent, monkeypatch):
@@ -172,7 +142,6 @@ def test_internal_token(agent, monkeypatch):
     unauthorized = (401, {"error": "UNAUTHORIZED"})
     assert question("SKT 프로젝트 한 사람") == unauthorized
     assert question("SKT 프로젝트 한 사람", token="wrong") == unauthorized
-    assert answers("없는-id", {"q1": [0]}) == unauthorized
     assert question("SKT 프로젝트 한 사람", token="secret")[0] == 200
 
 
