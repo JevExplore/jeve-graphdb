@@ -61,7 +61,7 @@ def post_question(body: Question, x_internal_token: str | None = Header(None)):
         sessions = {}
         if previous := body.previous_session_id:
             prior = load(previous, body.user_id)
-            if not prior or "decomposed" not in prior:
+            if not prior:
                 raise Rejected("INVALID_PREVIOUS")
             sessions[previous] = prior
         return lambda s: pipeline.ask(body.question, previous, s), sessions
