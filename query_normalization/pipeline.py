@@ -4,7 +4,7 @@ import uuid
 from cypher_conversion.build import check_query
 from query_normalization import jev
 from query_normalization.decompose import decompose
-from query_normalization.matching import MASTER_FIELDS, has_person, match, value_objects
+from query_normalization.matching import MASTER_FIELDS, Unsupported, has_person, match, value_objects
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
@@ -60,7 +60,10 @@ def interpret(question, previous):
         raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
 
     decomposed = copy.deepcopy(got)
-    result = match(got)
+    try:
+        result = match(got)
+    except Unsupported as error:
+        raise Stop(str(error)) from None
     if any(kind in MASTER_FIELDS and has_person(value["text"]) for kind, value in value_objects(result["blocks"])):
         return decomposed, None
     if pending := [(kind, value) for kind, value in value_objects(result["blocks"]) if value["status"] == "pending"]:

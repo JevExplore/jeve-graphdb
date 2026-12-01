@@ -176,9 +176,14 @@ def move_domains(block):
         del block["client"]
 
 
+class Unsupported(ValueError):
+    """블록으로 나타낼 수 없는 조건. 안내 문구를 담는다."""
+
+
 def match(result):
     """분해 결과의 표현(texts, 문자열 칸)을 값 객체로 바꾼다.
-    이름을 옮길 칸(사업, 프로젝트)이 이미 차 있으면 같은 블록을 하나 더 만든다 ("SOFA랑 KEPLA 둘 다")."""
+    이름을 옮길 칸(사업, 프로젝트)이 이미 차 있으면 같은 블록을 하나 더 만든다 ("SOFA랑 KEPLA 둘 다").
+    "또는"으로 묶은 고객사 중 다른 칸으로 옮길 이름이 있으면 블록이 "그리고"가 되므로 안내하고 끝낸다 ("SKT나 SOFA")."""
     blocks = []
     for block in result["blocks"]:
         move_domains(block)
@@ -188,9 +193,13 @@ def match(result):
         client = block.pop("client", None)
         names = [("client", t) for t in (client or {}).get("texts", [])]
         names += [(kind, block.pop(kind)) for kind in ("person", "program", "project") if kind in block]
+        found = [name_value(kind, text) for kind, text in names]
+        either = found[:len(client["texts"])] if client and client["match"] == "any" else []
+        if len(either) > 1 and any(kind != "client" for kind, _ in either):
+            texts = "', '".join(value["text"] for _, value in either)
+            raise Unsupported(f"'{texts}'처럼 고객사, 사업, 프로젝트를 \"또는\"으로 묶은 조건은 아직 찾을 수 없어요. 하나씩 나눠서 물어봐 주세요.")
         extra = []
-        for kind, text in names:
-            kind, value = name_value(kind, text)
+        for kind, value in found:
             if kind == "client":
                 block.setdefault("client", {"match": (client or {}).get("match", "any"), "values": []})["values"].append(value)
             elif kind in block:

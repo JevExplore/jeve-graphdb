@@ -1,6 +1,6 @@
 import pytest
 
-from query_normalization.matching import match, name_value, resolve
+from query_normalization.matching import Unsupported, match, name_value, resolve
 from scripts.eval_decompose import load_cases
 
 pytestmark = pytest.mark.needs_data
@@ -63,12 +63,19 @@ def test_match():
 
 
 def test_two_programs_split():
-    result = {"blocks": [{"type": "participation", "negate": False, "client": {"match": "any", "texts": ["SOFA", "KEPLA"]},
+    result = {"blocks": [{"type": "participation", "negate": False, "client": {"match": "all", "texts": ["SOFA", "KEPLA"]},
                           "role": {"match": "any", "texts": ["PM"]}}]}
     blocks = match(result)["blocks"]
     assert [b["program"]["codes"] for b in blocks] == [["B0011"], ["B0012"]]
     assert [[v["codes"] for v in b["role"]["values"]] for b in blocks] == [[["R0001"]], [["R0001"]]]
     assert not any("client" in b for b in blocks)
+
+
+@pytest.mark.parametrize("texts", [["SKT", "SOFA"], ["SOFA", "KEPLA"]])
+def test_either_names_moving_out_unsupported(texts):
+    block = {"type": "participation", "negate": False, "client": {"match": "any", "texts": texts}}
+    with pytest.raises(Unsupported, match="또는"):
+        match({"blocks": [block]})
 
 
 @pytest.mark.parametrize("block, client, domain", [

@@ -145,6 +145,13 @@ def test_glued_person_twice_ends(model):
     assert len(calls) == 2
 
 
+def test_either_names_moving_out_ends(model):
+    calls, outputs = model
+    outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["SKT", "SOFA"]}}))
+    assert pipeline.ask("SKT나 SOFA 해 본 사람")["message"].startswith("'SKT', 'SOFA'처럼")
+    assert len(calls) == 1
+
+
 def test_unknown_names_end_together(model):
     _, outputs = model
     outputs.append(output({"type": "worked_with", "person": "이서현"},
