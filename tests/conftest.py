@@ -3,7 +3,7 @@ import os
 import pytest
 from dotenv import load_dotenv
 
-from query_normalization.masking import ROOT
+from query_normalization.data import ROOT
 
 
 def pytest_configure(config):

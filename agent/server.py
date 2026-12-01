@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from cypher_conversion.run import run
 from query_normalization import pipeline
-from query_normalization.masking import ROOT
+from query_normalization.data import ROOT
 from text2cypher.answer import answer
 from text2cypher.result import SHOW_ROWS
 
