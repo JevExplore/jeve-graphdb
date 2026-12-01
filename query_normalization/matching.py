@@ -74,7 +74,7 @@ def matched_value(kind, text):
     code, method = resolve(kind, text) if kind in MASTER_FIELDS else (None, None)
     if code:
         return {"text": text, "codes": [code], "status": "confirmed", "method": method}
-    # 사람·고객사·사업·프로젝트와 사전이 정할 수 없다고 한 역할은 User1에게, 나머지는 Sub 3의 Jev 판정으로 간다
+    # 사람·고객사·사업·프로젝트와 사전이 정할 수 없다고 한 역할은 안내하고 끝내고, 나머지는 Jev 판정으로 간다
     status = "ask_user" if kind in TAGS or method == "no_answer" else "pending"
     return {"text": text, "codes": [], "status": status}
 
