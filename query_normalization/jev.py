@@ -72,11 +72,11 @@ def criteria(kind):
     return {**options, NONE_LABEL: none, UNSURE_LABEL: unsure}
 
 
-def request(masked_question, pending):
+def request(question, pending):
     """(state, 질문들). pending은 [(종류, 표현)], 질문 ID는 q0부터 pending 순서다."""
     questions = {f"q{i}": {"type": "choice", "instructions": SPEC[kind][0].format(text) + SPEC[kind][1],
                            "criteria": criteria(kind)} for i, (kind, text) in enumerate(pending)}
-    return {"작업": TASK, "질문": masked_question}, questions
+    return {"작업": TASK, "질문": question}, questions
 
 
 def ask(state, questions):

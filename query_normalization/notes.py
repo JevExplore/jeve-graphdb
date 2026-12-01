@@ -1,4 +1,5 @@
-from query_normalization.masking import TAGS, kind_of, people
+from query_normalization.data import people
+from query_normalization.matching import NAME_FIELDS, value_objects
 
 COUNTS = {2: "두 ", 3: "세 ", 4: "네 "}
 END_MESSAGES = {
@@ -9,31 +10,24 @@ END_MESSAGES = {
 }
 
 
-def include_all(names):
-    """후보가 여럿인 이름(동명이인, 그룹 이름)은 후보를 모두 넣는다. (names, 안내 문장)."""
-    names, notes = dict(names), []
-    for tag, name in names.items():
-        if "chosen" in name or len(name["codes"]) < 2:
-            continue
-        names[tag] = {**name, "chosen": sorted(name["codes"]), "chosen_by": "all_candidates"}
-        n, text = len(name["codes"]), name["text"]
-        notes.append(f"'{text}'님이 {COUNTS.get(n, n)}명이라 모두 조건에 넣었어요." if kind_of(tag) == "person"
-                     else f"'{text}'에 맞는 후보 {n}개를 모두 조건에 넣었어요.")
-    return names, notes
-
-
-def given_name_notes(names, masked):
-    """성을 빼고 부른 이름이 한 사람에게만 맞으면 누구로 찾았는지 알린다. 이번 질문에 나온 이름만."""
+def found_notes(blocks):
+    """후보를 모두 넣었거나 성을 뺀 이름으로 찾은 값을 알리는 문장. 같은 값은 한 번만."""
     full = {p["person_id"]: p["person_name"] for p in people()}
-    return [f"'{name['text']}'님을 {full[code]}님으로 찾았어요."
-            for tag, name in names.items() if tag in masked and list(name["codes"].values()) == ["given_name"]
-            for code in name["codes"]]
+    notes = {}
+    for kind, value in value_objects(blocks):
+        text, n = value["text"], len(value["codes"])
+        if value.get("method") == "all_candidates":
+            notes[f"'{text}'님이 {COUNTS.get(n, n)}명이라 모두 조건에 넣었어요." if kind == "person"
+                  else f"'{text}'에 맞는 후보 {n}개를 모두 조건에 넣었어요."] = None
+        elif value.get("method") == "given_name":
+            notes[f"'{text}'님을 {full[value['codes'][0]]}님으로 찾았어요."] = None
+    return list(notes)
 
 
 def end_message(failed):
     """[(종류, 표현)] → 끝낼 때의 안내. 같은 문구를 쓰는 표현은 한 문장에 모은다."""
     grouped = {}
     for kind, text in failed:
-        key = kind if kind in ("person", "client") else "name" if kind in TAGS else "term"
+        key = kind if kind in ("person", "client") else "name" if kind in NAME_FIELDS else "term"
         grouped.setdefault(key, {})[text] = None
     return "\n".join(END_MESSAGES[key].format(", ".join(f"'{t}'" for t in texts)) for key, texts in grouped.items())

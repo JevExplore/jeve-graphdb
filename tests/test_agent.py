@@ -11,7 +11,7 @@ from neo4j.time import Date
 from agent import server
 from query_normalization import pipeline
 
-SKT = {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]}}
+SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}
 TTL = 1800
 
 
