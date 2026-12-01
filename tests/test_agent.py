@@ -90,6 +90,8 @@ def test_previous_session(agent):
     first = question("SKT 프로젝트 한 사람")[1]["session_id"]
     assert question("그중에 PL만", previous=first, user="u2") == (400, {"error": "INVALID_PREVIOUS"})
     assert question("그중에 PL만", previous="없는-id") == (400, {"error": "INVALID_PREVIOUS"})
+    redis.set(server.SESSION_KEY.format("대기"), json.dumps({"masked": "SKT 프로젝트 한 사람", "user_id": "u1"}), TTL)
+    assert question("그중에 PL만", previous="대기") == (400, {"error": "INVALID_PREVIOUS"})
     status, got = question("그중에 PL만", previous=first)
     assert status == 200 and redis.session(got["session_id"])["previous_id"] == first
 
