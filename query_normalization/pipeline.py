@@ -1,17 +1,14 @@
 import copy
-import os
 import re
 import uuid
 
-from dotenv import load_dotenv
-
 from cypher_conversion.build import check_query
 from query_normalization import jev
-from query_normalization.ask import apply_answers, end_message, given_name_notes, include_all, name_questions
 from query_normalization.decompose import decompose, to_json, user_message
-from query_normalization.masking import (FIELDS, ROOT, TAGS, kind_of, leaked_names, mask, masked_texts, remask,
-                                         strings, unmask, value_object)
+from query_normalization.masking import (FIELDS, TAGS, kind_of, leaked_names, mask, masked_texts, remask, strings,
+                                         unmask, value_object)
 from query_normalization.matching import match
+from query_normalization.notes import end_message, given_name_notes, include_all
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
 PERSON_TAG = re.compile(rf"\[{TAGS['person']}\d+\]")
@@ -23,23 +20,15 @@ class Stop(Exception):
     """안내 문구와 함께 끝낸다."""
 
 
-def asking():
-    """.env의 ASK_USER=1이면 User1에게 되묻고, 아니면 후보를 모두 넣는다."""
-    load_dotenv(ROOT / ".env")
-    return os.getenv("ASK_USER") == "1"
-
-
 def ask(question, previous_id=None, sessions=SESSIONS):
-    """새 질문. 재질의면 이전 ready의 session을 previous_id로 넘긴다. 결과는 ask, end, ready 중 하나다.
+    """새 질문. 재질의면 이전 ready의 session을 previous_id로 넘긴다. 결과는 end, ready 중 하나다.
     sessions는 세션 저장소다. 검색 에이전트는 요청마다 Redis에서 꺼낸 세션만 담아 넘긴다."""
     prior = sessions.get(previous_id, {})
     if previous_id and not prior:
         raise ValueError(f"{previous_id}는 없거나 만료된 검색이다")
-    if prior and "decomposed" not in prior:
-        raise ValueError(f"{previous_id}는 아직 결과가 나오지 않은 검색이다")
     masked, names = mask(question, prior.get("names"))
     sid = str(uuid.uuid4())
-    sessions[sid] = {"masked": masked, "names": names, "previous_id": previous_id, "asked": None}
+    sessions[sid] = {"masked": masked, "names": names, "previous_id": previous_id}
     try:
         return proceed(sid, sessions)
     except Exception:
@@ -47,29 +36,12 @@ def ask(question, previous_id=None, sessions=SESSIONS):
         raise
 
 
-def reply(sid, answers, sessions=SESSIONS):
-    """되묻기 답 ({"q1": [0]})을 반영하고 이어서 처리한다. 분해나 Jev가 실패하면 같은 답으로 다시 부를 수 있다."""
-    session = sessions[sid]
-    if not session["asked"]:
-        raise ValueError(f"{sid}에는 답할 질문이 없다")
-    names, message = apply_answers(session["names"], session["asked"], answers)
-    if message:
-        return end(sid, message, sessions)
-    session["names"] = names
-    return proceed(sid, sessions)
-
-
 def proceed(sid, sessions):
-    session, asking_user = sessions[sid], asking()
-    if unknown := next((name["text"] for name in session["names"].values() if not name["codes"]), None):
-        return end(sid, end_message([("person", unknown)]), sessions)
-    notes = given_name_notes(session["names"], session["masked"])
-    if not asking_user:
-        session["names"], included = include_all(session["names"])
-        notes = included + notes
-    elif asked := name_questions(session["names"]):
-        session["asked"] = asked
-        return {"status": "ask", "session": sid, "questions": list(asked.values())}
+    session = sessions[sid]
+    if unknown := [("person", name["text"]) for name in session["names"].values() if not name["codes"]]:
+        return end(sid, end_message(unknown), sessions)
+    session["names"], included = include_all(session["names"])
+    notes = included + given_name_notes(session["names"], session["masked"])
 
     prior = sessions.get(session["previous_id"], {})
     previous = (prior["masked"], prior["decomposed"]) if prior else None
@@ -87,7 +59,7 @@ def proceed(sid, sessions):
     except Stop as stop:
         return end(sid, str(stop), sessions)
 
-    session.update(decomposed=decomposed, asked=None)
+    session["decomposed"] = decomposed
     prior = prior if result["mode"] == "continue" else {}
     used = session["masked"] + prior.get("masked", "") + to_json(decomposed)
     return {"status": "ready", "session": sid, "notes": notes, "result": {

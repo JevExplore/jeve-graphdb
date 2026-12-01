@@ -23,7 +23,7 @@ def output(*blocks, mode="new", fallback=None, shape=None):
 
 @pytest.fixture
 def model(monkeypatch):
-    """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다. 되묻기는 켠다."""
+    """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다."""
     calls, outputs = [], []
 
     def fake(question, previous=None):
@@ -32,15 +32,7 @@ def model(monkeypatch):
 
     monkeypatch.setattr(pipeline, "decompose", fake)
     monkeypatch.setattr(jev, "ask", lambda *_: pytest.fail("Jev를 부르면 안 된다"))
-    monkeypatch.setenv("ASK_USER", "1")
     return calls, outputs
-
-
-@pytest.fixture
-def quiet(model, monkeypatch):
-    """.env와 상관없이 ASK_USER가 없는 기본 상태 (되묻지 않음)."""
-    monkeypatch.setattr(pipeline, "load_dotenv", lambda *_: None)
-    monkeypatch.delenv("ASK_USER", raising=False)
 
 
 @pytest.fixture
@@ -69,26 +61,6 @@ def test_ready(model):
     assert "question" not in result
 
 
-def test_ask_then_reply_then_continue(model):
-    calls, outputs = model
-    first = pipeline.ask("김민수님이랑 일한 사람")
-    assert first["status"] == "ask" and calls == []
-
-    outputs.append(output({"type": "worked_with", "person": "[사람1]"}))
-    ready = pipeline.reply(first["session"], {"q1": [1]})
-    assert ready["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": ["V0074"]}}
-
-    outputs.append(output({"type": "worked_with", "person": "[사람1]"},
-                          {"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]}}, mode="continue"))
-    again = pipeline.ask("그중에 김민수님이랑 SKT 한 사람", previous_id=first["session"])
-    result = again["result"]
-    assert again["status"] == "ready" and calls[-1][1][0] == "[사람1]님이랑 일한 사람"
-    assert result["masked_question"] == "그중에 [사람1]님이랑 [고객사1] 한 사람"
-    assert result["previous_query_id"] == first["session"]
-    assert result["previous_masked_question"] == "[사람1]님이랑 일한 사람"
-    assert result["blocks"][0]["person"]["codes"] == ["V0074"]
-
-
 def test_placeholders_only_in_use(model):
     _, outputs = model
     outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["[고객사1]"]}}))
@@ -104,19 +76,9 @@ def test_placeholders_only_in_use(model):
     assert third["previous_masked_question"] == "[사업1] 해 본 사람" and list(third["placeholders"]) == ["[사업1]"]
 
 
-def test_previous_must_be_ready(model):
-    first = pipeline.ask("김민수님이랑 일한 사람")
-    with pytest.raises(ValueError, match="아직 결과가"):
-        pipeline.ask("그중에 PL만", previous_id=first["session"])
+def test_previous_must_exist(model):
     with pytest.raises(ValueError, match="없거나 만료된"):
         pipeline.ask("그중에 PL만", previous_id="없는-id")
-
-
-def test_none_answer_ends(model):
-    calls, _ = model
-    first = pipeline.ask("김민수님이랑 일한 사람")
-    assert pipeline.reply(first["session"], {"q1": [2]})["status"] == "end"
-    assert calls == [] and first["session"] not in pipeline.SESSIONS
 
 
 def test_no_data_ends(model):
@@ -190,18 +152,6 @@ def test_failed_ask_leaves_no_session(model, monkeypatch):
     assert set(pipeline.SESSIONS) == before
 
 
-def test_reply_retry_after_failure(model):
-    _, outputs = model
-    first = pipeline.ask("김민수님이랑 일한 사람")
-    with pytest.raises(IndexError):
-        pipeline.reply(first["session"], {"q1": [1]})
-    outputs.append(output({"type": "worked_with", "person": "[사람1]"}))
-    ready = pipeline.reply(first["session"], {"q1": [1]})
-    assert ready["result"]["placeholders"] == {"[사람1]": {"type": "Person", "codes": ["V0074"]}}
-    with pytest.raises(ValueError):
-        pipeline.reply(first["session"], {"q1": [1]})
-
-
 def test_jev_missing_answer_ends(model, monkeypatch):
     _, outputs = model
     outputs.append(output(MONGO))
@@ -209,7 +159,7 @@ def test_jev_missing_answer_ends(model, monkeypatch):
     assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"].startswith("'몽고'에 맞는 항목이")
 
 
-def test_quiet_includes_all_names(model, quiet):
+def test_includes_all_names(model):
     calls, outputs = model
     outputs.append(output({"type": "worked_with", "person": "[사람1]"}))
     got = pipeline.ask("김민수님이랑 일한 사람")
@@ -223,7 +173,7 @@ GLUED = {"type": "worked_with", "role": {"match": "any", "texts": ["[사람1] PM
 
 @pytest.mark.parametrize("glued", ["[사람1] PM", '담당자 "[사람1]'])
 @pytest.mark.parametrize("fallback", [None, {"reason": "PATH"}])
-def test_glued_person_decomposes_again(model, quiet, fallback, glued):
+def test_glued_person_decomposes_again(model, fallback, glued):
     calls, outputs = model
     outputs += [output({**GLUED, "role": {"match": "any", "texts": [glued]}}, fallback=fallback),
                 output({"type": "worked_with", "person": "[사람1]"}, fallback=fallback)]
@@ -232,14 +182,14 @@ def test_glued_person_decomposes_again(model, quiet, fallback, glued):
     assert leaked_names(json.dumps(got["result"], ensure_ascii=False)) == []
 
 
-def test_glued_person_twice_ends(model, quiet):
+def test_glued_person_twice_ends(model):
     calls, outputs = model
     outputs += [output(GLUED), output(GLUED)]
     assert pipeline.ask("이서연 PM이랑 일한 사람") == {"status": "end", "message": pipeline.GUARD_MESSAGE}
     assert len(calls) == 2
 
 
-def test_honorific_only_is_person(model, quiet):
+def test_honorific_only_is_person(model):
     calls, outputs = model
     outputs.append(output({"type": "worked_with", "person": "[사람1]님"}))
     person = pipeline.ask("이서연님이랑 일한 사람")["result"]["blocks"][0]["person"]
@@ -250,7 +200,7 @@ def test_honorific_only_is_person(model, quiet):
     ("SKT PM 해 본 사람", "[고객사1] PM"),
     ("SKT 2차 PM 해 본 사람", "[고객사1]2차 PM"),
 ])
-def test_glued_client_text_masked_again(model, quiet, question, text):
+def test_glued_client_text_masked_again(model, question, text):
     _, outputs = model
     outputs.append(output({"type": "participation", "role": {"match": "any", "texts": [text]}}))
     got = pipeline.ask(question)
@@ -259,14 +209,14 @@ def test_glued_client_text_masked_again(model, quiet, question, text):
     assert "SKT" not in json.dumps(got["result"], ensure_ascii=False)
 
 
-def test_unmasked_text_kept(model, quiet):
+def test_unmasked_text_kept(model):
     _, outputs = model
     outputs.append(output({**SKT, "tech": {"match": "any", "texts": ["DNS"]}}))
     tech = pipeline.ask("NS에서 DNS 써 본 사람")["result"]["blocks"][0]["tech"]["values"][0]
     assert tech["text"] == "DNS" and tech["status"] == "confirmed"
 
 
-def test_ready_result_has_no_names(model, quiet):
+def test_ready_result_has_no_names(model):
     _, outputs = model
     outputs.append(output(SKT, {"type": "worked_with", "person": "[사람1]"}))
     got = pipeline.ask("SKT에서 이서연이랑 일한 사람")
@@ -280,7 +230,7 @@ def test_ready_result_has_no_names(model, quiet):
     ("광호님이랑 일한 사람", ["V0002", "V0020"], "'광호'님이 두 명이라 모두 조건에 넣었어요."),
     ("서연님이랑 일한 사람", ["V0159"], "'서연'님을 이서연님으로 찾았어요."),
 ])
-def test_quiet_given_name(model, quiet, question, codes, note):
+def test_given_name(model, question, codes, note):
     calls, outputs = model
     outputs.append(output({"type": "worked_with", "person": "[사람1]"}))
     got = pipeline.ask(question)
@@ -289,7 +239,7 @@ def test_quiet_given_name(model, quiet, question, codes, note):
 
 
 @pytest.mark.parametrize("name", ["이서현", "봉광호"])
-def test_unknown_name_ends_before_decompose(model, quiet, name):
+def test_unknown_name_ends_before_decompose(model, name):
     calls, _ = model
     before = set(pipeline.SESSIONS)
     got = pipeline.ask(f"{name}님이랑 일한 사람")
@@ -297,13 +247,7 @@ def test_unknown_name_ends_before_decompose(model, quiet, name):
     assert calls == [] and set(pipeline.SESSIONS) == before
 
 
-def test_given_name_asks(model):
-    got = pipeline.ask("광호님이랑 일한 사람")
-    (question,) = got["questions"]
-    assert question["text"] == "'광호'님이 두 명 있어요. 누구인가요?" and len(question["options"]) == 3
-
-
-def test_jev_none_ends(model, judge, quiet):
+def test_jev_none_ends(model, judge):
     (_, outputs), (_, answers) = model, judge
     outputs.append(output(MONGO))
     answers.append({"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97, "S0075 MongoDB": 0.03}})
