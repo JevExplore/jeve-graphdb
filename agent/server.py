@@ -61,7 +61,7 @@ def post_question(body: Question, x_internal_token: str | None = Header(None)):
         sessions = {}
         if previous := body.previous_session_id:
             prior = load(previous, body.user_id)
-            if not prior or "decomposed" not in prior:  # 되묻기를 기다리던 옛 세션에는 분해 결과가 없다
+            if not prior or "question" not in prior:  # 이름을 가리던 때의 옛 세션에는 원문 질문이 없다
                 raise Rejected("INVALID_PREVIOUS")
             sessions[previous] = prior
         return lambda s: pipeline.ask(body.question, previous, s), sessions
