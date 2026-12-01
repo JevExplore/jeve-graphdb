@@ -25,9 +25,9 @@ def found_notes(blocks):
 
 
 def end_message(failed):
-    """[(종류, 표현)] → 끝낼 때의 안내. 같은 문구를 쓰는 표현은 한 문장에 모은다."""
+    """못 찾은 값 [{"field", "text"}] → 끝낼 때의 안내. 같은 문구를 쓰는 표현은 한 문장에 모은다."""
     grouped = {}
-    for kind, text in failed:
-        key = kind if kind in ("person", "client") else "name" if kind in NAME_FIELDS else "term"
-        grouped.setdefault(key, {})[text] = None
+    for f in failed:
+        key = f["field"] if f["field"] in ("person", "client") else "name" if f["field"] in NAME_FIELDS else "term"
+        grouped.setdefault(key, {})[f["text"]] = None
     return "\n".join(END_MESSAGES[key].format(", ".join(f"'{t}'" for t in texts)) for key, texts in grouped.items())

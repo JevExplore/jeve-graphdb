@@ -18,6 +18,7 @@ class Stop(Exception):
 
 def ask(question, previous_id=None, sessions=SESSIONS):
     """새 질문. 재질의면 이전 ready의 session을 previous_id로 넘긴다. 결과는 end, ready 중 하나다.
+    못 찾은 값이 하나라도 있으면 검색하지 않고, 모든 단계에서 못 찾은 값을 모아 not_found와 안내를 담은 end로 끝낸다.
     sessions는 세션 저장소다. 검색 에이전트는 요청마다 Redis에서 꺼낸 세션만 담아 넘긴다. ready일 때만 세션을 남긴다."""
     prior = sessions.get(previous_id, {})
     if previous_id and not prior:
@@ -28,12 +29,14 @@ def ask(question, previous_id=None, sessions=SESSIONS):
         # 날짜가 아닌 기간)이면 분해를 한 번 더 한다
         for _ in range(ATTEMPTS):
             decomposed, result = interpret(question, previous)
-            if result and (result["fallback"] or valid(result)):
+            if result and (not_found(result) or result["fallback"] or valid(result)):
                 break
         else:
             raise Stop(GUARD_MESSAGE)
     except Stop as stop:
         return {"status": "end", "message": str(stop)}
+    if failed := not_found(result):
+        return {"status": "end", "message": end_message(failed), "not_found": failed}
 
     sid = str(uuid.uuid4())
     sessions[sid] = {"question": question, "decomposed": decomposed, "previous_id": previous_id}
@@ -51,7 +54,7 @@ def ask(question, previous_id=None, sessions=SESSIONS):
 
 
 def interpret(question, previous):
-    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과). 끝까지 못 찾은 값이 있으면 모두 모아 안내하고 끝낸다.
+    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과). 끝까지 못 찾은 값은 not_found로 남긴다.
     기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다."""
     got, _ = decompose(question, previous)
     check_shared(got)
@@ -72,9 +75,15 @@ def interpret(question, previous):
         for qid, (kind, value) in zip(questions, pending):
             if code := jev.decided(kind, answers.get(qid, {})):
                 value.update(codes=[code], status="confirmed", method="jev")
-    if failed := [(kind, value["text"]) for kind, value in value_objects(result["blocks"]) if value["status"] != "confirmed"]:
-        raise Stop(end_message(failed))
+            else:
+                value["status"] = "not_found"
     return decomposed, result
+
+
+def not_found(result):
+    """못 찾은 값 [{"field", "text"}]. 같은 값은 한 번만."""
+    found = {(kind, value["text"]): None for kind, value in value_objects(result["blocks"]) if value["status"] == "not_found"}
+    return [{"field": kind, "text": text} for kind, text in found]
 
 
 def valid(result):

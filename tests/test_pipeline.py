@@ -159,8 +159,19 @@ def test_unknown_names_end_together(model):
     before = set(pipeline.SESSIONS)
     assert pipeline.ask("이서현님이랑 일한 사람 중 LG전자 해 본 사람") == {"status": "end", "message":
         "'이서현'님을 찾을 수 없어서 검색할 수 없어요. 이름을 확인해 주세요.\n"
-        "고객사 목록에서 'LG전자'에 맞는 회사를 찾지 못해 검색할 수 없어요."}
+        "고객사 목록에서 'LG전자'에 맞는 회사를 찾지 못해 검색할 수 없어요.",
+        "not_found": [{"field": "person", "text": "이서현"}, {"field": "client", "text": "LG전자"}]}
     assert set(pipeline.SESSIONS) == before
+
+
+def test_names_and_jev_failures_end_together(model, judge):
+    (calls, outputs), (judged, answers) = model, judge
+    outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["LG전자"]},
+                           "tech": {"match": "all", "texts": ["몽고"]}}))
+    answers.append({"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97}})
+    got = pipeline.ask("LG전자 프로젝트에서 몽고 쓴 사람")
+    assert len(calls) == 1 and len(judged) == 1
+    assert got["not_found"] == [{"field": "client", "text": "LG전자"}, {"field": "tech", "text": "몽고"}]
 
 
 def test_jev_confirms(model, judge):
@@ -190,8 +201,9 @@ def test_jev_failures_end_together(model, judge):
     outputs.append(output({**MONGO, "domain": {"match": "any", "texts": ["금융"]}}))
     answers += [{"choice": jev.UNSURE_LABEL, "probabilities": {jev.UNSURE_LABEL: 0.9}},
                 {"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.7}}]
-    assert pipeline.ask("SKT 금융 프로젝트에서 몽고 쓴 사람")["message"] == (
-        "'금융', '몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")
+    got = pipeline.ask("SKT 금융 프로젝트에서 몽고 쓴 사람")
+    assert got["message"] == "'금융', '몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요."
+    assert got["not_found"] == [{"field": "domain", "text": "금융"}, {"field": "tech", "text": "몽고"}]
 
 
 def test_jev_missing_answer_ends(model, monkeypatch):
