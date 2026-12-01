@@ -158,6 +158,12 @@ def name_value(kind, text):
     return kind, {"text": text, "codes": [], "status": "not_found"}
 
 
+def has_person(text):
+    """기술·역할·도메인 표현에 직원 이름이 들어 있는지 ("이서연 PM")."""
+    key = lookup_key(text)
+    return any(name in key for name in name_index()["person"])
+
+
 def move_domains(block):
     """고객사 칸에 들어간 도메인 이름("제1금융 프로젝트")은 도메인 칸으로 옮긴다."""
     client = block.get("client")
