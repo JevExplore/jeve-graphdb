@@ -76,7 +76,7 @@
 
 | 칸 | 값 | 뜻 |
 |---|---|---|
-| `text` | 문자열 | 질문에 나온 표현 그대로. 사람 이름 뒤의 "님", "씨"는 뗀다 |
+| `text` | 문자열 | 질문에 나온 표현 그대로. 사람 이름 뒤의 "님", "씨"와 고객사, 사업, 프로젝트 이름 뒤의 "사업", "프로젝트"는 뗀다 |
 | `codes` | 코드 목록 | 확정된 코드. 역할 묶음("품질 담당")처럼 여러 코드로 펼쳐질 수 있어 목록이다 |
 | `status` | `pending` / `confirmed` / `not_found` | 사전에 없는 기술, 역할, 도메인은 Jev 판정 전까지 `pending`. `not_found`는 목록에서 못 찾은 이름(사람, 고객사, 사업, 프로젝트)이나 사전이 정할 수 없다고 한 역할이라 안내하고 끝낸다. 다음 단계로 넘길 때는 모두 `confirmed` |
 | `method` | `name` / `full_name` / `ko_name` / `display_name` / `abbr` / `dictionary` / `loose` / `version` / `suffix` / `jev` / `all_candidates` / `given_name` | 어떻게 확정했는지. `given_name`은 성을 뺀 이름("서연님")으로 찾은 사람이다. `all_candidates`는 후보가 여럿인 이름(동명이인)에 후보를 모두 넣은 값이다. master에서 찾으면 일치한 칸 이름("SKT" → `abbr`). 나머지는 jeve-jev 정규화 코드의 방법 이름과 맞춘다 |

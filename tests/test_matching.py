@@ -36,6 +36,8 @@ def test_eval_terms_resolved():
     ("person", "이서현", ("person", [], None)),
     ("client", "SK(주)", ("client", ["C0019"], "name")),
     ("client", "SK", ("client", ["C0019"], "name")),
+    ("client", "SKT 프로젝트", ("client", ["C0001"], "abbr")),
+    ("program", "SOFA 사업", ("program", ["B0011"], "abbr")),
     ("client", "SOFA", ("program", ["B0011"], "abbr")),
     ("project", "MIRAK", ("program", ["B0001"], "abbr")),
     ("client", "LG전자", ("client", [], None)),
