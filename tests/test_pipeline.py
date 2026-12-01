@@ -127,6 +127,24 @@ def test_name_in_wrong_field_moves(model):
     assert "client" not in block and block["program"]["codes"] == ["B0011"]
 
 
+GLUED = {"type": "worked_with", "role": {"match": "any", "texts": ["이서연 PM"]}}
+
+
+@pytest.mark.parametrize("fallback", [None, {"reason": "PATH"}])
+def test_glued_person_decomposes_again(model, fallback):
+    calls, outputs = model
+    outputs += [output(GLUED, fallback=fallback), output({"type": "worked_with", "person": "이서연"}, fallback=fallback)]
+    got = pipeline.ask("이서연 PM이랑 일한 사람")
+    assert len(calls) == 2 and got["result"]["blocks"][0]["person"]["codes"] == ["V0159"]
+
+
+def test_glued_person_twice_ends(model):
+    calls, outputs = model
+    outputs += [output(GLUED), output(GLUED)]
+    assert pipeline.ask("이서연 PM이랑 일한 사람") == {"status": "end", "message": pipeline.GUARD_MESSAGE}
+    assert len(calls) == 2
+
+
 def test_unknown_names_end_together(model):
     _, outputs = model
     outputs.append(output({"type": "worked_with", "person": "이서현"},

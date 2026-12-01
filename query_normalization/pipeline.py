@@ -4,7 +4,7 @@ import uuid
 from cypher_conversion.build import check_query
 from query_normalization import jev
 from query_normalization.decompose import decompose
-from query_normalization.matching import match, value_objects
+from query_normalization.matching import MASTER_FIELDS, has_person, match, value_objects
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
@@ -24,10 +24,11 @@ def ask(question, previous_id=None, sessions=SESSIONS):
         raise ValueError(f"{previous_id}는 없거나 만료된 검색이다")
     previous = (prior["question"], prior["decomposed"]) if prior else None
     try:
-        # Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸, 날짜가 아닌 기간)이면 분해를 한 번 더 한다
+        # 사람 이름이 다른 칸에 붙어 왔거나, Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸,
+        # 날짜가 아닌 기간)이면 분해를 한 번 더 한다
         for _ in range(ATTEMPTS):
             decomposed, result = interpret(question, previous)
-            if result["fallback"] or valid(result):
+            if result and (result["fallback"] or valid(result)):
                 break
         else:
             raise Stop(GUARD_MESSAGE)
@@ -50,7 +51,8 @@ def ask(question, previous_id=None, sessions=SESSIONS):
 
 
 def interpret(question, previous):
-    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과). 끝까지 못 찾은 값이 있으면 모두 모아 안내하고 끝낸다."""
+    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과). 끝까지 못 찾은 값이 있으면 모두 모아 안내하고 끝낸다.
+    기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다."""
     got, _ = decompose(question, previous)
     check_shared(got)
     if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
@@ -59,6 +61,8 @@ def interpret(question, previous):
 
     decomposed = copy.deepcopy(got)
     result = match(got)
+    if any(kind in MASTER_FIELDS and has_person(value["text"]) for kind, value in value_objects(result["blocks"])):
+        return decomposed, None
     if pending := [(kind, value) for kind, value in value_objects(result["blocks"]) if value["status"] == "pending"]:
         state, questions = jev.request(question, [(kind, value["text"]) for kind, value in pending])
         answers = jev.ask(state, questions)
