@@ -8,7 +8,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from dotenv import load_dotenv
 
-from query_normalization.masking import ROOT, read
+from query_normalization.data import ROOT, read
 
 AUTO_THRESHOLD = 0.85
 NONE_LABEL, UNSURE_LABEL = "해당 없음", "판단 불가"

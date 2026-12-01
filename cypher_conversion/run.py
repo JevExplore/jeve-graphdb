@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from neo4j import READ_ACCESS, GraphDatabase, unit_of_work
 
 from cypher_conversion.build import build_cypher
-from query_normalization.masking import ROOT
+from query_normalization.data import ROOT
 
 TIMEOUT_SECONDS = 10
 
