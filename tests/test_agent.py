@@ -101,7 +101,16 @@ def test_fallback_failure_ends_without_session(agent, monkeypatch):
     redis, outputs, _ = agent
     outputs.append(output(SKT, fallback={"reason": "ORDER"}))
     monkeypatch.setattr(server, "answer", lambda result: {"status": "empty", "message": "결과 없음"})
-    assert question("SKT 프로젝트 가장 최근에 한 사람") == (200, {"status": "end", "guide": "결과 없음"})
+    assert question("SKT 프로젝트 가장 최근에 한 사람") == (200, {"status": "end", "guide": "결과 없음", "not_found": []})
+    assert redis.data == {}
+
+
+def test_not_found_ends_with_list(agent):
+    redis, outputs, _ = agent
+    outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["LG전자"]}}))
+    assert question("LG전자 프로젝트 한 사람") == (200, {
+        "status": "end", "guide": "고객사 목록에서 'LG전자'에 맞는 회사를 찾지 못해 검색할 수 없어요.",
+        "not_found": [{"field": "client", "text": "LG전자"}]})
     assert redis.data == {}
 
 

@@ -101,14 +101,14 @@ def authorized(token):
 def shown(got, sessions):
     """pipeline 결과 → 화면에 보낼 모양. ready면 검색까지 하고, 검색 결과를 못 내면 그 세션은 버린다."""
     if got["status"] == "end":
-        return {"status": "end", "guide": got["message"]}
+        return {"status": "end", "guide": got["message"], "not_found": got.get("not_found", [])}
     sid = got["session"]
     result = got["result"]
     if result["fallback"]:
         found = answer(result)
         if found["status"] != "ok":
             sessions.pop(sid)
-            return {"status": "end", "guide": found["message"]}
+            return {"status": "end", "guide": found["message"], "not_found": []}
         searched = {k: found[k] for k in ("shape", "columns", "rows", "total")}
     else:
         rows = run(result)
