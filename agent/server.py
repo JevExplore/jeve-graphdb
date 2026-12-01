@@ -1,7 +1,7 @@
-"""검색 에이전트 (#54). Spring이 질문과 되묻기 답을 보내면 검색 결과까지 만들어 돌려준다.
+"""검색 에이전트 (#54). Spring이 질문을 보내면 검색 결과까지 만들어 돌려준다.
 
 세션은 Redis에 두고, 요청이 55초 안에 끝까지 성공했을 때만 저장한다. 실패하면 세션이 요청 전 그대로라 같은 요청으로 다시 하면 된다.
-notes, 되묻기 보기, rows에 실명이 들어가서 요청과 응답 본문은 로그에 남기지 않는다.
+notes, rows에 실명이 들어가서 요청과 응답 본문은 로그에 남기지 않는다.
 INTERNAL_API_TOKEN이 있으면 Spring이 보낸 X-Internal-Token 헤더와 같을 때만 받는다 (비어 있으면 로컬이라 안 본다).
 
     uvicorn agent.server:app --port 8000
@@ -23,15 +23,13 @@ from pydantic import BaseModel
 
 from cypher_conversion.run import run
 from query_normalization import pipeline
-from query_normalization.ask import apply_answers
 from query_normalization.masking import ROOT
 from text2cypher.answer import answer
 from text2cypher.result import SHOW_ROWS
 
 DEADLINE_SECONDS = 55
 REQUIRED = ("DATA_DIR", "OPENAI_API_KEY", "JEV_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
-STATUS = {"INVALID_PREVIOUS": 400, "INVALID_ANSWER": 400, "UNAUTHORIZED": 401, "SESSION_NOT_FOUND": 404,
-          "UPSTREAM_FAILED": 502, "CONFIG_MISSING": 500}
+STATUS = {"INVALID_PREVIOUS": 400, "UNAUTHORIZED": 401, "UPSTREAM_FAILED": 502, "CONFIG_MISSING": 500}
 # 외부 호출 실패와 시간 초과(TimeoutError는 OSError). Jev는 HTTP 오류를 RuntimeError로 올린다
 UPSTREAM = (openai.APIError, Neo4jError, DriverError, redis.RedisError, OSError, RuntimeError)
 SESSION_KEY = "ask:session:{}"
@@ -45,12 +43,6 @@ app = FastAPI()
 class Question(BaseModel):
     question: str
     previous_session_id: str | None = None
-    user_id: str
-
-
-class Answers(BaseModel):
-    session_id: str
-    answers: dict[str, list[int]]
     user_id: str
 
 
@@ -73,24 +65,6 @@ def post_question(body: Question, x_internal_token: str | None = Header(None)):
                 raise Rejected("INVALID_PREVIOUS")
             sessions[previous] = prior
         return lambda s: pipeline.ask(body.question, previous, s), sessions
-
-    return handle(prepare, body.user_id, x_internal_token)
-
-
-@app.post("/search/answers")
-def post_answers(body: Answers, x_internal_token: str | None = Header(None)):
-    def prepare():
-        session = load(body.session_id, body.user_id)
-        if not session or not session["asked"]:
-            raise Rejected("SESSION_NOT_FOUND")
-        try:
-            apply_answers(session["names"], session["asked"], body.answers)
-        except ValueError:
-            raise Rejected("INVALID_ANSWER") from None
-        sessions = {body.session_id: session}
-        if (previous := session["previous_id"]) and (prior := load(previous, body.user_id)):
-            sessions[previous] = prior
-        return lambda s: pipeline.reply(body.session_id, body.answers, s), sessions
 
     return handle(prepare, body.user_id, x_internal_token)
 
@@ -129,8 +103,6 @@ def shown(got, sessions):
     if got["status"] == "end":
         return {"status": "end", "guide": got["message"]}
     sid = got["session"]
-    if got["status"] == "ask":
-        return {"status": "ask", "session_id": sid, "questions": got["questions"]}
     result = got["result"]
     if result["fallback"]:
         found = answer(result)
