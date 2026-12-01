@@ -303,26 +303,20 @@ def test_given_name_asks(model):
     assert question["text"] == "'광호'님이 두 명 있어요. 누구인가요?" and len(question["options"]) == 3
 
 
-@pytest.mark.parametrize("redis, codes, note", [
-    (0.2, ["S0074", "S0075"], "'몽고'에 맞는 항목을 하나로 정하지 못해 후보를 모두 조건에 넣었어요: MongoDB, Redis"),
-    (0.03, ["S0075"], "'몽고'에 맞는 항목이 확실하지 않아 가장 가까운 항목으로 찾았어요: MongoDB"),
-])
-def test_quiet_jev_candidates(model, judge, quiet, redis, codes, note):
-    (_, outputs), (_, answers) = model, judge
-    outputs.append(output(MONGO))
-    answers.append({"choice": "S0075 MongoDB", "probabilities": {
-        "S0075 MongoDB": 0.7, "S0074 Redis": redis, "S0067 Oracle": 0.04, jev.NONE_LABEL: 0.06}})
-    got = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
-    assert got["result"]["blocks"][0]["tech"]["values"] == [
-        {"text": "몽고", "codes": codes, "status": "confirmed", "method": "jev_candidates"}]
-    assert got["notes"] == [note]
-
-
-def test_quiet_jev_without_candidates_ends(model, judge, quiet):
+def test_jev_none_ends(model, judge, quiet):
     (_, outputs), (_, answers) = model, judge
     outputs.append(output(MONGO))
     answers.append({"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97, "S0075 MongoDB": 0.03}})
     assert pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")["message"].startswith("'몽고'에 맞는 항목이")
+
+
+def test_jev_failures_end_together(model, judge):
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output({**MONGO, "domain": {"match": "any", "texts": ["금융"]}}))
+    answers += [{"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.7}},
+                {"choice": jev.UNSURE_LABEL, "probabilities": {jev.UNSURE_LABEL: 0.9}}]
+    assert pipeline.ask("SKT 금융 프로젝트에서 몽고 쓴 사람")["message"] == (
+        "'몽고', '금융'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")
 
 
 def test_invalid_shape_retries_once(model):
