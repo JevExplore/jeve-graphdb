@@ -1,4 +1,5 @@
 import copy
+import re
 import uuid
 
 from cypher_conversion.build import check_query
@@ -36,6 +37,7 @@ def ask(question, previous_id=None, sessions=SESSIONS):
     except Stop as stop:
         return {"status": "end", "message": str(stop)}
     if failed := not_found(result):
+        failed = [{**f, "spans": spans(question, f["text"])} for f in failed]
         return {"status": "end", "message": end_message(failed), "not_found": failed}
 
     sid = str(uuid.uuid4())
@@ -84,6 +86,12 @@ def not_found(result):
     """못 찾은 값 [{"field", "text"}]. 같은 값은 한 번만."""
     found = {(kind, value["text"]): None for kind, value in value_objects(result["blocks"]) if value["status"] == "not_found"}
     return [{"field": kind, "text": text} for kind, text in found]
+
+
+def spans(question, text):
+    """질문에서 그 표현이 나온 자리 [{"start", "end"}] (end는 포함 안 함). 띄어쓰기, 대소문자 차이는 무시한다."""
+    pattern = r"\s*".join(map(re.escape, re.sub(r"\s+", "", text)))
+    return [{"start": m.start(), "end": m.end()} for m in re.finditer(pattern, question, re.IGNORECASE)]
 
 
 def valid(result):
