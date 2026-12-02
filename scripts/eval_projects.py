@@ -1,6 +1,6 @@
 """프로젝트 표현 → 프로젝트 ID 평가 (#76). tests/project_cases.json의 질의를 master 찾기 → Jev 세 단계로 돌려 정답과 비교한다.
 
-    python scripts/eval_projects.py [--only A1,G4] [--out 결과.json]
+    python -m scripts.eval_projects [--only A1,G4] [--out 결과.json]
 """
 import argparse
 import json
