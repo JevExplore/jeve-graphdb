@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jeve-search-agent
+  namespace: p2-3
+  labels:
+    app: jeve-search-agent
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: jeve-search-agent
+  template:
+    metadata:
+      labels:
+        app: jeve-search-agent
+    spec:
+      serviceAccountName: s3-access
+      # 데이터 파일은 이미지에 넣지 않고 뜰 때마다 S3에서 받는다. 폴더가 비면(S3에 없는 경로면) 여기서 멈춘다
+      initContainers:
+        - name: fetch-data
+          image: amazon/aws-cli:2.22.0
+          command: ["sh", "-c"]
+          args:
+            - for d in n_master nor_dict; do aws s3 sync "s3://${S3_BUCKET}/n_data/$d" "/data/$d" --only-show-errors && [ -n "$(ls "/data/$d")" ] || { echo "s3 n_data/$d 없음"; exit 1; }; done
+          envFrom:
+            - configMapRef: { name: s3-config }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 256Mi }
+      containers:
+        - name: jeve-search-agent
+          image: __IMAGE__
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - secretRef: { name: app-secrets }
+            - configMapRef: { name: jeve-search-agent-config }
+          env:
+            - name: NEO4J_USER
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_USERNAME }
+            # app-secrets의 REDIS_*는 로그인용 redis라 쓰지 않고 전용 Redis(agent-redis.yaml)에 붙는다
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: jeve-search-agent-redis, key: password }
+            - name: REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@jeve-search-agent-redis:6379/0"
+          volumeMounts:
+            - { name: data, mountPath: /data, readOnly: true }
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits:   { cpu: "1",  memory: 1Gi }
+          startupProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 20
+            timeoutSeconds: 3
+      volumes:
+        - name: data
+          emptyDir: {}
