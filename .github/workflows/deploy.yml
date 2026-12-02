@@ -11,6 +11,11 @@ permissions:
   id-token: write
   contents: read
 
+# 머지가 몰려도 배포는 하나씩. 늦게 시작한 배포가 먼저 끝나 옛 이미지가 남는 일을 막는다
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
 env:
   AWS_REGION: ap-northeast-2
   EKS_CLUSTER: ${{ vars.EKS_CLUSTER }}
