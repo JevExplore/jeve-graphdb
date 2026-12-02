@@ -93,7 +93,7 @@ def not_found(result):
     for kind, value in value_objects(result["blocks"]):
         if value["status"] == "not_found":
             item = {"field": kind, "text": value["text"]}
-            if value["codes"]:
+            if kind == "program" and value["codes"]:
                 item |= {"program": value["codes"][0], "scope": value.get("conditions", value["text"])}
             found.setdefault((kind, value["text"]), item)
     return list(found.values())
