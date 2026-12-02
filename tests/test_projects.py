@@ -1,0 +1,93 @@
+import pytest
+
+from query_normalization import jev, projects
+from query_normalization.matching import name_value
+
+pytestmark = pytest.mark.needs_data
+
+QUESTION = "질문"
+NONE = {"target": {"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.9}}}
+
+
+def order(*first):
+    """임베딩 순위 대신. first를 앞에 두고 나머지는 master 순서."""
+    return [*first, *(pid for pid in projects.masters()[0] if pid not in first)]
+
+
+@pytest.fixture
+def judge(monkeypatch):
+    """Jev 대신 정해 둔 답을 요청마다 차례로 돌려주고, 받은 요청을 judged에 남긴다. 임베딩 순위는 order()."""
+    judged, answers = [], []
+
+    def fake(state, questions):
+        judged.append((state, questions))
+        return answers.pop(0)
+
+    monkeypatch.setattr(jev, "ask", fake)
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None: order("P0521", "P0768", "P0897"))
+    return judged, answers
+
+
+def block(text, conditions=None, client=None):
+    field, value = name_value("project", text, conditions)
+    got = {"type": "participation", "negate": False, field: value}
+    if client:
+        got["client"] = {"match": "any", "values": [name_value("client", client)[1]]}
+    return got
+
+
+def pick(label, prob):
+    return {"target": {"choice": label, "probabilities": {label: prob}}}
+
+
+def test_j1_options():
+    _, programs, _, program_of = projects.masters()
+    single = [pid for pid in order() if pid not in program_of]
+    options = projects.j1_options(order("P0768", *single), ["C0002"])
+    codes = [label.split(" ", 1)[0] for label in options]
+    assert {c for c in codes if c.startswith("B")} == {g for g in programs if programs[g]["client_id"] == "C0002"} | {"B0012"}
+    assert [c for c in codes if c.startswith("P")] == single[:projects.TOP_K]
+    assert list(options)[-2:] == [jev.NONE_LABEL, jev.UNSURE_LABEL]
+    assert options["B0012 SK하이닉스 KEPLA 수요 공급 계획 고도화"].startswith("program: SK하이닉스 KEPLA 수요 공급 계획 고도화 1차, ")
+
+
+def test_project_in_master_stays(judge):
+    got = block("SK하이닉스 FAB 서버 인프라 진단")
+    projects.resolve(QUESTION, got)
+    assert got["project"]["codes"] == ["P0521"] and judge[0] == []
+
+
+def test_program_in_master_starts_at_whole(judge):
+    judged, answers = judge
+    answers.append({"whole": {"noul": 0.8}})
+    got = block("KEPLA", client="하이닉스")
+    projects.resolve(QUESTION, got)
+    assert got["program"] == {"text": "KEPLA", "codes": ["B0012"], "status": "confirmed", "method": "abbr"}
+    state, questions = judged[0]
+    assert list(questions) == ["whole"] and state["client"] == "SK하이닉스" and "conditions" not in state
+    assert state["program_projects"][0] == "SK하이닉스 KEPLA 수요 공급 계획 고도화 1차 (2022-01-03 ~ 2022-12-30)"
+
+
+def test_conditions_pick_members(judge):
+    judged, answers = judge
+    answers += [{"whole": {"noul": 0.04}}, {"P0768": {"noul": 0.99}, "P0871": {"noul": 0.1}}]
+    got = block("KEPLA", "22년")
+    projects.resolve(QUESTION, got)
+    assert "program" not in got and got["project"] == {
+        "text": "KEPLA", "conditions": "22년", "codes": ["P0768"], "status": "confirmed", "method": "jev"}
+    assert judged[1][0]["conditions"] == "22년" and len(judged[1][1]) == 4
+
+
+@pytest.mark.parametrize("answers, codes", [
+    ([pick("P0521 SK하이닉스 FAB 서버 인프라 진단", 0.62)], ["P0521"]),
+    ([pick("P0521 SK하이닉스 FAB 서버 인프라 진단", 0.49)], []),
+    ([NONE], []),
+    ([pick("B0012 SK하이닉스 KEPLA 수요 공급 계획 고도화", 0.9), {"whole": {"noul": 0.1}}, {}], []),
+])
+def test_unknown_text_starts_at_j1(judge, answers, codes):
+    judge[1].extend(answers)
+    got = block("FAB 서버 진단")
+    projects.resolve(QUESTION, got)
+    value = got["project"]
+    assert value["codes"] == codes and value["status"] == ("confirmed" if codes else "not_found")
+    assert "program" not in got and judge[1] == []
