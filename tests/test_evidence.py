@@ -68,7 +68,7 @@ def test_queries_run_for_answers(run_cypher, name):
 
 
 def answer_ids(run_cypher, name, q=None):
-    return [r["id"] for r in run_cypher(*build_cypher(q or CASES[name]))][:100]
+    return [r["person_id"] for r in run_cypher(*build_cypher(q or CASES[name]))][:100]
 
 
 @pytest.mark.parametrize("name", ["고객사", "보유 기술 둘 다 중 이상", "함께 일함", "사업 전 단계 (프로젝트 3개)", "입사 전 고객사"])
