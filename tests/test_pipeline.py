@@ -176,6 +176,17 @@ def test_jev_project_is_noted(model, judge):
     assert got["notes"] == ["'KEPLA', '22년'에 맞는 프로젝트를 찾았어요: SK하이닉스 KEPLA 수요 공급 계획 고도화 1차"]
 
 
+def test_client_against_project_dropped(model, judge):
+    """master에서 찾은 사업의 고객사가 질문 고객사와 다르면 고객사 조건을 빼고 검색한다."""
+    _, outputs = model
+    outputs.append(output({**SKT, "project": {"text": "KEPLA"}}))
+    judge[1].append({"noul": 0.9})
+    got = pipeline.ask("SKT의 KEPLA 했던 사람")
+    assert got["status"] == "ready" and "client" not in got["result"]["blocks"][0]
+    assert got["result"]["blocks"][0]["program"]["codes"] == ["B0012"]
+    assert got["notes"] == ["'SKT'에서는 'KEPLA'에 맞는 사업이 없어서, 'KEPLA'의 고객사로 찾았어요: 'SKT' → 'SK하이닉스'"]
+
+
 def test_program_without_matching_members_ends(model, judge):
     _, outputs = model
     outputs.append(output({"type": "participation", "project": {"text": "KEPLA", "conditions": "2030년"}}))

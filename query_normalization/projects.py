@@ -7,6 +7,7 @@ master에서 사업을 바로 찾았으면 J1을 건너뛰고 J2부터 한다.
 import array
 import hashlib
 import os
+import re
 import threading
 from functools import cache
 from operator import mul
@@ -168,3 +169,30 @@ def resolve(question, block):
         block["project"] = {**text, "codes": ids, "status": "confirmed", "method": "jev"}
     else:  # 사업은 찾았지만 맞는 소속 프로젝트가 없다. 안내에 사업 이름을 쓰려고 코드를 남긴다
         block["program"] = {**text, "codes": [code], "status": "not_found"}
+
+
+def fit_client(block):
+    """사업·프로젝트가 정해졌는데 고객사 조건과 하나도 안 맞으면 고객사 조건을 빼고 안내 문장을 돌려준다.
+    한 참여가 두 조건을 같이 맞을 수 없어 0명이 되기 때문이다. 더 구체적인 사업·프로젝트 쪽을 따른다.
+    고객사 표현이 프로젝트 이름에 들어 있으면 계열사를 그룹 이름으로 부른 것("하이닉스 미국 법인 MES")으로 보고 짧게 알린다."""
+    field = next((f for f in ("project", "program") if block.get(f, {}).get("status") == "confirmed"), None)
+    values = block.get("client", {}).get("values", [])
+    if not field or not values or any(v["status"] != "confirmed" for v in values):
+        return None
+    projects, programs, clients, _ = masters()
+    found = [(projects if field == "project" else programs)[code] for code in block[field]["codes"]]
+    owners = dict.fromkeys(item["client_id"] for item in found)
+    if any(code in owners for v in values for code in v["codes"]):
+        return None
+    del block["client"]
+    text, said = block[field]["text"], ", ".join(f"'{v['text']}'" for v in values)
+    change = f"{said} → " + ", ".join(f"'{clients[c]}'" for c in owners)
+    names = [compact(item["name"]) for item in found]
+    if all(any(compact(v["text"]) in name for name in names) for v in values):
+        return f"'{text}'의 고객사로 찾았어요: {change}"
+    missing = "사업이" if field == "program" else "프로젝트가"
+    return f"{said}에서는 '{text}'에 맞는 {missing} 없어서, '{text}'의 고객사로 찾았어요: {change}"
+
+
+def compact(text):
+    return re.sub(r"\s+", "", text).lower()
