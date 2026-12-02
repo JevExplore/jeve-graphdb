@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from query_normalization import jev, projects
@@ -106,3 +108,22 @@ def test_program_without_members_keeps_code(judge):
     projects.resolve(QUESTION, got)
     assert "project" not in got and got["program"] == {
         "text": "하이닉스 수요 계획", "conditions": "2030년", "codes": ["B0012"], "status": "not_found"}
+
+
+def test_vectors_built_once_and_rebuilt_when_cut(monkeypatch, tmp_path):
+    """첫 요청이 같이 와도 임베딩은 한 번만 만들고, 크기가 안 맞는(쓰다 만) 파일은 다시 만든다."""
+    calls = []
+    monkeypatch.setattr(projects, "ROOT", tmp_path)
+    monkeypatch.setattr(projects, "DIMENSIONS", 2)
+    monkeypatch.setattr(projects, "embed", lambda texts: calls.append(len(texts)) or [[1.0, 0.0]] * len(texts))
+    projects.vectors.cache_clear()
+    try:
+        with ThreadPoolExecutor(4) as pool:
+            assert all(len(v) == len(projects.masters()[0]) for v in pool.map(lambda _: projects.vectors(), range(4)))
+        assert len(calls) == 1
+        [path] = (tmp_path / "data").glob("*.f32")
+        path.write_bytes(path.read_bytes()[:8])
+        projects.vectors.cache_clear()
+        assert {len(v) for v in projects.vectors().values()} == {2} and len(calls) == 2
+    finally:
+        projects.vectors.cache_clear()
