@@ -16,8 +16,7 @@ def ready(shape="find", fallback=None, **shape_fields):
     return {
         "query_id": "q",
         "mode": "new",
-        "masked_question": "SKT 프로젝트 해 본 사람",
-        "placeholders": {},
+        "question": "SKT 프로젝트 해 본 사람",
         "blocks": [{"type": "participation", "negate": False, "client": SKT}],
         "answer_shape": {"type": shape, **shape_fields},
         "fallback": fallback,
