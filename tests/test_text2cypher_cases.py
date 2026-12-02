@@ -21,9 +21,10 @@ def test_case_shape(case):
     ready = case["input"]
     assert ready["fallback"]["reason"] == case["reason"]
     assert "TODO" not in json.dumps(ready), "코드가 덜 채워졌다"
-    # 자리표시는 가린 질문에 있고, 블록 코드는 확정 값이다
-    for tag, value in ready["placeholders"].items():
-        assert tag in ready["masked_question"] and value["codes"]
+    # 이름은 원문 질문에 있고, 블록 코드는 확정 값이다
+    assert ready["question"] == case["question"]
+    for name in ready.get("names", []):
+        assert name["text"] in ready["question"] and name["codes"]
     for block in ready["blocks"]:
         for field in block.values():
             if isinstance(field, dict):
