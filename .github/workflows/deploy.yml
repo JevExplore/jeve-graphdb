@@ -52,3 +52,7 @@ jobs:
           sed "s|__IMAGE__|${IMAGE}|g" k8s/agent-deployment.yaml | kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f -
           kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status deployment/jeve-search-agent-redis --timeout=120s
           kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status "deployment/${{ env.DEPLOYMENT_NAME }}" --timeout=300s
+      # self-hosted runner는 같이 쓰는 거라 배포마다 생기는 이미지를 남기지 않는다
+      - name: Remove local image
+        if: always()
+        run: if [ -n "$IMAGE" ]; then docker rmi "$IMAGE" || true; fi
