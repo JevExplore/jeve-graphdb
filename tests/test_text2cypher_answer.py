@@ -18,8 +18,8 @@ from text2cypher.llm import LLM_TIMEOUT_SECONDS
 from text2cypher.result import SHOW_ROWS
 
 READY = {
-    "masked_question": "[사람1]이랑 같이 일했던 사람들이 또 같이 일한 사람은?",
-    "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0152"]}},
+    "question": "차혜인이랑 같이 일했던 사람들이 또 같이 일한 사람은?",
+    "names": [{"field": "person", "text": "차혜인", "codes": ["V0152"]}],
     "blocks": [],
     "answer_shape": {"type": "find"},
     "fallback": {"reason": "PATH"},
