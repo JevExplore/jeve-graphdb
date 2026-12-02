@@ -1,5 +1,5 @@
 {
-  "description": "프로젝트 표현 → 프로젝트 ID 가상 질의 (#76). 팀원 검증(project_resolve_1201)의 58개. client는 고객사 ID, expected는 정답 프로젝트 ID (사업 전체면 소속 전부, 못 찾음이면 빈 목록).",
+  "description": "프로젝트 표현 → 프로젝트 ID 가상 질의 (#76). 팀원 검증(project_resolve_1201)의 58개와 J1에 연도 조건이 있는 I1~I14. client는 고객사 ID, expected는 정답 프로젝트 ID (사업 전체면 소속 전부, 못 찾음이면 빈 목록).",
   "cases": [
     {"id": "A1", "question": "SKT VEKTA 참여자 중 파이썬 하는 사람", "text": "VEKTA", "client": "C0001", "expected": ["P0828", "P0887", "P0971"]},
     {"id": "A2", "question": "하이닉스 KEPLA 수요 공급 계획 해본 PM", "text": "KEPLA 수요 공급 계획", "client": "C0007", "expected": ["P0768", "P0871", "P0948", "P1053"]},
@@ -58,6 +58,20 @@
     {"id": "H2", "question": "KB손보 보상 시스템 고도화 했던 사람", "text": "보상 시스템 고도화", "client": "C0047", "expected": ["P0565", "P0780"]},
     {"id": "H3", "question": "SK 사내 AI 플랫폼 운영 경험자", "text": "사내 AI 플랫폼 운영", "client": "C0019", "expected": ["P0537", "P0618", "P0703", "P0771", "P0817", "P0875", "P0937", "P0990"]},
     {"id": "H4", "question": "국민연금 연금 심사 시스템 재구축 참여자", "text": "연금 심사 시스템 재구축", "client": "C0031", "expected": ["P0735", "P0819"]},
-    {"id": "H5", "question": "망품질 관리시스템 고도화 했던 사람", "text": "망품질 관리시스템 고도화", "client": "C0002", "conditions": "고도화", "expected": ["P0641", "P0782", "P0892"]}
+    {"id": "H5", "question": "망품질 관리시스템 고도화 했던 사람", "text": "망품질 관리시스템 고도화", "client": "C0002", "conditions": "고도화", "expected": ["P0641", "P0782", "P0892"]},
+    {"id": "I1", "question": "2015년 KB국민카드 가맹점 정산 운영 지원 참여자", "text": "가맹점 정산 운영 지원", "client": "C0046", "conditions": "2015년", "expected": ["P0279"]},
+    {"id": "I2", "question": "25년 국민카드 가맹점 정산 운영 지원 했던 사람", "text": "가맹점 정산 운영 지원", "client": "C0046", "conditions": "25년", "expected": ["P0979"]},
+    {"id": "I3", "question": "2018년 SK네트웍스 중고차 경매 사업관리 지원 한 사람", "text": "중고차 경매 사업관리 지원", "client": "C0024", "conditions": "2018년", "expected": ["P0494"]},
+    {"id": "I4", "question": "2019년에 철도공단 전자문서 배치 개발 참여자", "text": "전자문서 배치 개발", "client": "C0030", "conditions": "2019년", "expected": ["P0606"]},
+    {"id": "I5", "question": "2024년 HD현대일렉트릭 스마트팩토리 데이터 분석 참여자", "text": "스마트팩토리 데이터 분석", "client": "C0012", "conditions": "2024년", "expected": ["P0874"]},
+    {"id": "I6", "question": "2021년 KB손보 자동차보험 계약 장애 개선 참여자", "text": "자동차보험 계약 장애 개선", "client": "C0047", "conditions": "2021년", "expected": ["P0755"]},
+    {"id": "I7", "question": "2025년 CJ대한통운 택배 요금 정산 장애 개선 참여자", "text": "택배 요금 정산 장애 개선", "client": "C0023", "conditions": "2025년", "expected": ["P0977"]},
+    {"id": "I8", "question": "2023년 HD현대일렉트릭 도면 관리 데이터 분석 참여자", "text": "도면 관리 데이터 분석", "client": "C0012", "conditions": "2023년", "expected": ["P0830"]},
+    {"id": "I9", "question": "2022년 SK케미칼 구매포털 안정화 지원 인력", "text": "구매포털 안정화", "client": "C0011", "conditions": "2022년", "expected": ["P0777"]},
+    {"id": "I10", "question": "2023년 하이닉스 미국법인 ERP 인터페이스 기능 개발 참여자", "text": "미국법인 ERP 인터페이스 기능 개발", "client": "C0059", "conditions": "2023년", "expected": ["P0842"]},
+    {"id": "I11", "question": "2026년 하이닉스 미국법인 MES 기능 개발 참여자", "text": "미국법인 MES 기능 개발", "client": "C0059", "conditions": "2026년", "expected": ["P1028"]},
+    {"id": "I12", "question": "2024년 하이닉스 수요공급계획 고도화 참여자", "text": "수요공급계획 고도화", "client": "C0007", "conditions": "2024년", "expected": ["P0871"]},
+    {"id": "I13", "question": "2015~2016년 SKT 네트워크 운용 운영 참여자", "text": "네트워크 운용 운영", "client": "C0001", "conditions": "2015~2016년", "expected": ["P0263", "P0324"]},
+    {"id": "I14", "question": "2030년 하이닉스 수요공급계획 고도화 참여자", "text": "수요공급계획 고도화", "client": "C0007", "conditions": "2030년", "expected": []}
   ]
 }
