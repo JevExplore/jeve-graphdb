@@ -2,7 +2,7 @@ name: deploy
 
 on:
   push:
-    # chore/#55 브랜치는 runner, role, ECR 로그인 확인용으로 빌드까지만 함. PR 전에 뺌
+    # chore/#55 브랜치는 runner와 docker build 확인용. role은 main에서만 받을 수 있어 AWS 단계는 건너뜀. PR 전에 뺌
     branches: [main, "chore/#55-agent-deploy"]
     paths-ignore:
       - '**.md'
@@ -26,14 +26,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: aws-actions/configure-aws-credentials@v4
+        if: github.ref == 'refs/heads/main'
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
       - uses: aws-actions/amazon-ecr-login@v2
+        if: github.ref == 'refs/heads/main'
         id: ecr
       - name: Build linux/amd64 image
         run: |
-          IMAGE="${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPO }}:${{ env.SERVICE_NAME }}-${{ github.sha }}"
+          REGISTRY="${{ steps.ecr.outputs.registry }}"
+          IMAGE="${REGISTRY:-local}/${{ env.ECR_REPO }}:${{ env.SERVICE_NAME }}-${{ github.sha }}"
           docker build --platform linux/amd64 -t "$IMAGE" .
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
       - name: Push image to ECR
