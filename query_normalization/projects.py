@@ -107,7 +107,7 @@ def j1_options(order, client_ids):
 
 
 def members(state, program):
-    """사업 소속 중 질문이 가리키는 프로젝트 ID 목록. 사업 전체면 None."""
+    """사업 소속 중 질문이 가리키는 프로젝트 ID 목록. 사업 전체면(J3가 소속을 모두 골라도) None."""
     projects = masters()[0]
     lines = {pid: f"{projects[pid]['name']} ({period(projects[pid])})" for pid in program["project_ids"]}
     state = {**state, "program": program["name"], "program_projects": list(lines.values())}
@@ -116,7 +116,8 @@ def members(state, program):
         return None
     answers = jev.ask(state, {pid: {"type": "noul", "instructions": J3_INSTRUCTIONS.format(line)}
                               for pid, line in lines.items()})
-    return [pid for pid in lines if answers.get(pid, {}).get("noul", 0) >= THRESHOLD]
+    ids = [pid for pid in lines if answers.get(pid, {}).get("noul", 0) >= THRESHOLD]
+    return None if len(ids) == len(lines) else ids
 
 
 def resolve(question, block):
