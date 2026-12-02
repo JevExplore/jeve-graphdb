@@ -211,6 +211,12 @@ def test_jev_failures_end_together(model, judge):
     ("LG전자랑 lg 전자 해 본 사람", "LG전자", ["LG전자", "lg 전자"]),
     ("이서현님이랑 일한 사람", "이서현", ["이서현"]),
     ("몽고 써 본 사람", "MongoDB", []),
+    ("🙂 LG전자 프로젝트 한 사람", "LG전자", ["LG전자"]),
+    ("프로젝트 해 본 사람", "", []),
+    ("프로젝트 해 본 사람", "  ", []),
+    ("Food 프로젝트에서 Foo 쓴 사람", "Foo", ["Foo"]),
+    ("Foo를 쓴 사람", "Foo", ["Foo"]),
+    ("SKT2차 참여자", "SKT", ["SKT"]),
 ])
 def test_spans(question, text, found):
     assert [question[s["start"]:s["end"]] for s in pipeline.spans(question, text)] == found
