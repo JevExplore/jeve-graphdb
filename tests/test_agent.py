@@ -105,6 +105,7 @@ def test_fallback_failure_ends_without_session(agent, monkeypatch):
     assert redis.data == {}
 
 
+@pytest.mark.needs_data
 def test_not_found_ends_with_list(agent):
     redis, outputs, _ = agent
     outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["LG전자"]}}))
