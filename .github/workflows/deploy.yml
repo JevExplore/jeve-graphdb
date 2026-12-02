@@ -33,10 +33,11 @@ jobs:
       - uses: aws-actions/amazon-ecr-login@v2
         if: github.ref == 'refs/heads/main'
         id: ecr
+      # ECR 태그는 덮어쓸 수 없어서(IMMUTABLE) 같은 커밋을 다시 돌려도 겹치지 않게 run id와 attempt를 붙인다
       - name: Build linux/amd64 image
         run: |
           REGISTRY="${{ steps.ecr.outputs.registry }}"
-          IMAGE="${REGISTRY:-local}/${{ env.ECR_REPO }}:${{ env.SERVICE_NAME }}-${{ github.sha }}"
+          IMAGE="${REGISTRY:-local}/${{ env.ECR_REPO }}:${{ env.SERVICE_NAME }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
           docker build --platform linux/amd64 -t "$IMAGE" .
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
       - name: Push image to ECR
