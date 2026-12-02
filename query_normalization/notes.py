@@ -13,12 +13,16 @@ SCOPE_MESSAGE = "{} 사업에 '{}'에 맞는 프로젝트가 없어서 검색할
 
 
 def found_notes(blocks):
-    """후보를 모두 넣었거나 성을 뺀 이름으로 찾은 값을 알리는 문장. 같은 값은 한 번만."""
+    """후보를 모두 넣었거나, 성을 뺀 이름이나 Jev로 사업·프로젝트를 찾은 값을 알리는 문장. 같은 값은 한 번만."""
     full = {p["person_id"]: p["person_name"] for p in people()}
     notes = {}
     for kind, value in value_objects(blocks):
         text, n = value["text"], len(value["codes"])
-        if value.get("method") == "all_candidates":
+        if value.get("method") == "jev" and kind in ("project", "program"):
+            table, what = (projects.masters()[1], "사업을") if kind == "program" else (projects.masters()[0], "프로젝트를")
+            said = ", ".join(f"'{t}'" for t in (text, value.get("conditions")) if t)
+            notes[f"{said}에 맞는 {what} 찾았어요: {', '.join(table[c]['name'] for c in value['codes'])}"] = None
+        elif value.get("method") == "all_candidates":
             notes[f"'{text}'님이 {COUNTS.get(n, n)}명이라 모두 조건에 넣었어요." if kind == "person"
                   else f"'{text}'에 맞는 후보 {n}개를 모두 조건에 넣었어요."] = None
         elif value.get("method") == "given_name":

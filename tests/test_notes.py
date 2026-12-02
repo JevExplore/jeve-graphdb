@@ -13,6 +13,18 @@ def test_found_notes_once_per_value():
     assert found_notes(blocks) == ["'김민수'님이 두 명이라 모두 조건에 넣었어요.", "'서연'님을 이서연님으로 찾았어요."]
 
 
+def test_found_notes_tell_jev_projects():
+    blocks = [{"type": "participation", "project": {"text": "KEPLA", "conditions": "22년", "codes": ["P0768", "P0871"],
+                                                    "status": "confirmed", "method": "jev"}},
+              {"type": "participation", "program": {"text": "하이닉스 수요 계획", "codes": ["B0012"],
+                                                    "status": "confirmed", "method": "jev"}},
+              {"type": "participation", "program": {"text": "KEPLA", "codes": ["B0012"],
+                                                    "status": "confirmed", "method": "abbr"}}]
+    assert found_notes(blocks) == [
+        "'KEPLA', '22년'에 맞는 프로젝트를 찾았어요: SK하이닉스 KEPLA 수요 공급 계획 고도화 1차, SK하이닉스 KEPLA 수요 공급 계획 고도화 2차",
+        "'하이닉스 수요 계획'에 맞는 사업을 찾았어요: SK하이닉스 KEPLA 수요 공급 계획 고도화"]
+
+
 def test_end_message_groups_texts():
     failed = [{"field": "tech", "text": "몽고"}, {"field": "domain", "text": "금융"}, {"field": "client", "text": "LG전자"}]
     assert end_message(failed) == (

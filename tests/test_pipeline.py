@@ -167,6 +167,15 @@ def test_unknown_names_end_together(model):
     assert set(pipeline.SESSIONS) == before
 
 
+def test_jev_project_is_noted(model, judge):
+    _, outputs = model
+    outputs.append(output({"type": "participation", "project": {"text": "KEPLA", "conditions": "22년"}}))
+    judge[1].extend([{"noul": 0.1}, {"noul": 0.9}, *({"noul": 0.1} for _ in range(3))])
+    got = pipeline.ask("22년 KEPLA 참여자")
+    assert got["result"]["blocks"][0]["project"]["codes"] == ["P0768"]
+    assert got["notes"] == ["'KEPLA', '22년'에 맞는 프로젝트를 찾았어요: SK하이닉스 KEPLA 수요 공급 계획 고도화 1차"]
+
+
 def test_program_without_matching_members_ends(model, judge):
     _, outputs = model
     outputs.append(output({"type": "participation", "project": {"text": "KEPLA", "conditions": "2030년"}}))
