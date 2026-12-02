@@ -5,7 +5,7 @@ import uuid
 from cypher_conversion.build import check_query
 from query_normalization import jev, projects
 from query_normalization.decompose import decompose
-from query_normalization.matching import MASTER_FIELDS, Unsupported, has_person, match, value_objects
+from query_normalization.matching import MASTER_FIELDS, Unsupported, has_person, lookup_key, match, value_objects
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
@@ -21,7 +21,8 @@ class Stop(Exception):
 def ask(question, previous_id=None, sessions=SESSIONS):
     """새 질문. 재질의면 이전 ready의 session을 previous_id로 넘긴다. 결과는 end, ready 중 하나다.
     못 찾은 값이 하나라도 있으면 검색하지 않고, 모든 단계에서 못 찾은 값을 모아 not_found와 안내를 담은 end로 끝낸다.
-    sessions는 세션 저장소다. 검색 에이전트는 요청마다 Redis에서 꺼낸 세션만 담아 넘긴다. ready일 때만 세션을 남긴다."""
+    sessions는 세션 저장소다. 검색 에이전트는 요청마다 Redis에서 꺼낸 세션만 담아 넘긴다. ready일 때만 세션을 남긴다.
+    세션에는 Jev로 정한 값(decided)도 남겨, 이어지는 질문에서 같은 값은 다시 판정하지 않는다."""
     prior = sessions.get(previous_id, {})
     if previous_id and not prior:
         raise ValueError(f"{previous_id}는 없거나 만료된 검색이다")
@@ -30,7 +31,7 @@ def ask(question, previous_id=None, sessions=SESSIONS):
         # 사람 이름이 다른 칸에 붙어 왔거나, Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸,
         # 날짜가 아닌 기간)이면 분해를 한 번 더 한다
         for _ in range(ATTEMPTS):
-            decomposed, result = interpret(question, previous)
+            decomposed, result, decided = interpret(question, previous, prior.get("decided", []))
             if result and (not_found(result) or result["fallback"] or valid(result)):
                 break
         else:
@@ -43,7 +44,7 @@ def ask(question, previous_id=None, sessions=SESSIONS):
             {"field": field, "text": text, "spans": spans(question, text)} for field, text in shown]}
 
     sid = str(uuid.uuid4())
-    sessions[sid] = {"question": question, "decomposed": decomposed, "previous_id": previous_id}
+    sessions[sid] = {"question": question, "decomposed": decomposed, "previous_id": previous_id, "decided": decided}
     continued = bool(prior) and result["mode"] == "continue"
     return {"status": "ready", "session": sid, "notes": [*result["notes"], *found_notes(result["blocks"])], "result": {
         "query_id": sid,
@@ -57,9 +58,10 @@ def ask(question, previous_id=None, sessions=SESSIONS):
     }}
 
 
-def interpret(question, previous):
-    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과). 끝까지 못 찾은 값은 not_found로 남긴다.
-    기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다."""
+def interpret(question, previous, decided):
+    """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, Jev로 정한 값). 끝까지 못 찾은 값은 not_found로 남긴다.
+    기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다.
+    decided는 이전 세션에서 Jev로 정한 값이다. 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다."""
     got, _ = decompose(question, previous)
     check_shared(got)
     if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
@@ -72,20 +74,47 @@ def interpret(question, previous):
     except Unsupported as error:
         raise Stop(str(error)) from None
     if any(kind in MASTER_FIELDS and has_person(value["text"]) for kind, value in value_objects(result["blocks"])):
-        return decomposed, None
-    if pending := [(kind, value) for kind, value in value_objects(result["blocks"]) if value["status"] == "pending"]:
+        return decomposed, None, []
+    known = {decision_key(d["field"], d["value"]): d for d in decided}
+    used = {}
+    pending = []
+    for kind, value in value_objects(result["blocks"]):
+        if value["status"] != "pending":
+            continue
+        if hit := known.get(decision_key(kind, value)):
+            value.update(codes=hit["value"]["codes"], status="confirmed", method="jev")
+            used[decision_key(kind, value)] = hit
+        else:
+            pending.append((kind, value))
+    if pending:
         state, questions = jev.request(question, [(kind, value["text"]) for kind, value in pending])
         answers = jev.ask(state, questions)
         for qid, (kind, value) in zip(questions, pending):
             if code := jev.decided(kind, answers.get(qid, {})):
                 value.update(codes=[code], status="confirmed", method="jev")
+                used[decision_key(kind, value)] = {"field": kind, "to": kind, "value": copy.deepcopy(value)}
             else:
                 value["status"] = "not_found"
     for block in result["blocks"]:
-        if block["type"] == "participation":
-            projects.resolve(question, block)
+        if block["type"] != "participation":
+            continue
+        field, value = projects.target(block)
+        if hit := field and known.get(decision_key(field, value)):
+            del block[field]
+            block[hit["to"]] = {**hit["value"], "text": value["text"]}
+            used[decision_key(field, value)] = hit
+            continue
+        projects.resolve(question, block)
+        to, after = projects.target(block)
+        if after is not value and after["status"] == "confirmed":
+            used[decision_key(field, value)] = {"field": field, "to": to, "value": copy.deepcopy(after)}
     result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
-    return decomposed, result
+    return decomposed, result, list(used.values())
+
+
+def decision_key(field, value):
+    """Jev로 정한 값을 다시 쓸지 보는 키. 정한 값도 원래 표현과 conditions를 그대로 갖고 있다."""
+    return field, lookup_key(value["text"]), value.get("conditions")
 
 
 def not_found(result):
