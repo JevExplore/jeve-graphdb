@@ -110,6 +110,20 @@ def test_program_without_members_keeps_code(judge):
         "text": "하이닉스 수요 계획", "conditions": "2030년", "codes": ["B0012"], "status": "not_found"}
 
 
+@pytest.mark.parametrize("text, client, kept, note", [
+    ("SK하이닉스 미국법인 현지 MES 사업관리 지원", "하이닉스", False,
+     "'SK하이닉스 미국법인 현지 MES 사업관리 지원'의 고객사로 찾았어요: '하이닉스' → 'SK hynix America Inc.'"),
+    ("KEPLA", "SKT", False,
+     "'SKT'에서는 'KEPLA'에 맞는 사업이 없어서, 'KEPLA'의 고객사로 찾았어요: 'SKT' → 'SK하이닉스'"),
+    ("KEPLA", "하이닉스", True, None),
+    ("KEPLA", "없는회사", True, None),
+])
+def test_fit_client(text, client, kept, note):
+    """사업·프로젝트와 고객사가 어긋나면 고객사 조건을 빼고 알린다. 맞거나 고객사를 못 찾았으면 그대로 둔다."""
+    got = block(text, client=client)
+    assert projects.fit_client(got) == note and ("client" in got) == kept
+
+
 def test_vectors_built_once_and_rebuilt_when_cut(monkeypatch, tmp_path):
     """첫 요청이 같이 와도 임베딩은 한 번만 만들고, 크기가 안 맞는(쓰다 만) 파일은 다시 만든다."""
     calls = []

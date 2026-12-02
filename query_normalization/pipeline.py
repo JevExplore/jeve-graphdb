@@ -45,7 +45,7 @@ def ask(question, previous_id=None, sessions=SESSIONS):
     sid = str(uuid.uuid4())
     sessions[sid] = {"question": question, "decomposed": decomposed, "previous_id": previous_id}
     continued = bool(prior) and result["mode"] == "continue"
-    return {"status": "ready", "session": sid, "notes": found_notes(result["blocks"]), "result": {
+    return {"status": "ready", "session": sid, "notes": [*result["notes"], *found_notes(result["blocks"])], "result": {
         "query_id": sid,
         "mode": result["mode"],
         "previous_query_id": previous_id if continued else None,
@@ -84,6 +84,7 @@ def interpret(question, previous):
     for block in result["blocks"]:
         if block["type"] == "participation":
             projects.resolve(question, block)
+    result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
     return decomposed, result
 
 
