@@ -1,6 +1,6 @@
 """master에 이름이 그대로 없는 사업·프로젝트 표현을 임베딩 후보와 Jev 세 단계로 정한다 (#76).
 
-보기, 지시문, 기준은 팀원 검증(project_resolve_1201)과 같다. 사업 보기에 고객사와 전체 기간을 더하고 J1 지시문의 사업 보기 설명을 그에 맞췄다.
+보기, 지시문, 기준은 팀원 검증(project_resolve_1201)과 같다. 사업 보기에 고객사와 전체 기간을 더하고 J1 지시문의 사업 보기 설명을 그에 맞췄다. J1 기준만 0.55로 올렸다.
 J1 choice(사업 + 단일 후보) → 사업이면 J2 noul(전체인지) → 아니면 J3 noul(소속 프로젝트마다).
 master에서 사업을 바로 찾았으면 J1을 건너뛰고 J2부터 한다.
 """
@@ -19,7 +19,8 @@ from query_normalization.decompose import default_client
 EMBED_MODEL = "text-embedding-3-large"
 DIMENSIONS = 3072  # EMBED_MODEL 기본 길이
 CACHE_LOCK = threading.Lock()
-THRESHOLD = 0.5
+THRESHOLD = 0.5  # J2, J3 (예/아니오라 답이 양쪽으로 갈린다)
+J1_THRESHOLD = 0.55  # 보기 중 고르는 거라 확률이 나뉜다. 가상 질의 평가에서 0.5보다 엉뚱한 선택만 줄었다
 TOP_K = 20
 TASK = "Link the project mentioned in a talent search question to the company's project list"
 J1_INSTRUCTIONS = (
@@ -156,7 +157,7 @@ def resolve(question, block):
     else:
         options = j1_options(ranked(value["text"], client), client_ids)
         answer = jev.ask(state, {"target": {"type": "choice", "instructions": J1_INSTRUCTIONS, "criteria": options}})
-        code = jev.chosen(answer.get("target", {}), options, THRESHOLD)
+        code = jev.chosen(answer.get("target", {}), options, J1_THRESHOLD)
     if not code:
         return
     del block[field]

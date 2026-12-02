@@ -90,7 +90,7 @@ def test_conditions_pick_members(judge):
 
 @pytest.mark.parametrize("answers, codes", [
     ([pick("P0521 SK하이닉스 FAB 서버 인프라 진단", 0.62)], ["P0521"]),
-    ([pick("P0521 SK하이닉스 FAB 서버 인프라 진단", 0.49)], []),
+    ([pick("P0521 SK하이닉스 FAB 서버 인프라 진단", 0.52)], []),
     ([NONE], []),
 ])
 def test_unknown_text_starts_at_j1(judge, answers, codes):
