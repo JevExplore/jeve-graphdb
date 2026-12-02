@@ -1,3 +1,4 @@
+from query_normalization import projects
 from query_normalization.data import people
 from query_normalization.matching import NAME_FIELDS, value_objects
 
@@ -8,6 +9,7 @@ END_MESSAGES = {
     "name": "목록에서 {}에 맞는 것을 찾지 못해 검색할 수 없어요.",
     "term": "{}에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.",
 }
+SCOPE_MESSAGE = "{} 사업에 '{}'에 맞는 프로젝트가 없어서 검색할 수 없어요."
 
 
 def found_notes(blocks):
@@ -25,9 +27,14 @@ def found_notes(blocks):
 
 
 def end_message(failed):
-    """못 찾은 값 [{"field", "text"}] → 끝낼 때의 안내. 같은 문구를 쓰는 표현은 한 문장에 모은다."""
-    grouped = {}
+    """못 찾은 값 [{"field", "text"}] → 끝낼 때의 안내. 같은 문구를 쓰는 표현은 한 문장에 모은다.
+    사업은 찾았지만 맞는 소속 프로젝트가 없는 값("program"이 있음)은 사업 이름을 넣어 따로 알린다."""
+    grouped, scoped = {}, []
     for f in failed:
+        if "program" in f:
+            scoped.append(SCOPE_MESSAGE.format(projects.masters()[1][f["program"]]["name"], f["scope"]))
+            continue
         key = f["field"] if f["field"] in ("person", "client") else "name" if f["field"] in NAME_FIELDS else "term"
         grouped.setdefault(key, {})[f["text"]] = None
-    return "\n".join(END_MESSAGES[key].format(", ".join(f"'{t}'" for t in texts)) for key, texts in grouped.items())
+    return "\n".join([*scoped, *(END_MESSAGES[key].format(", ".join(f"'{t}'" for t in texts))
+                                  for key, texts in grouped.items())])

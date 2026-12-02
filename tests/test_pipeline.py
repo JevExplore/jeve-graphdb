@@ -167,6 +167,15 @@ def test_unknown_names_end_together(model):
     assert set(pipeline.SESSIONS) == before
 
 
+def test_program_without_matching_members_ends(model, judge):
+    _, outputs = model
+    outputs.append(output({"type": "participation", "project": {"text": "KEPLA", "conditions": "2030년"}}))
+    judge[1].extend({"noul": 0.1} for _ in range(5))  # 전체인지, 소속 4개
+    assert pipeline.ask("2030년 KEPLA 참여자") == {"status": "end", "message":
+        "SK하이닉스 KEPLA 수요 공급 계획 고도화 사업에 '2030년'에 맞는 프로젝트가 없어서 검색할 수 없어요.",
+        "not_found": [{"field": "program", "text": "KEPLA", "spans": [{"start": 6, "end": 11}]}]}
+
+
 def test_names_and_jev_failures_end_together(model, judge):
     (calls, outputs), (judged, answers) = model, judge
     outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["LG전자"]},
