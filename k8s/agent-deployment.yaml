@@ -57,6 +57,8 @@ spec:
               value: "redis://:$(REDIS_PASSWORD)@jeve-search-agent-redis:6379/0"
           volumeMounts:
             - { name: data, mountPath: /data, readOnly: true }
+            # 프로젝트 임베딩 캐시(query_normalization/projects.py)를 쓰는 곳. 이미지의 /app은 root 소유라 따로 붙인다
+            - { name: cache, mountPath: /app/data }
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
@@ -78,3 +80,5 @@ spec:
       volumes:
         - name: data
           emptyDir: {}
+        - name: cache
+          emptyDir: { sizeLimit: 64Mi }
