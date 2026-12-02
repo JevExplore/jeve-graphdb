@@ -2,8 +2,7 @@ name: deploy
 
 on:
   push:
-    # chore/#55 브랜치는 runner와 docker build 확인용. role은 main에서만 받을 수 있어 AWS 단계는 건너뜀. PR 전에 뺌
-    branches: [main, "chore/#55-agent-deploy"]
+    branches: [main]
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -26,25 +25,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: aws-actions/configure-aws-credentials@v4
-        if: github.ref == 'refs/heads/main'
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
       - uses: aws-actions/amazon-ecr-login@v2
-        if: github.ref == 'refs/heads/main'
         id: ecr
       # ECR 태그는 덮어쓸 수 없어서(IMMUTABLE) 같은 커밋을 다시 돌려도 겹치지 않게 run id와 attempt를 붙인다
       - name: Build linux/amd64 image
         run: |
-          REGISTRY="${{ steps.ecr.outputs.registry }}"
-          IMAGE="${REGISTRY:-local}/${{ env.ECR_REPO }}:${{ env.SERVICE_NAME }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          IMAGE="${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPO }}:${{ env.SERVICE_NAME }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
           docker build --platform linux/amd64 -t "$IMAGE" .
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
       - name: Push image to ECR
-        if: github.ref == 'refs/heads/main'
         run: docker push "$IMAGE"
       - name: Deploy to EKS
-        if: github.ref == 'refs/heads/main'
         run: |
           aws eks update-kubeconfig --name "${{ env.EKS_CLUSTER }}" --region "${{ env.AWS_REGION }}"
           kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f k8s/agent-redis.yaml
