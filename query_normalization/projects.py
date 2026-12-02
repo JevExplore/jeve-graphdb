@@ -133,15 +133,19 @@ def members(state, program):
     return None if len(ids) == len(lines) else ids
 
 
+def target(block):
+    """참여 블록의 (사업·프로젝트 칸, 값 객체). 둘 다 있거나 없으면 (None, None)."""
+    fields = [f for f in ("program", "project") if f in block]
+    return (fields[0], block[fields[0]]) if len(fields) == 1 else (None, None)
+
+
 def resolve(question, block):
     """참여 블록의 사업·프로젝트 값을 정한다. master에서 찾은 프로젝트는 그대로 둔다.
     사업 전체면 program, 일부나 단일 프로젝트면 project 칸에 넣고, 못 정하면 not_found로 남긴다.
     사업은 찾았지만 맞는 소속 프로젝트가 없으면 program 칸에 사업 코드를 둔 채 not_found다."""
-    fields = [f for f in ("program", "project") if f in block]
-    if len(fields) != 1:
+    field, value = target(block)
+    if not field:
         return
-    field = fields[0]
-    value = block[field]
     if value["status"] == "confirmed" and (field == "project" or len(value["codes"]) > 1):
         return
     _, programs, clients, _ = masters()

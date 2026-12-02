@@ -72,6 +72,58 @@ def test_continue(model, judge):
     assert third["previous_query_id"] is None and third["previous_question"] is None
 
 
+
+KEPLA_22 = {"type": "participation", "project": {"text": "KEPLA", "conditions": "22년"}}
+KEPLA_22_ANSWERS = [{"noul": 0.1}, {"noul": 0.9}, *({"noul": 0.1} for _ in range(3))]  # 전체인지, 소속 4개
+PL = {"role": {"match": "any", "texts": ["PL"]}}
+
+
+def test_continue_reuses_jev_term(model, judge):
+    (_, outputs), (judged, answers) = model, judge
+    outputs += [output(MONGO), output({**MONGO, **PL}, mode="continue")]
+    answers.append({"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.93}})
+    first = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    second = pipeline.ask("그중에 PL만", previous_id=first["session"])
+    assert len(judged) == 1
+    assert second["result"]["blocks"][0]["tech"]["values"] == [
+        {"text": "몽고", "codes": ["S0075"], "status": "confirmed", "method": "jev"}]
+    assert pipeline.SESSIONS[second["session"]]["decided"] == pipeline.SESSIONS[first["session"]]["decided"]
+
+
+def test_continue_reuses_jev_project(model, judge):
+    (_, outputs), (judged, answers) = model, judge
+    outputs += [output(KEPLA_22), output({**KEPLA_22, **PL}, mode="continue")]
+    answers += KEPLA_22_ANSWERS
+    first = pipeline.ask("22년 KEPLA 참여자")
+    judged.clear()
+    second = pipeline.ask("거기서 PL만", previous_id=first["session"])
+    assert judged == []
+    assert second["result"]["blocks"][0]["project"] == {
+        "text": "KEPLA", "conditions": "22년", "codes": ["P0768"], "status": "confirmed", "method": "jev"}
+    assert second["notes"] == first["notes"]
+
+
+def test_continue_other_conditions_judges_again(model, judge):
+    (_, outputs), (judged, answers) = model, judge
+    kepla_23 = {"type": "participation", "project": {"text": "KEPLA", "conditions": "23년"}}
+    outputs += [output(KEPLA_22), output(kepla_23, mode="continue")]
+    answers += [*KEPLA_22_ANSWERS, *({"noul": 0.1} for _ in range(5))]
+    first = pipeline.ask("22년 KEPLA 참여자")
+    judged.clear()
+    pipeline.ask("23년으로", previous_id=first["session"])
+    assert judged
+
+
+def test_continue_from_session_without_decided(model, judge):
+    """판정을 저장하기 전에 만든 세션이면 지금처럼 다시 판정한다."""
+    (_, outputs), (judged, answers) = model, judge
+    outputs += [output(MONGO), output({**MONGO, **PL}, mode="continue")]
+    answers += [{"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.93}}] * 2
+    first = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    del pipeline.SESSIONS[first["session"]]["decided"]
+    assert pipeline.ask("그중에 PL만", previous_id=first["session"])["status"] == "ready"
+    assert len(judged) == 2
+
 def test_previous_must_exist(model):
     with pytest.raises(ValueError, match="없거나 만료된"):
         pipeline.ask("그중에 PL만", previous_id="없는-id")
