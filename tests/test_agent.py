@@ -13,6 +13,7 @@ from query_normalization import pipeline
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}
 TTL = 1800
+BASE_DATE = "2026-12-01"
 
 
 def output(*blocks, fallback=None):
@@ -51,14 +52,15 @@ class FakeRedis:
 
 @pytest.fixture
 def agent(monkeypatch):
-    """Redis, 질문 분해, Neo4j 검색, Text2Cypher를 정해 둔 값으로 바꾼다."""
+    """Redis, 질문 분해, 그래프 기준일, Neo4j 검색, Text2Cypher를 정해 둔 값으로 바꾼다."""
     redis, outputs, rows = FakeRedis(), [], []
     for key in server.REQUIRED:
         monkeypatch.setenv(key, os.environ.get(key) or "test")
     monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
     monkeypatch.setattr(server, "store", lambda: redis)
     monkeypatch.setattr(pipeline, "decompose", lambda *_: (copy.deepcopy(outputs.pop(0)), None))
-    monkeypatch.setattr(server, "run", lambda result: rows)
+    monkeypatch.setattr(server, "base_date", lambda: BASE_DATE)
+    monkeypatch.setattr(server, "run", lambda result, today: rows)
     return redis, outputs, rows
 
 
@@ -84,6 +86,25 @@ def test_ready_cuts_rows_and_saves_session(agent):
     assert redis.ttl[server.SESSION_KEY.format(got["session_id"])] == TTL
 
 
+
+def test_searches_use_graph_base_date(agent, monkeypatch):
+    """블록 검색과 Text2Cypher 모두 그래프의 데이터 기준일로 기간을 계산한다."""
+    _, outputs, rows = agent
+    outputs += [output(SKT), output(SKT, fallback={"reason": "ORDER"})]
+    days = []
+    monkeypatch.setattr(server, "run", lambda result, today: days.append(today) or rows)
+    monkeypatch.setattr(server, "answer", lambda result, today: days.append(today) or {"status": "empty", "message": "없음"})
+    question("SKT 프로젝트 한 사람")
+    question("SKT 프로젝트 가장 최근에 한 사람")
+    assert days == [BASE_DATE, BASE_DATE]
+
+
+@pytest.mark.parametrize("found, day", [([{"day": Date(2026, 12, 1)}], "2026-12-01"), ([{"day": None}], None), ([], None)])
+def test_base_date(monkeypatch, found, day):
+    """Meta가 없거나 기준일이 비면 None이라 실제 오늘로 계산한다."""
+    monkeypatch.setattr(server, "run_cypher", lambda *_: found)
+    assert server.base_date() == day
+
 def test_previous_session(agent):
     redis, outputs, _ = agent
     outputs += [output(SKT), output(SKT)]
@@ -100,7 +121,7 @@ def test_previous_session(agent):
 def test_fallback_failure_ends_without_session(agent, monkeypatch):
     redis, outputs, _ = agent
     outputs.append(output(SKT, fallback={"reason": "ORDER"}))
-    monkeypatch.setattr(server, "answer", lambda result: {"status": "empty", "message": "결과 없음"})
+    monkeypatch.setattr(server, "answer", lambda result, today: {"status": "empty", "message": "결과 없음"})
     assert question("SKT 프로젝트 가장 최근에 한 사람") == (200, {"status": "end", "guide": "결과 없음", "not_found": []})
     assert redis.data == {}
 
@@ -120,7 +141,7 @@ def test_fallback_rows_become_plain(agent, monkeypatch):
     outputs.append(output(SKT, fallback={"reason": "ORDER"}))
     found = {"status": "ok", "shape": {"type": "table", "kind": "person"}, "columns": ["person_id", "person_name", "start"],
              "rows": [{"person_id": "V0001", "person_name": "이름", "start": Date(2024, 3, 1)}], "total": 1}
-    monkeypatch.setattr(server, "answer", lambda result: found)
+    monkeypatch.setattr(server, "answer", lambda result, today: found)
     got = question("SKT 프로젝트 가장 최근에 한 사람")[1]
     assert got["rows"] == [{"person_id": "V0001", "person_name": "이름", "start": "2024-03-01"}]
     assert got["columns"] == found["columns"] and got["total"] == 1
@@ -130,7 +151,7 @@ def test_upstream_failure_keeps_nothing(agent, monkeypatch):
     redis, outputs, _ = agent
     outputs.append(output(SKT))
 
-    def down(result):
+    def down(result, today):
         raise ServiceUnavailable("Neo4j 꺼짐")
 
     monkeypatch.setattr(server, "run", down)
@@ -142,7 +163,7 @@ def test_deadline(agent, monkeypatch):
     redis, outputs, rows = agent
     outputs.append(output(SKT))
     monkeypatch.setattr(server, "DEADLINE_SECONDS", 0.05)
-    monkeypatch.setattr(server, "run", lambda result: time.sleep(0.3) or rows)
+    monkeypatch.setattr(server, "run", lambda result, today: time.sleep(0.3) or rows)
     assert question("SKT 프로젝트 한 사람") == (502, {"error": "UPSTREAM_FAILED"})
     time.sleep(0.4)
     assert redis.data == {}

@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 from neo4j.exceptions import DriverError, Neo4jError
 from pydantic import BaseModel
 
-from cypher_conversion.run import run
+from cypher_conversion.run import run, run_cypher
 from query_normalization import pipeline
 from query_normalization.data import ROOT
 from text2cypher.answer import answer
@@ -99,21 +99,30 @@ def authorized(token):
 
 
 def shown(got, sessions):
-    """pipeline 결과 → 화면에 보낼 모양. ready면 검색까지 하고, 검색 결과를 못 내면 그 세션은 버린다."""
+    """pipeline 결과 → 화면에 보낼 모양. ready면 검색까지 하고, 검색 결과를 못 내면 그 세션은 버린다.
+    기간은 그래프의 데이터 기준일로 계산한다."""
     if got["status"] == "end":
         return {"status": "end", "guide": got["message"], "not_found": got.get("not_found", [])}
     sid = got["session"]
     result = got["result"]
+    today = base_date()
     if result["fallback"]:
-        found = answer(result)
+        found = answer(result, today)
         if found["status"] != "ok":
             sessions.pop(sid)
             return {"status": "end", "guide": found["message"], "not_found": []}
         searched = {k: found[k] for k in ("shape", "columns", "rows", "total")}
     else:
-        rows = run(result)
+        rows = run(result, today)
         searched = {"shape": result["answer_shape"], "rows": rows[:SHOW_ROWS], "total": len(rows)}
     return {"status": "ready", "session_id": sid, "notes": got["notes"], **searched, "rows": plain(searched["rows"])}
+
+
+
+def base_date():
+    """그래프 Meta의 데이터 기준일('YYYY-MM-DD'). 없으면 None이라 실제 오늘로 계산한다."""
+    rows = run_cypher("MATCH (m:Meta) RETURN m.base_date AS day LIMIT 1", {})
+    return str(rows[0]["day"]) if rows and rows[0]["day"] else None
 
 
 def plain(rows):
