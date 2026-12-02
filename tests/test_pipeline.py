@@ -56,7 +56,7 @@ def test_ready(model):
     assert result["blocks"][0]["tech"]["values"][0]["status"] == "confirmed"
 
 
-def test_continue(model):
+def test_continue(model, judge):
     calls, outputs = model
     outputs.append(output(SKT))
     first = pipeline.ask("SKT 프로젝트 한 사람")
@@ -67,6 +67,7 @@ def test_continue(model):
     assert second["result"]["previous_question"] == "SKT 프로젝트 한 사람"
 
     outputs.append(output({"type": "participation", "project": {"text": "SOFA"}}))
+    judge[1].append({"noul": 0.9})
     third = pipeline.ask("SOFA 해 본 사람", previous_id=second["session"])["result"]
     assert third["previous_query_id"] is None and third["previous_question"] is None
 
@@ -120,9 +121,10 @@ def test_given_name(model, person, codes, note):
     assert got["result"]["blocks"][0]["person"]["codes"] == codes and got["notes"] == [note]
 
 
-def test_name_in_wrong_field_moves(model):
+def test_name_in_wrong_field_moves(model, judge):
     _, outputs = model
     outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["SOFA"]}}))
+    judge[1].append({"noul": 0.9})
     block = pipeline.ask("SOFA 프로젝트 해 본 사람")["result"]["blocks"][0]
     assert "client" not in block and block["program"]["codes"] == ["B0011"]
 

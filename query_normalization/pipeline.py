@@ -3,7 +3,7 @@ import re
 import uuid
 
 from cypher_conversion.build import check_query
-from query_normalization import jev
+from query_normalization import jev, projects
 from query_normalization.decompose import decompose
 from query_normalization.matching import MASTER_FIELDS, Unsupported, has_person, match, value_objects
 from query_normalization.notes import end_message, found_notes
@@ -80,6 +80,9 @@ def interpret(question, previous):
                 value.update(codes=[code], status="confirmed", method="jev")
             else:
                 value["status"] = "not_found"
+    for block in result["blocks"]:
+        if block["type"] == "participation":
+            projects.resolve(question, block)
     return decomposed, result
 
 
