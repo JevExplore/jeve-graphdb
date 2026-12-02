@@ -18,3 +18,11 @@ def test_end_message_groups_texts():
     assert end_message(failed) == (
         "'몽고', '금융'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.\n"
         "고객사 목록에서 'LG전자'에 맞는 회사를 찾지 못해 검색할 수 없어요.")
+
+
+def test_end_message_names_program_first():
+    failed = [{"field": "tech", "text": "몽고"},
+              {"field": "program", "text": "KEPLA", "program": "B0012", "scope": "2030년"}]
+    assert end_message(failed) == (
+        "SK하이닉스 KEPLA 수요 공급 계획 고도화 사업에 '2030년'에 맞는 프로젝트가 없어서 검색할 수 없어요.\n"
+        "'몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요.")

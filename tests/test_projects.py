@@ -82,7 +82,6 @@ def test_conditions_pick_members(judge):
     ([pick("P0521 SK하이닉스 FAB 서버 인프라 진단", 0.62)], ["P0521"]),
     ([pick("P0521 SK하이닉스 FAB 서버 인프라 진단", 0.49)], []),
     ([NONE], []),
-    ([pick("B0012 SK하이닉스 KEPLA 수요 공급 계획 고도화", 0.9), {"whole": {"noul": 0.1}}, {}], []),
 ])
 def test_unknown_text_starts_at_j1(judge, answers, codes):
     judge[1].extend(answers)
@@ -91,3 +90,11 @@ def test_unknown_text_starts_at_j1(judge, answers, codes):
     value = got["project"]
     assert value["codes"] == codes and value["status"] == ("confirmed" if codes else "not_found")
     assert "program" not in got and judge[1] == []
+
+
+def test_program_without_members_keeps_code(judge):
+    judge[1].extend([pick("B0012 SK하이닉스 KEPLA 수요 공급 계획 고도화", 0.9), {"whole": {"noul": 0.1}}, {}])
+    got = block("하이닉스 수요 계획", "2030년")
+    projects.resolve(QUESTION, got)
+    assert "project" not in got and got["program"] == {
+        "text": "하이닉스 수요 계획", "conditions": "2030년", "codes": ["B0012"], "status": "not_found"}

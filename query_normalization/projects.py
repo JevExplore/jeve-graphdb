@@ -116,7 +116,8 @@ def members(state, program):
 
 def resolve(question, block):
     """참여 블록의 사업·프로젝트 값을 정한다. master에서 찾은 프로젝트는 그대로 둔다.
-    사업 전체면 program, 일부나 단일 프로젝트면 project 칸에 넣고, 못 정하면 not_found로 남긴다."""
+    사업 전체면 program, 일부나 단일 프로젝트면 project 칸에 넣고, 못 정하면 not_found로 남긴다.
+    사업은 찾았지만 맞는 소속 프로젝트가 없으면 program 칸에 사업 코드를 둔 채 not_found다."""
     fields = [f for f in ("program", "project") if f in block]
     if len(fields) != 1:
         return
@@ -143,9 +144,10 @@ def resolve(question, block):
     del block[field]
     text = {k: value[k] for k in ("text", "conditions") if k in value}
     if code.startswith("P"):
-        ids = [code]
+        block["project"] = {**text, "codes": [code], "status": "confirmed", "method": "jev"}
     elif (ids := members(state, programs[code])) is None:
         block["program"] = {**text, "codes": [code], "status": "confirmed", "method": value.get("method", "jev")}
-        return
-    block["project"] = {**text, **({"codes": ids, "status": "confirmed", "method": "jev"} if ids
-                                   else {"codes": [], "status": "not_found"})}
+    elif ids:
+        block["project"] = {**text, "codes": ids, "status": "confirmed", "method": "jev"}
+    else:  # 사업은 찾았지만 맞는 소속 프로젝트가 없다. 안내에 사업 이름을 쓰려고 코드를 남긴다
+        block["program"] = {**text, "codes": [code], "status": "not_found"}
