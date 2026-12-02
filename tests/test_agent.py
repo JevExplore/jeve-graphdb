@@ -13,7 +13,6 @@ from query_normalization import pipeline
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}
 TTL = 1800
-BASE_DATE = "2026-12-01"
 
 
 def output(*blocks, fallback=None):
@@ -59,7 +58,7 @@ def agent(monkeypatch):
     monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
     monkeypatch.setattr(server, "store", lambda: redis)
     monkeypatch.setattr(pipeline, "decompose", lambda *_: (copy.deepcopy(outputs.pop(0)), None))
-    monkeypatch.setattr(server, "base_date", lambda: BASE_DATE)
+    monkeypatch.setattr(server, "run_cypher", lambda *_: [{"day": Date(2026, 12, 1)}])
     monkeypatch.setattr(server, "run", lambda result, today: rows)
     return redis, outputs, rows
 
@@ -88,15 +87,16 @@ def test_ready_cuts_rows_and_saves_session(agent):
 
 
 def test_searches_use_graph_base_date(agent, monkeypatch):
-    """블록 검색과 Text2Cypher 모두 그래프의 데이터 기준일로 기간을 계산한다."""
+    """블록 검색과 Text2Cypher 모두 그래프의 데이터 기준일로 기간을 계산한다. 다시 적재하면 다음 요청부터 바뀐다."""
     _, outputs, rows = agent
     outputs += [output(SKT), output(SKT, fallback={"reason": "ORDER"})]
-    days = []
+    dates, days = iter([Date(2026, 12, 1), Date(2026, 12, 2)]), []
+    monkeypatch.setattr(server, "run_cypher", lambda *_: [{"day": next(dates)}])
     monkeypatch.setattr(server, "run", lambda result, today: days.append(today) or rows)
     monkeypatch.setattr(server, "answer", lambda result, today: days.append(today) or {"status": "empty", "message": "없음"})
     question("SKT 프로젝트 한 사람")
     question("SKT 프로젝트 가장 최근에 한 사람")
-    assert days == [BASE_DATE, BASE_DATE]
+    assert days == ["2026-12-01", "2026-12-02"]
 
 
 @pytest.mark.parametrize("found, day", [([{"day": Date(2026, 12, 1)}], "2026-12-01"), ([{"day": None}], None), ([], None)])
