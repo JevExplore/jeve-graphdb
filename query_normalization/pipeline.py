@@ -5,7 +5,7 @@ import uuid
 from cypher_conversion.build import check_query
 from query_normalization import jev, projects
 from query_normalization.decompose import decompose
-from query_normalization.matching import MASTER_FIELDS, Unsupported, has_person, lookup_key, match, value_objects
+from query_normalization.matching import MASTER_FIELDS, Unsupported, has_person, match, value_objects
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
@@ -120,8 +120,9 @@ def interpret(question, previous, decided):
 
 def decision_key(field, value, clients=()):
     """Jev로 정한 값을 다시 쓸지 보는 키. 정한 값도 원래 표현과 conditions를 그대로 갖고 있다.
+    표현은 Jev에 넘긴 그대로 비교한다. 띄어쓰기만 다른 두 표현("AB C", "A BC")이 한 판정으로 합쳐지지 않게 한다.
     사업·프로젝트는 블록의 고객사 코드도 본다. 임베딩과 J1이 고객사를 보고 후보를 고르기 때문이다."""
-    return field, lookup_key(value["text"]), value.get("conditions"), tuple(sorted(clients))
+    return field, value["text"], value.get("conditions"), tuple(sorted(clients))
 
 
 def not_found(result):
