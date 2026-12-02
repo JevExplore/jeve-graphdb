@@ -11,6 +11,7 @@ from query_normalization.notes import end_message, found_notes
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
 ATTEMPTS = 2
 SESSIONS = {}
+LETTER = re.compile(r"[A-Za-z]")
 
 
 class Stop(Exception):
@@ -89,8 +90,15 @@ def not_found(result):
 
 
 def spans(question, text):
-    """질문에서 그 표현이 나온 자리 [{"start", "end"}] (end는 포함 안 함). 띄어쓰기, 대소문자 차이는 무시한다."""
-    pattern = r"\s*".join(map(re.escape, re.sub(r"\s+", "", text)))
+    """질문에서 그 표현이 나온 자리 [{"start", "end"}] (유니코드 글자 단위, end는 포함 안 함).
+    띄어쓰기, 대소문자 차이는 무시한다. 영문으로 시작하거나 끝나면 다른 영문 단어 안("Food"의 "Foo")은 뺀다."""
+    if not (compact := re.sub(r"\s+", "", text)):
+        return []
+    pattern = r"\s*".join(map(re.escape, compact))
+    if LETTER.fullmatch(compact[0]):
+        pattern = rf"(?<!{LETTER.pattern}){pattern}"
+    if LETTER.fullmatch(compact[-1]):
+        pattern = rf"{pattern}(?!{LETTER.pattern})"
     return [{"start": m.start(), "end": m.end()} for m in re.finditer(pattern, question, re.IGNORECASE)]
 
 
