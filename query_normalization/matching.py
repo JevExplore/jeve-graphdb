@@ -204,6 +204,8 @@ def match(result):
         if "person" in block:
             names.append(("person", block.pop("person"), None))
         if project := block.pop("project", None):
+            if not project.get("text", "").strip():
+                raise Unsupported("사업이나 프로젝트 이름을 알아보지 못했어요. 이름을 넣어서 다시 물어봐 주세요.")
             kind = "program" if block["type"] == "program_all_stages" else "project"
             names.append((kind, project["text"], project.get("conditions")))
         found = [name_value(*name) for name in names]

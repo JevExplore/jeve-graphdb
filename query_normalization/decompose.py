@@ -56,12 +56,13 @@ def is_empty(value):
 
 
 def clean(node):
+    """빈 칸을 지운다. 사업·프로젝트의 text는 비어도 남겨서 이름 없이 조건만 남은 경우를 다음 단계가 알게 한다."""
     if isinstance(node, list):
         return [clean(n) for n in node]
     if not isinstance(node, dict):
         return node
     cleaned = {k: clean(v) for k, v in node.items()}
-    return {k: v for k, v in cleaned.items() if not is_empty(v)}
+    return {k: v for k, v in cleaned.items() if k == "text" or not is_empty(v)}
 
 
 @cache
