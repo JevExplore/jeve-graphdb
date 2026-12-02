@@ -38,8 +38,9 @@ def ask(question, previous_id=None, sessions=SESSIONS):
     except Stop as stop:
         return {"status": "end", "message": str(stop)}
     if failed := not_found(result):
+        shown = dict.fromkeys((f["field"], f["text"]) for f in failed)
         return {"status": "end", "message": end_message(failed), "not_found": [
-            {"field": f["field"], "text": f["text"], "spans": spans(question, f["text"])} for f in failed]}
+            {"field": field, "text": text, "spans": spans(question, text)} for field, text in shown]}
 
     sid = str(uuid.uuid4())
     sessions[sid] = {"question": question, "decomposed": decomposed, "previous_id": previous_id}
@@ -88,14 +89,15 @@ def interpret(question, previous):
 
 def not_found(result):
     """못 찾은 값 [{"field", "text"}]. 같은 값은 한 번만.
-    사업은 찾았지만 맞는 소속 프로젝트가 없으면 안내에 쓰려고 "program"(사업 코드)과 "scope"(좁힌 말)를 더한다."""
+    사업은 찾았지만 맞는 소속 프로젝트가 없으면 안내에 쓰려고 "program"(사업 코드)과 "scope"(좁힌 말)를 더한다.
+    같은 사업을 다른 범위로 못 찾았으면("2030년 KEPLA", "2031년 KEPLA") 범위마다 남긴다."""
     found = {}
     for kind, value in value_objects(result["blocks"]):
         if value["status"] == "not_found":
             item = {"field": kind, "text": value["text"]}
             if kind == "program" and value["codes"]:
                 item |= {"program": value["codes"][0], "scope": value.get("conditions", value["text"])}
-            found.setdefault((kind, value["text"]), item)
+            found.setdefault((kind, value["text"], item.get("scope")), item)
     return list(found.values())
 
 
