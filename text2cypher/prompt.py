@@ -51,7 +51,11 @@ def shown_block(i, block, params):
 
 
 def name_params(names, params):
-    """질문 속 이름 [{field, text, codes}] → 파라미터 설명 줄. 블록 밖 이름(기준이 되는 사람, 출발 프로젝트)도 코드로 넘긴다."""
+    """질문 속 이름 [{field, text, codes}] → 파라미터 설명 줄. 블록 밖 이름(기준이 되는 사람, 출발 프로젝트)도 코드로 넘긴다.
+
+    names에는 코드를 찾은 이름만 온다. 못 찾은 이름은 질의 정규화가 not_found로 끝내서 ready까지 안 온다 (#91).
+    그래서 코드가 빈 이름은 앞 단계 버그로 보고 블록 값처럼 ValueError로 멈춘다.
+    """
     lines, counts = [], {}
     for n in names or []:
         if n.get("field") not in NAME_FIELDS:
