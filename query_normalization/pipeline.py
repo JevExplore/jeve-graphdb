@@ -77,7 +77,7 @@ def interpret(question, previous, decided):
         raise Stop(str(error)) from None
     if any(kind in MASTER_FIELDS and has_person(value["text"]) for kind, value in value_objects(result["blocks"])):
         return decomposed, None, []
-    known = {decision_key(d["field"], d["value"]): d for d in decided}
+    known = {decision_key(d["field"], d["value"], d.get("clients", ())): d for d in decided}
     used = {}
     pending = []
     for kind, value in value_objects(result["blocks"]):
@@ -101,22 +101,27 @@ def interpret(question, previous, decided):
         if block["type"] != "participation":
             continue
         field, value = projects.target(block)
-        if hit := field and known.get(decision_key(field, value)):
+        if not field:
+            continue
+        clients = projects.block_clients(block)
+        key = decision_key(field, value, clients)
+        if hit := known.get(key):
             del block[field]
             block[hit["to"]] = {**hit["value"], "text": value["text"]}
-            used[decision_key(field, value)] = hit
+            used[key] = hit
             continue
         projects.resolve(question, block)
         to, after = projects.target(block)
         if after is not value and after["status"] == "confirmed":
-            used[decision_key(field, value)] = {"field": field, "to": to, "value": copy.deepcopy(after)}
+            used[key] = {"field": field, "to": to, "value": copy.deepcopy(after), "clients": clients}
     result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
     return decomposed, result, list(used.values())
 
 
-def decision_key(field, value):
-    """Jev로 정한 값을 다시 쓸지 보는 키. 정한 값도 원래 표현과 conditions를 그대로 갖고 있다."""
-    return field, lookup_key(value["text"]), value.get("conditions")
+def decision_key(field, value, clients=()):
+    """Jev로 정한 값을 다시 쓸지 보는 키. 정한 값도 원래 표현과 conditions를 그대로 갖고 있다.
+    사업·프로젝트는 블록의 고객사 코드도 본다. 임베딩과 J1이 고객사를 보고 후보를 고르기 때문이다."""
+    return field, lookup_key(value["text"]), value.get("conditions"), tuple(sorted(clients))
 
 
 def not_found(result):

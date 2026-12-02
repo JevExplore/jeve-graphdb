@@ -123,6 +123,29 @@ def test_new_question_judges_again(model, judge):
     pipeline.ask("SKT에서 몽고 쓴 사람 새로 찾아줘", previous_id=first["session"])
     assert len(judged) == 2
 
+def test_continue_other_client_judges_again(model, judge):
+    """고객사가 바뀌면 같은 사업·프로젝트 표현도 다시 판정한다."""
+    (_, outputs), (judged, answers) = model, judge
+    outputs += [output(KEPLA_22), output({**KEPLA_22, "client": SKT["client"]}, mode="continue")]
+    answers += KEPLA_22_ANSWERS * 2
+    first = pipeline.ask("22년 KEPLA 참여자")
+    judged.clear()
+    pipeline.ask("SKT로", previous_id=first["session"])
+    assert judged
+
+
+def test_same_project_text_kept_per_client(model, judge):
+    """같은 표현이라도 고객사가 다르면 판정을 따로 남긴다."""
+    (_, outputs), (judged, answers) = model, judge
+    blocks = (KEPLA_22, {**KEPLA_22, "client": SKT["client"]})
+    outputs += [output(*blocks), output(*blocks, mode="continue")]
+    answers += KEPLA_22_ANSWERS * 2
+    first = pipeline.ask("22년 KEPLA랑 SKT 22년 KEPLA 둘 다 한 사람")
+    assert len(pipeline.SESSIONS[first["session"]]["decided"]) == 2
+    judged.clear()
+    pipeline.ask("그중에 PL만", previous_id=first["session"])
+    assert judged == []
+
 def test_continue_from_session_without_decided(model, judge):
     """판정을 저장하기 전에 만든 세션이면 지금처럼 다시 판정한다."""
     (_, outputs), (judged, answers) = model, judge
