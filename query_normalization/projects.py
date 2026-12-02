@@ -1,6 +1,6 @@
 """master에 이름이 그대로 없는 사업·프로젝트 표현을 임베딩 후보와 Jev 세 단계로 정한다 (#76).
 
-보기, 지시문, 기준은 팀원 검증(project_resolve_1201)과 같다. 사업 보기에만 고객사와 전체 기간을 더했다.
+보기, 지시문, 기준은 팀원 검증(project_resolve_1201)과 같다. 사업 보기에 고객사와 전체 기간을 더하고 J1 지시문의 사업 보기 설명을 그에 맞췄다.
 J1 choice(사업 + 단일 후보) → 사업이면 J2 noul(전체인지) → 아니면 J3 noul(소속 프로젝트마다).
 master에서 사업을 바로 찾았으면 J1을 건너뛰고 J2부터 한다.
 """
@@ -20,7 +20,7 @@ TASK = "Link the project mentioned in a talent search question to the company's 
 J1_INSTRUCTIONS = (
     "state.project_text is how a person searching for talent referred to a project. Choose the program or the single "
     "project it refers to. Options starting with B are programs: groups of projects that one client contracted for the "
-    "same system over several rounds, phases or years, with their projects listed. Options starting with P are single "
+    "same system over several rounds, phases or years, with their client, overall period and projects listed. Options starting with P are single "
     "projects that belong to no program, with their client and period. Choose a program only when state.project_text "
     "names that program or one of its listed projects; if it names a different piece of work on the same system, "
     "choose that single project. Words that pick a round, phase, year or period inside a program do not make it a "
