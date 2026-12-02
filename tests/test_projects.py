@@ -69,6 +69,13 @@ def test_program_in_master_starts_at_whole(judge):
     assert state["program_projects"][0] == "SK하이닉스 KEPLA 수요 공급 계획 고도화 1차 (2022-01-03 ~ 2022-12-30)"
 
 
+def test_all_members_mean_whole(judge):
+    judge[1].extend([{"whole": {"noul": 0.3}}, {pid: {"noul": 0.9} for pid in ("P0768", "P0871", "P0948", "P1053")}])
+    got = block("KEPLA", "1~4차")
+    projects.resolve(QUESTION, got)
+    assert "project" not in got and got["program"]["codes"] == ["B0012"] and got["program"]["status"] == "confirmed"
+
+
 def test_conditions_pick_members(judge):
     judged, answers = judge
     answers += [{"whole": {"noul": 0.04}}, {"P0768": {"noul": 0.99}, "P0871": {"noul": 0.1}}]
