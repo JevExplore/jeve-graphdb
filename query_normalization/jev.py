@@ -94,9 +94,13 @@ def ask(state, questions):
             time.sleep(2 ** attempt)
 
 
-def decided(kind, answer):
-    """보낸 목록의 항목을 골랐고 확률이 기준 이상이면 그 코드, 아니면 None."""
+def chosen(answer, options, threshold):
+    """보낸 보기 중 끝 보기가 아닌 것을 골랐고 확률이 기준 이상이면 그 코드('ID 이름'의 ID), 아니면 None."""
     label = answer.get("choice")
     prob = (answer.get("probabilities") or {}).get(label) or 0
-    if label in criteria(kind) and label not in (NONE_LABEL, UNSURE_LABEL) and prob >= AUTO_THRESHOLD:
+    if label in options and label not in (NONE_LABEL, UNSURE_LABEL) and prob >= threshold:
         return label.split(" ", 1)[0]
+
+
+def decided(kind, answer):
+    return chosen(answer, criteria(kind), AUTO_THRESHOLD)
