@@ -2,7 +2,7 @@
 
 정답은 케이스 파일에 값으로 둔다. 이 스크립트는 데이터가 바뀌었을 때 그 값을 다시 뽑는 용도다.
 그래프에서 이력 줄을 읽기 전용으로 가져온 뒤, 케이스마다 정한 해석(케이스의 interpretation)대로 계산한다.
-코드는 케이스 input의 placeholders, blocks에서 꺼내므로 질문을 바꾸면 input만 고치면 된다.
+코드는 케이스 input의 names, blocks에서 꺼내므로 질문을 바꾸면 input만 고치면 된다.
 
 실행:
   .venv/bin/python scripts/text2cypher_expected.py            정답을 계산해 지금 값과 다른 케이스만 출력
@@ -116,8 +116,8 @@ def project_count(rows):
 
 
 def codes_of(case, kind):
-    """placeholders에서 종류(Person, Project, Client, Program)별 코드 목록을 자리표시 순서대로."""
-    return [v["codes"] for _, v in sorted(case["input"]["placeholders"].items()) if v["type"] == kind]
+    """names에서 종류(Person, Project, Client, Program)별 코드 목록을 질문에 나온 순서대로."""
+    return [n["codes"] for n in case["input"].get("names", []) if n["field"] == kind.lower()]
 
 
 ROW_FIELD = {"tech": lambda r: r["techs"], "role": lambda r: r["roles"],

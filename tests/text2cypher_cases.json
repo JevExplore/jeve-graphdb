@@ -1,5 +1,5 @@
 {
-  "description": "Text2Cypher 평가 케이스 (#16). input은 Text2Cypher가 받는 ready 결과(docs/condition_block_format.md 2절), question은 원문(블록 없이 원문만 받는 방식과 비교할 때 쓴다), interpretation은 정답을 뽑은 해석, expected는 정답. 채점은 id로만 한다 (find, OTHER: 집합 / count: 숫자 / top_n: 순서까지). 정답은 scripts/text2cypher_expected.py로 다시 뽑는다. as_of는 종료일 없는 이력의 끝으로 쓴 날.",
+  "description": "Text2Cypher 평가 케이스 (#16). input은 Text2Cypher가 받는 ready 결과(docs/condition_block_format.md 2절, names는 질문 속 이름과 코드 #73), question은 원문(블록 없이 원문만 받는 방식과 비교할 때 쓴다), interpretation은 정답을 뽑은 해석, expected는 정답. 채점은 id로만 한다 (find, OTHER: 집합 / count: 숫자 / top_n: 순서까지). 정답은 scripts/text2cypher_expected.py로 다시 뽑는다. as_of는 종료일 없는 이력의 끝으로 쓴 날.",
   "data_version": "graph data n_data 2026-11-23 17:00, master n_master (계약 1,064), dictionary 0.3.1",
   "as_of": "2026-12-01",
   "expected_format": {
@@ -13,12 +13,12 @@
       "question": "차혜인이랑 같이 일했던 사람들이 또 같이 일한 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "[사람1]이랑 같이 일했던 사람들이 또 같이 일한 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0152"]}},
+        "question": "차혜인이랑 같이 일했던 사람들이 또 같이 일한 사람은?",
+        "previous_question": null,
+        "names": [{"field": "person", "text": "차혜인", "codes": ["V0152"]}],
         "blocks": [
           {"type": "worked_with", "negate": false,
-           "person": {"text": "[사람1]", "codes": ["V0152"], "status": "confirmed", "method": "name"}}
+           "person": {"text": "차혜인", "codes": ["V0152"], "status": "confirmed", "method": "name"}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "PATH"}
@@ -32,9 +32,9 @@
       "question": "KEPLA 4차 팀원들이랑 예전에 같이 일해 봤고 Spark 써 본 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "[프로젝트1] 팀원들이랑 예전에 같이 일해 봤고 Spark 써 본 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {"[프로젝트1]": {"type": "Project", "codes": ["P1053"]}},
+        "question": "KEPLA 4차 팀원들이랑 예전에 같이 일해 봤고 Spark 써 본 사람은?",
+        "previous_question": null,
+        "names": [{"field": "project", "text": "KEPLA 4차", "codes": ["P1053"]}],
         "blocks": [
           {"type": "participation", "negate": false,
            "tech": {"match": "all", "values": [{"text": "Spark", "codes": ["S0085"], "status": "confirmed", "method": "dictionary"}]}}
@@ -42,7 +42,7 @@
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "PATH"}
       },
-      "interpretation": "[프로젝트1] 참여자와 [프로젝트1] 말고 다른 프로젝트를 같이 한 적 있는 사람 중 Spark를 쓴 이력(사내, 입사 전)이 있는 사람. 참여자 본인도 다른 참여자와 그런 적 있으면 포함",
+      "interpretation": "KEPLA 4차 참여자와 KEPLA 4차 말고 다른 프로젝트를 같이 한 적 있는 사람 중 Spark를 쓴 이력(사내, 입사 전)이 있는 사람. 참여자 본인도 다른 참여자와 그런 적 있으면 포함",
       "expected": {"ids": ["V0056", "V0060", "V0068", "V0103", "V0106", "V0108", "V0111", "V0117", "V0131", "V0134", "V0137", "V0151", "V0180"]}
     },
     {
@@ -51,17 +51,17 @@
       "question": "SKT 프로젝트 했던 사람들이랑 같이 일해 봤는데 SKT 프로젝트는 안 해 본 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "[고객사1] 프로젝트 했던 사람들이랑 같이 일해 봤는데 [고객사1] 프로젝트는 안 해 본 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {"[고객사1]": {"type": "Client", "codes": ["C0001"]}},
+        "question": "SKT 프로젝트 했던 사람들이랑 같이 일해 봤는데 SKT 프로젝트는 안 해 본 사람은?",
+        "previous_question": null,
+        "names": [{"field": "client", "text": "SKT", "codes": ["C0001"]}],
         "blocks": [
           {"type": "participation", "negate": true,
-           "client": {"match": "any", "values": [{"text": "[고객사1]", "codes": ["C0001"], "status": "confirmed", "method": "name"}]}}
+           "client": {"match": "any", "values": [{"text": "SKT", "codes": ["C0001"], "status": "confirmed", "method": "name"}]}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "PATH"}
       },
-      "interpretation": "[고객사1] 사내 프로젝트 참여자와 같이 일한 적 있고, 본인은 [고객사1] 사내 프로젝트가 없는 사람",
+      "interpretation": "SKT 사내 프로젝트 참여자와 같이 일한 적 있고, 본인은 SKT 사내 프로젝트가 없는 사람",
       "expected": {"ids": ["V0001", "V0002", "V0003", "V0004", "V0009", "V0011", "V0013", "V0014", "V0015", "V0017", "V0018", "V0019", "V0022", "V0023", "V0024", "V0026", "V0027", "V0028", "V0030", "V0033", "V0034", "V0037", "V0038", "V0039", "V0040", "V0045", "V0047", "V0048", "V0051", "V0053", "V0054", "V0055", "V0056", "V0057", "V0058", "V0059", "V0060", "V0061", "V0062", "V0063", "V0064", "V0065", "V0066", "V0067", "V0068", "V0070", "V0071", "V0074", "V0075", "V0077", "V0080", "V0081", "V0082", "V0083", "V0085", "V0086", "V0087", "V0088", "V0089", "V0090", "V0093", "V0094", "V0095", "V0098", "V0099", "V0100", "V0103", "V0104", "V0105", "V0106", "V0108", "V0109", "V0113", "V0114", "V0117", "V0118", "V0119", "V0122", "V0126", "V0128", "V0130", "V0131", "V0132", "V0134", "V0135", "V0136", "V0139", "V0140", "V0144", "V0145", "V0148", "V0150", "V0151", "V0152", "V0153", "V0154", "V0155", "V0156", "V0157", "V0159", "V0160", "V0162", "V0163", "V0164", "V0166", "V0167", "V0169", "V0170", "V0171", "V0174", "V0175", "V0176", "V0177", "V0178", "V0179", "V0180", "V0182", "V0183", "V0184", "V0185", "V0188", "V0189", "V0190", "V0191", "V0192", "V0193", "V0194", "V0195", "V0196", "V0197", "V0198", "V0199"]}
     },
     {
@@ -70,14 +70,14 @@
       "question": "이서연이 했던 프로젝트들 고객사에서 일해 본 사람 알려줘",
       "input": {
         "mode": "new",
-        "masked_question": "[사람1]이 했던 프로젝트들 고객사에서 일해 본 사람 알려줘",
-        "previous_masked_question": null,
-        "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0159"]}},
+        "question": "이서연이 했던 프로젝트들 고객사에서 일해 본 사람 알려줘",
+        "previous_question": null,
+        "names": [{"field": "person", "text": "이서연", "codes": ["V0159"]}],
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "PATH"}
       },
-      "interpretation": "[사람1]의 사내 프로젝트 고객사에서 사내 프로젝트를 한 사람. 본인 제외, 입사 전 이력 제외",
+      "interpretation": "이서연의 사내 프로젝트 고객사에서 사내 프로젝트를 한 사람. 본인 제외, 입사 전 이력 제외",
       "expected": {"ids": ["V0002", "V0007", "V0008", "V0009", "V0011", "V0012", "V0019", "V0021", "V0024", "V0027", "V0029", "V0032", "V0033", "V0034", "V0036", "V0037", "V0038", "V0041", "V0042", "V0043", "V0045", "V0047", "V0049", "V0052", "V0053", "V0054", "V0055", "V0057", "V0059", "V0060", "V0063", "V0065", "V0066", "V0068", "V0069", "V0071", "V0072", "V0073", "V0077", "V0081", "V0082", "V0083", "V0085", "V0086", "V0087", "V0089", "V0090", "V0092", "V0093", "V0095", "V0097", "V0101", "V0104", "V0105", "V0109", "V0114", "V0116", "V0119", "V0129", "V0134", "V0135", "V0136", "V0137", "V0138", "V0140", "V0141", "V0143", "V0144", "V0147", "V0148", "V0150", "V0153", "V0155", "V0157", "V0162", "V0166", "V0168", "V0169", "V0171", "V0176", "V0187", "V0188", "V0191", "V0195", "V0196", "V0198", "V0199"]}
     },
     {
@@ -86,20 +86,19 @@
       "question": "SOFA 끝나고 바로 KEPLA로 넘어간 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "[사업1] 끝나고 바로 [사업2]로 넘어간 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {"[사업1]": {"type": "Program", "codes": ["B0011"]},
-                         "[사업2]": {"type": "Program", "codes": ["B0012"]}},
+        "question": "SOFA 끝나고 바로 KEPLA로 넘어간 사람은?",
+        "previous_question": null,
+        "names": [{"field": "program", "text": "SOFA", "codes": ["B0011"]}, {"field": "program", "text": "KEPLA", "codes": ["B0012"]}],
         "blocks": [
           {"type": "participation", "negate": false,
-           "program": {"text": "[사업1]", "codes": ["B0011"], "status": "confirmed", "method": "name"}},
+           "program": {"text": "SOFA", "codes": ["B0011"], "status": "confirmed", "method": "name"}},
           {"type": "participation", "negate": false,
-           "program": {"text": "[사업2]", "codes": ["B0012"], "status": "confirmed", "method": "name"}}
+           "program": {"text": "KEPLA", "codes": ["B0012"], "status": "confirmed", "method": "name"}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "ORDER"}
       },
-      "interpretation": "[사업1] 사내 프로젝트가 끝난 뒤 처음 시작한 사내 프로젝트가 [사업2]. 종료일 없는 [사업1] 이력은 안 끝난 것",
+      "interpretation": "SOFA 사내 프로젝트가 끝난 뒤 처음 시작한 사내 프로젝트가 KEPLA. 종료일 없는 SOFA 이력은 안 끝난 것",
       "expected": {"ids": ["V0149", "V0151"]}
     },
     {
@@ -108,9 +107,8 @@
       "question": "개발자로 일하다가 나중에 PL 맡은 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "개발자로 일하다가 나중에 PL 맡은 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "개발자로 일하다가 나중에 PL 맡은 사람은?",
+        "previous_question": null,
         "blocks": [
           {"type": "participation", "negate": false,
            "role": {"match": "any", "values": [{"text": "개발자", "codes": ["R0013"], "status": "confirmed", "method": "dictionary"}]}},
@@ -129,9 +127,8 @@
       "question": "Java 쓰다가 나중에 Python 프로젝트로 넘어간 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "Java 쓰다가 나중에 Python 프로젝트로 넘어간 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "Java 쓰다가 나중에 Python 프로젝트로 넘어간 사람은?",
+        "previous_question": null,
         "blocks": [
           {"type": "participation", "negate": false,
            "tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed", "method": "dictionary"}]}},
@@ -150,9 +147,8 @@
       "question": "PM 경험이 PL 경험보다 많은 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "PM 경험이 PL 경험보다 많은 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "PM 경험이 PL 경험보다 많은 사람은?",
+        "previous_question": null,
         "blocks": [
           {"type": "participation", "negate": false,
            "role": {"match": "any", "values": [{"text": "PM", "codes": ["R0001"], "status": "confirmed", "method": "dictionary"}]}},
@@ -171,9 +167,8 @@
       "question": "Java보다 Python 프로젝트를 더 많이 해 본 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "Java보다 Python 프로젝트를 더 많이 해 본 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "Java보다 Python 프로젝트를 더 많이 해 본 사람은?",
+        "previous_question": null,
         "blocks": [
           {"type": "participation", "negate": false,
            "tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed", "method": "dictionary"}]}},
@@ -192,9 +187,8 @@
       "question": "PL로 일한 기간이 개발자로 일한 기간보다 긴 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "PL로 일한 기간이 개발자로 일한 기간보다 긴 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "PL로 일한 기간이 개발자로 일한 기간보다 긴 사람은?",
+        "previous_question": null,
         "blocks": [
           {"type": "participation", "negate": false,
            "role": {"match": "any", "values": [{"text": "PL", "codes": ["R0003"], "status": "confirmed", "method": "dictionary"}]}},
@@ -213,9 +207,8 @@
       "question": "참여 기간 중앙값이 제일 긴 고객사는 어디야?",
       "input": {
         "mode": "new",
-        "masked_question": "참여 기간 중앙값이 제일 긴 고객사는 어디야?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "참여 기간 중앙값이 제일 긴 고객사는 어디야?",
+        "previous_question": null,
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "AGG"}
@@ -229,9 +222,8 @@
       "question": "프로젝트 하나에 평균 1년 넘게 있었던 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "프로젝트 하나에 평균 1년 넘게 있었던 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "프로젝트 하나에 평균 1년 넘게 있었던 사람은?",
+        "previous_question": null,
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "AGG"}
@@ -245,9 +237,8 @@
       "question": "고객사 5곳 이상 경험해 본 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "고객사 5곳 이상 경험해 본 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "고객사 5곳 이상 경험해 본 사람은?",
+        "previous_question": null,
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "AGG"}
@@ -261,9 +252,8 @@
       "question": "가장 최근에 시작한 프로젝트가 뭐야?",
       "input": {
         "mode": "new",
-        "masked_question": "가장 최근에 시작한 프로젝트가 뭐야?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "가장 최근에 시작한 프로젝트가 뭐야?",
+        "previous_question": null,
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "OTHER"}
@@ -277,9 +267,8 @@
       "question": "참여 인원이 제일 많은 프로젝트는?",
       "input": {
         "mode": "new",
-        "masked_question": "참여 인원이 제일 많은 프로젝트는?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "참여 인원이 제일 많은 프로젝트는?",
+        "previous_question": null,
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "OTHER"}
@@ -293,9 +282,8 @@
       "question": "Kafka 쓴 프로젝트가 제일 많은 고객사는?",
       "input": {
         "mode": "new",
-        "masked_question": "Kafka 쓴 프로젝트가 제일 많은 고객사는?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "Kafka 쓴 프로젝트가 제일 많은 고객사는?",
+        "previous_question": null,
         "blocks": [
           {"type": "participation", "negate": false,
            "tech": {"match": "all", "values": [{"text": "Kafka", "codes": ["S0050"], "status": "confirmed", "method": "dictionary"}]}}
@@ -312,14 +300,14 @@
       "question": "이준기가 했던 프로젝트랑 같은 사업의 다른 프로젝트를 한 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "[사람1]가 했던 프로젝트랑 같은 사업의 다른 프로젝트를 한 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0174"]}},
+        "question": "이준기가 했던 프로젝트랑 같은 사업의 다른 프로젝트를 한 사람은?",
+        "previous_question": null,
+        "names": [{"field": "person", "text": "이준기", "codes": ["V0174"]}],
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "PATH"}
       },
-      "interpretation": "[사람1]의 사내 프로젝트가 속한 사업들의 프로젝트 중 [사람1]이 하지 않은 프로젝트에 사내 참여한 사람. 본인 제외",
+      "interpretation": "이준기의 사내 프로젝트가 속한 사업들의 프로젝트 중 이준기이 하지 않은 프로젝트에 사내 참여한 사람. 본인 제외",
       "expected": {"ids": ["V0010", "V0023", "V0055", "V0056", "V0059", "V0074", "V0126", "V0129"]}
     },
     {
@@ -328,16 +316,16 @@
       "question": "안정우랑 같은 고객사 프로젝트를 했는데 같이 일한 적은 없는 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "[사람1]랑 같은 고객사 프로젝트를 했는데 같이 일한 적은 없는 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0065"]}},
+        "question": "안정우랑 같은 고객사 프로젝트를 했는데 같이 일한 적은 없는 사람은?",
+        "previous_question": null,
+        "names": [{"field": "person", "text": "안정우", "codes": ["V0065"]}],
         "blocks": [
-          {"type": "worked_with", "negate": true, "person": {"text": "[사람1]", "codes": ["V0065"], "status": "confirmed", "method": "name"}}
+          {"type": "worked_with", "negate": true, "person": {"text": "안정우", "codes": ["V0065"], "status": "confirmed", "method": "name"}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "PATH"}
       },
-      "interpretation": "[사람1]의 사내 프로젝트 고객사에서 사내 프로젝트를 했고, [사람1]과 WORKED_WITH가 없는 사람. 본인 제외",
+      "interpretation": "안정우의 사내 프로젝트 고객사에서 사내 프로젝트를 했고, 안정우과 WORKED_WITH가 없는 사람. 본인 제외",
       "expected": {"ids": ["V0048", "V0055", "V0092", "V0134", "V0137", "V0141", "V0145", "V0187", "V0196"]}
     },
     {
@@ -346,17 +334,17 @@
       "question": "SK에너지 프로젝트 하다가 SK브로드밴드로 옮긴 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "[고객사1] 프로젝트 하다가 [고객사2]로 옮긴 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {"[고객사1]": {"type": "Client", "codes": ["C0010"]}, "[고객사2]": {"type": "Client", "codes": ["C0002"]}},
+        "question": "SK에너지 프로젝트 하다가 SK브로드밴드로 옮긴 사람은?",
+        "previous_question": null,
+        "names": [{"field": "client", "text": "SK에너지", "codes": ["C0010"]}, {"field": "client", "text": "SK브로드밴드", "codes": ["C0002"]}],
         "blocks": [
-          {"type": "participation", "negate": false, "client": {"match": "any", "values": [{"text": "[고객사1]", "codes": ["C0010"], "status": "confirmed", "method": "name"}]}},
-          {"type": "participation", "negate": false, "client": {"match": "any", "values": [{"text": "[고객사2]", "codes": ["C0002"], "status": "confirmed", "method": "name"}]}}
+          {"type": "participation", "negate": false, "client": {"match": "any", "values": [{"text": "SK에너지", "codes": ["C0010"], "status": "confirmed", "method": "name"}]}},
+          {"type": "participation", "negate": false, "client": {"match": "any", "values": [{"text": "SK브로드밴드", "codes": ["C0002"], "status": "confirmed", "method": "name"}]}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "ORDER"}
       },
-      "interpretation": "[고객사1] 사내 참여가 끝난 뒤에 시작한 [고객사2] 사내 참여가 있는 사람. 종료일 없는 [고객사1] 참여는 안 끝난 것",
+      "interpretation": "SK에너지 사내 참여가 끝난 뒤에 시작한 SK브로드밴드 사내 참여가 있는 사람. 종료일 없는 SK에너지 참여는 안 끝난 것",
       "expected": {"ids": ["V0010", "V0035", "V0076", "V0079", "V0102", "V0110"]}
     },
     {
@@ -365,16 +353,16 @@
       "question": "입사하고 첫 프로젝트가 SK에너지 정유 공정 시스템 운영 사업이었던 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "입사하고 첫 프로젝트가 [사업1] 사업이었던 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {"[사업1]": {"type": "Program", "codes": ["B0019"]}},
+        "question": "입사하고 첫 프로젝트가 SK에너지 정유 공정 시스템 운영 사업이었던 사람은?",
+        "previous_question": null,
+        "names": [{"field": "program", "text": "SK에너지 정유 공정 시스템 운영", "codes": ["B0019"]}],
         "blocks": [
-          {"type": "participation", "negate": false, "program": {"text": "[사업1]", "codes": ["B0019"], "status": "confirmed", "method": "name"}}
+          {"type": "participation", "negate": false, "program": {"text": "SK에너지 정유 공정 시스템 운영", "codes": ["B0019"], "status": "confirmed", "method": "name"}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "ORDER"}
       },
-      "interpretation": "시작일이 가장 이른 사내 참여가 [사업1]에 속한 사람. 같은 날 시작한 참여가 여럿이면 그중 하나라도. 시작일 없는 참여 제외",
+      "interpretation": "시작일이 가장 이른 사내 참여가 SK에너지 정유 공정 시스템 운영에 속한 사람. 같은 날 시작한 참여가 여럿이면 그중 하나라도. 시작일 없는 참여 제외",
       "expected": {"ids": ["V0080", "V0160", "V0170", "V0177", "V0185", "V0187"]}
     },
     {
@@ -383,9 +371,8 @@
       "question": "가장 최근 프로젝트에서 PM 맡은 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "가장 최근 프로젝트에서 PM 맡은 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "가장 최근 프로젝트에서 PM 맡은 사람은?",
+        "previous_question": null,
         "blocks": [
           {"type": "participation", "negate": false, "role": {"match": "any", "values": [{"text": "PM", "codes": ["R0001"], "status": "confirmed", "method": "dictionary"}]}}
         ],
@@ -401,16 +388,16 @@
       "question": "강수정보다 Java 경력이 긴 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "[사람1]보다 Java 경력이 긴 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0038"]}},
+        "question": "강수정보다 Java 경력이 긴 사람은?",
+        "previous_question": null,
+        "names": [{"field": "person", "text": "강수정", "codes": ["V0038"]}],
         "blocks": [
           {"type": "participation", "negate": false, "tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed", "method": "dictionary"}]}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "COMPARE"}
       },
-      "interpretation": "Java를 쓴 이력 기간 합이 [사람1]보다 긴 사람. 기간 합은 #6 규칙 (입사 전 포함). 본인 제외",
+      "interpretation": "Java를 쓴 이력 기간 합이 강수정보다 긴 사람. 기간 합은 #6 규칙 (입사 전 포함). 본인 제외",
       "expected": {"ids": ["V0004", "V0009", "V0010", "V0036", "V0040", "V0043", "V0045", "V0060", "V0120"]}
     },
     {
@@ -419,9 +406,8 @@
       "question": "통신 도메인 경력이 금융 도메인 경력보다 긴 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "통신 도메인 경력이 금융 도메인 경력보다 긴 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "통신 도메인 경력이 금융 도메인 경력보다 긴 사람은?",
+        "previous_question": null,
         "blocks": [
           {"type": "participation", "negate": false, "domain": {"match": "any", "values": [{"text": "통신", "codes": ["D0001"], "status": "confirmed", "method": "dictionary"}]}},
           {"type": "participation", "negate": false, "domain": {"match": "any", "values": [{"text": "금융", "codes": ["D0007", "D0008"], "status": "confirmed", "method": "dictionary"}]}}
@@ -438,9 +424,9 @@
       "question": "김재원이랑 박가영 중에 Python 프로젝트 더 많이 한 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "[사람1]이랑 [사람2] 중에 Python 프로젝트 더 많이 한 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0060"]}, "[사람2]": {"type": "Person", "codes": ["V0131"]}},
+        "question": "김재원이랑 박가영 중에 Python 프로젝트 더 많이 한 사람은?",
+        "previous_question": null,
+        "names": [{"field": "person", "text": "김재원", "codes": ["V0060"]}, {"field": "person", "text": "박가영", "codes": ["V0131"]}],
         "blocks": [
           {"type": "participation", "negate": false, "tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed", "method": "dictionary"}]}}
         ],
@@ -456,9 +442,8 @@
       "question": "도메인 3개 이상 경험해 본 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "도메인 3개 이상 경험해 본 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "도메인 3개 이상 경험해 본 사람은?",
+        "previous_question": null,
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "AGG"}
@@ -472,9 +457,8 @@
       "question": "기술을 25개 이상 써 본 사람은?",
       "input": {
         "mode": "new",
-        "masked_question": "기술을 25개 이상 써 본 사람은?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "기술을 25개 이상 써 본 사람은?",
+        "previous_question": null,
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "AGG"}
@@ -488,9 +472,8 @@
       "question": "프로젝트 평균 참여 인원이 가장 많은 고객사는?",
       "input": {
         "mode": "new",
-        "masked_question": "프로젝트 평균 참여 인원이 가장 많은 고객사는?",
-        "previous_masked_question": null,
-        "placeholders": {},
+        "question": "프로젝트 평균 참여 인원이 가장 많은 고객사는?",
+        "previous_question": null,
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "AGG"}
@@ -504,14 +487,14 @@
       "question": "강혜경이 제일 많이 쓴 기술은?",
       "input": {
         "mode": "new",
-        "masked_question": "[사람1]이 제일 많이 쓴 기술은?",
-        "previous_masked_question": null,
-        "placeholders": {"[사람1]": {"type": "Person", "codes": ["V0001"]}},
+        "question": "강혜경이 제일 많이 쓴 기술은?",
+        "previous_question": null,
+        "names": [{"field": "person", "text": "강혜경", "codes": ["V0001"]}],
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "OTHER"}
       },
-      "interpretation": "[사람1]의 참여(사내, 입사 전) 중 그 기술이 나온 참여 수가 가장 많은 기술(Skill). 동점 모두",
+      "interpretation": "강혜경의 참여(사내, 입사 전) 중 그 기술이 나온 참여 수가 가장 많은 기술(Skill). 동점 모두",
       "expected": {"ids": ["S0002"]}
     },
     {
@@ -520,16 +503,16 @@
       "question": "SK텔레콤 프로젝트에서 가장 많이 쓴 기술은?",
       "input": {
         "mode": "new",
-        "masked_question": "[고객사1] 프로젝트에서 가장 많이 쓴 기술은?",
-        "previous_masked_question": null,
-        "placeholders": {"[고객사1]": {"type": "Client", "codes": ["C0001"]}},
+        "question": "SK텔레콤 프로젝트에서 가장 많이 쓴 기술은?",
+        "previous_question": null,
+        "names": [{"field": "client", "text": "SK텔레콤", "codes": ["C0001"]}],
         "blocks": [
-          {"type": "participation", "negate": false, "client": {"match": "any", "values": [{"text": "[고객사1]", "codes": ["C0001"], "status": "confirmed", "method": "name"}]}}
+          {"type": "participation", "negate": false, "client": {"match": "any", "values": [{"text": "SK텔레콤", "codes": ["C0001"], "status": "confirmed", "method": "name"}]}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "OTHER"}
       },
-      "interpretation": "[고객사1] 사내 참여(사람마다 한 건) 중 그 기술이 나온 참여 수가 가장 많은 기술(Skill). 동점 모두",
+      "interpretation": "SK텔레콤 사내 참여(사람마다 한 건) 중 그 기술이 나온 참여 수가 가장 많은 기술(Skill). 동점 모두",
       "expected": {"ids": ["S0071"]}
     },
     {
@@ -538,14 +521,14 @@
       "question": "KEPLA 3차 했던 사람들이 그다음에 간 프로젝트는?",
       "input": {
         "mode": "new",
-        "masked_question": "[프로젝트1] 했던 사람들이 그다음에 간 프로젝트는?",
-        "previous_masked_question": null,
-        "placeholders": {"[프로젝트1]": {"type": "Project", "codes": ["P0948"]}},
+        "question": "KEPLA 3차 했던 사람들이 그다음에 간 프로젝트는?",
+        "previous_question": null,
+        "names": [{"field": "project", "text": "KEPLA 3차", "codes": ["P0948"]}],
         "blocks": [],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "OTHER"}
       },
-      "interpretation": "[프로젝트1] 참여자마다 [프로젝트1] 참여가 끝난 뒤 가장 먼저 시작한 사내 프로젝트(같은 날이면 모두). 그 프로젝트들의 합집합",
+      "interpretation": "KEPLA 3차 참여자마다 KEPLA 3차 참여가 끝난 뒤 가장 먼저 시작한 사내 프로젝트(같은 날이면 모두). 그 프로젝트들의 합집합",
       "expected": {"ids": ["P0971", "P0973", "P1021", "P1027", "P1030", "P1031", "P1053"]}
     }
   ]
