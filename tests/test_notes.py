@@ -25,6 +25,13 @@ def test_found_notes_tell_jev_projects():
         "'하이닉스 수요 계획'에 맞는 사업을 찾았어요: SK하이닉스 KEPLA 수요 공급 계획 고도화"]
 
 
+def test_found_notes_shorten_many_projects():
+    codes = ["P0768", "P0871", "P0948", "P1053"]
+    blocks = [{"type": "participation", "project": {"text": "KEPLA", "codes": codes, "status": "confirmed", "method": "jev"}}]
+    assert found_notes(blocks) == ["'KEPLA'에 맞는 프로젝트 4개를 찾았어요: SK하이닉스 KEPLA 수요 공급 계획 고도화 1차, "
+                                   "SK하이닉스 KEPLA 수요 공급 계획 고도화 2차, SK하이닉스 KEPLA 수요 공급 계획 고도화 3차 외 1개"]
+
+
 def test_end_message_groups_texts():
     failed = [{"field": "tech", "text": "몽고"}, {"field": "domain", "text": "금융"}, {"field": "client", "text": "LG전자"}]
     assert end_message(failed) == (

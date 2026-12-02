@@ -3,6 +3,7 @@ from query_normalization.data import people
 from query_normalization.matching import NAME_FIELDS, value_objects
 
 COUNTS = {2: "두 ", 3: "세 ", 4: "네 "}
+SHOWN = 3  # Jev로 찾은 프로젝트 안내에 이름을 보여 줄 개수
 END_MESSAGES = {
     "person": "{}님을 찾을 수 없어서 검색할 수 없어요. 이름을 확인해 주세요.",
     "client": "고객사 목록에서 {}에 맞는 회사를 찾지 못해 검색할 수 없어요.",
@@ -21,7 +22,10 @@ def found_notes(blocks):
         if value.get("method") == "jev" and kind in ("project", "program"):
             table, what = (projects.masters()[1], "사업을") if kind == "program" else (projects.masters()[0], "프로젝트를")
             said = ", ".join(f"'{t}'" for t in (text, value.get("conditions")) if t)
-            notes[f"{said}에 맞는 {what} 찾았어요: {', '.join(table[c]['name'] for c in value['codes'])}"] = None
+            names = ", ".join(table[c]["name"] for c in value["codes"][:SHOWN])
+            if n > SHOWN:
+                what, names = f"프로젝트 {n}개를", f"{names} 외 {n - SHOWN}개"
+            notes[f"{said}에 맞는 {what} 찾았어요: {names}"] = None
         elif value.get("method") == "all_candidates":
             notes[f"'{text}'님이 {COUNTS.get(n, n)}명이라 모두 조건에 넣었어요." if kind == "person"
                   else f"'{text}'에 맞는 후보 {n}개를 모두 조건에 넣었어요."] = None
