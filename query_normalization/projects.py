@@ -1,6 +1,6 @@
 """master에 이름이 그대로 없는 사업·프로젝트 표현을 임베딩 후보와 Jev 세 단계로 정한다 (#76).
 
-보기, 지시문, 기준은 팀원 검증(project_resolve_1201)과 같다.
+보기, 지시문, 기준은 팀원 검증(project_resolve_1201)과 같다. 사업 보기에만 고객사와 전체 기간을 더했다.
 J1 choice(사업 + 단일 후보) → 사업이면 J2 noul(전체인지) → 아니면 J3 noul(소속 프로젝트마다).
 master에서 사업을 바로 찾았으면 J1을 건너뛰고 J2부터 한다.
 """
@@ -94,8 +94,13 @@ def j1_options(order, client_ids):
     """사업(질의 고객사의 사업 + 상위 TOP_K 안의 소속 프로젝트가 속한 사업) + 사업 밖 프로젝트 상위 TOP_K + 끝 보기."""
     projects, programs, clients, program_of = masters()
     near = {program_of[pid] for pid in order[:TOP_K] if pid in program_of}
-    options = {f"{g['id']} {g['name']}": "program: " + ", ".join(projects[pid]["name"] for pid in g["project_ids"])
-               for g in programs.values() if g["id"] in near or g["client_id"] in client_ids}
+    options = {}
+    for g in programs.values():
+        if g["id"] in near or g["client_id"] in client_ids:
+            members = [projects[pid] for pid in g["project_ids"]]
+            span = f"{day(min(p['start_date'] for p in members))} ~ {day(max(p['end_date'] for p in members))}"
+            options[f"{g['id']} {g['name']}"] = (f"program, client {clients[g['client_id']]}, period {span}, projects: "
+                                                 + ", ".join(p["name"] for p in members))
     for p in [projects[pid] for pid in order if pid not in program_of][:TOP_K]:
         options[f"{p['id']} {p['name']}"] = f"single project, client {clients[p['client_id']]}, period {period(p)}"
     return {**options, **J1_END}

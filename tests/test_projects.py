@@ -48,7 +48,8 @@ def test_j1_options():
     assert {c for c in codes if c.startswith("B")} == {g for g in programs if programs[g]["client_id"] == "C0002"} | {"B0012"}
     assert [c for c in codes if c.startswith("P")] == single[:projects.TOP_K]
     assert list(options)[-2:] == [jev.NONE_LABEL, jev.UNSURE_LABEL]
-    assert options["B0012 SK하이닉스 KEPLA 수요 공급 계획 고도화"].startswith("program: SK하이닉스 KEPLA 수요 공급 계획 고도화 1차, ")
+    assert options["B0012 SK하이닉스 KEPLA 수요 공급 계획 고도화"].startswith(
+        "program, client SK하이닉스, period 2022-01-03 ~ 2027-06-30, projects: SK하이닉스 KEPLA 수요 공급 계획 고도화 1차, ")
 
 
 def test_project_in_master_stays(judge):
