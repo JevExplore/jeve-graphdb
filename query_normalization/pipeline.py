@@ -61,8 +61,10 @@ def ask(question, previous_id=None, sessions=SESSIONS):
 def interpret(question, previous, decided):
     """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, Jev로 정한 값). 끝까지 못 찾은 값은 not_found로 남긴다.
     기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다.
-    decided는 이전 세션에서 Jev로 정한 값이다. 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다."""
+    decided는 이전 세션에서 Jev로 정한 값이다. 이어지는 질문에서 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다."""
     got, _ = decompose(question, previous)
+    if got["mode"] != "continue":
+        decided = []
     check_shared(got)
     if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
         missing = ", ".join(fallback.get("missing") or ["그"])

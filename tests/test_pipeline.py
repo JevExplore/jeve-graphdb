@@ -114,6 +114,15 @@ def test_continue_other_conditions_judges_again(model, judge):
     assert judged
 
 
+def test_new_question_judges_again(model, judge):
+    """이전 세션이 있어도 새 질문이면 같은 표현을 다시 판정한다."""
+    (_, outputs), (judged, answers) = model, judge
+    outputs += [output(MONGO), output(MONGO)]
+    answers += [{"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.93}}] * 2
+    first = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    pipeline.ask("SKT에서 몽고 쓴 사람 새로 찾아줘", previous_id=first["session"])
+    assert len(judged) == 2
+
 def test_continue_from_session_without_decided(model, judge):
     """판정을 저장하기 전에 만든 세션이면 지금처럼 다시 판정한다."""
     (_, outputs), (judged, answers) = model, judge
