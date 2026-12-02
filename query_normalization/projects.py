@@ -139,6 +139,10 @@ def target(block):
     return (fields[0], block[fields[0]]) if len(fields) == 1 else (None, None)
 
 
+def block_clients(block):
+    return [code for v in block.get("client", {}).get("values", []) for code in v["codes"]]
+
+
 def resolve(question, block):
     """참여 블록의 사업·프로젝트 값을 정한다. master에서 찾은 프로젝트는 그대로 둔다.
     사업 전체면 program, 일부나 단일 프로젝트면 project 칸에 넣고, 못 정하면 not_found로 남긴다.
@@ -149,7 +153,7 @@ def resolve(question, block):
     if value["status"] == "confirmed" and (field == "project" or len(value["codes"]) > 1):
         return
     _, programs, clients, _ = masters()
-    client_ids = [code for v in block.get("client", {}).get("values", []) for code in v["codes"]]
+    client_ids = block_clients(block)
     client = clients[client_ids[0]] if len(client_ids) == 1 else None
     state = {"task": TASK, "question": question, "project_text": value["text"]}
     if client:
