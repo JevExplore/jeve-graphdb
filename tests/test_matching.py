@@ -1,5 +1,6 @@
 import pytest
 
+from query_normalization.decompose import clean
 from query_normalization.matching import Unsupported, match, name_value, resolve
 from scripts.eval_decompose import load_cases
 
@@ -89,6 +90,19 @@ def test_either_names_moving_out_unsupported(texts):
     block = {"type": "participation", "negate": False, "client": {"match": "any", "texts": texts}}
     with pytest.raises(Unsupported, match="또는"):
         match({"blocks": [block]})
+
+
+@pytest.mark.parametrize("project", [{"text": "", "conditions": "2차"}, {"text": "  "}, {"conditions": "2차"}])
+def test_project_without_name_unsupported(project):
+    """이름 없이 차수만 오면 프로젝트 조건을 빼고 검색하지 않고 끝낸다."""
+    with pytest.raises(Unsupported, match="이름"):
+        match({"blocks": [{"type": "participation", "negate": False, "project": project}]})
+
+
+def test_clean_keeps_empty_project_text():
+    """text까지 지우면 project가 통째로 빠져 프로젝트 조건 없이 검색된다."""
+    assert clean([{"type": "participation", "project": {"text": "", "conditions": ""}}]) == [
+        {"type": "participation", "project": {"text": ""}}]
 
 
 @pytest.mark.parametrize("block, client, domain", [
