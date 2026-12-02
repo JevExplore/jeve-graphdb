@@ -146,6 +146,14 @@ def test_same_project_text_kept_per_client(model, judge):
     pipeline.ask("그중에 PL만", previous_id=first["session"])
     assert judged == []
 
+def test_spacing_kept_apart(model, judge):
+    """띄어쓰기만 다른 표현은 판정을 따로 남긴다."""
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output({**SKT, "tech": {"match": "all", "texts": ["몽고 디비", "몽고디 비"]}}))
+    answers += [{"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.93}}] * 2
+    first = pipeline.ask("SKT에서 몽고 디비랑 몽고디 비 쓴 사람")
+    assert len(pipeline.SESSIONS[first["session"]]["decided"]) == 2
+
 def test_continue_from_session_without_decided(model, judge):
     """판정을 저장하기 전에 만든 세션이면 지금처럼 다시 판정한다."""
     (_, outputs), (judged, answers) = model, judge
