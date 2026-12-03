@@ -103,16 +103,17 @@ def test_ready_cuts_rows_and_saves_session(agent):
 
 
 def test_searches_use_graph_base_date(agent, monkeypatch):
-    """블록 검색과 Text2Cypher 모두 그래프의 데이터 기준일로 기간을 계산한다. 다시 적재하면 다음 요청부터 바뀐다."""
+    """질문 분해, 블록 검색, Text2Cypher 모두 그래프의 데이터 기준일을 쓴다. 다시 적재하면 다음 요청부터 바뀐다."""
     _, outputs, _ = agent
     outputs += [output(SKT), output(SKT, fallback={"reason": "ORDER"})]
     dates, days = iter(["2026-12-01", "2026-12-02"]), []
     monkeypatch.setattr(server, "base_date", lambda: next(dates))
+    monkeypatch.setattr(pipeline, "decompose", lambda *_, today, **__: days.append(today) or (copy.deepcopy(outputs.pop(0)), None))
     monkeypatch.setattr(server, "build_cypher", lambda result, today: days.append(today) or ("", {}))
     monkeypatch.setattr(server, "answer", lambda result, today: days.append(today) or {"status": "empty", "message": "없음"})
     question("SKT 프로젝트 한 사람")
     question("SKT 프로젝트 가장 최근에 한 사람")
-    assert days == ["2026-12-01", "2026-12-02"]
+    assert days == ["2026-12-01", "2026-12-01", "2026-12-02", "2026-12-02"]
 
 
 def test_ready_has_cypher(agent):

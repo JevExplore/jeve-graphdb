@@ -202,7 +202,7 @@ def test_graph_query_result_scope_and_background_touch(env, monkeypatch):
     seed_session(redis, "s-1", "u1")
     redis.ttl[server.SESSION_KEY.format("s-1")] = 60
 
-    def fake_ask(q, prev, sessions):
+    def fake_ask(q, prev, sessions, today):
         assert prev == "s-1"
         sessions["scratch-new"] = {"question": q, "decomposed": output(SKT)}
         return {
@@ -284,7 +284,7 @@ def test_graph_query_touch_does_not_resurrect_or_fail_on_redis_error(env, monkey
     redis = env
     seed_session(redis, "s-1", "u1")
 
-    def expire_mid_flight(q, prev, sessions):
+    def expire_mid_flight(q, prev, sessions, today):
         redis.delete(server.SESSION_KEY.format("s-1"))
         return {"status": "end", "message": "없음"}
 

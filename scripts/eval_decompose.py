@@ -9,6 +9,7 @@ from openai import OpenAIError
 from query_normalization.decompose import MODEL, ROOT, decompose, to_json
 from query_normalization.matching import lookup_key
 
+TODAY = "2026-12-01"  # 케이스의 "올해" 기준
 CASE_FILES = [ROOT / "tests/decompose_cases.json", ROOT / "tests/decompose_cases_realistic.json"]
 SET_LABELS = {"D": "기능 확인용", "R": "실사용형"}
 MEASURED = {"top_n", "group_count", "aggregate"}
@@ -73,7 +74,7 @@ def main():
         got, tokens = None, Counter()
         prev = cases.get(case.get("previous"))
         try:
-            got, usage = decompose(case["question"], prev and (prev["question"], prev["expected"]), args.model, args.effort)
+            got, usage = decompose(case["question"], prev and (prev["question"], prev["expected"]), args.model, args.effort, today=TODAY)
             tokens.update(input=usage.input_tokens, cached=usage.input_tokens_details.cached_tokens,
                           output=usage.output_tokens, reasoning=usage.output_tokens_details.reasoning_tokens)
             problems = compare(case["expected"], got)

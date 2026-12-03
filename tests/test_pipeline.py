@@ -22,7 +22,7 @@ def model(monkeypatch):
     """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다."""
     calls, outputs = [], []
 
-    def fake(question, previous=None, missing=()):
+    def fake(question, previous=None, missing=(), today=None):
         calls.append((question, previous, missing) if missing else (question, previous))
         return copy.deepcopy(outputs.pop(0)), None
 

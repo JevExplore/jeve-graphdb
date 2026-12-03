@@ -908,6 +908,32 @@
         "answer_shape": {"type": "find"},
         "fallback": null
       }
+    },
+    {
+      "id": "D63",
+      "covers": ["hire_period", "period"],
+      "question": "올해 입사한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "hire_period", "negate": false, "basis": "hire", "period": {"kind": "range", "from": "2026-01-01", "to": "2026-12-31"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D64",
+      "covers": ["participation", "period"],
+      "question": "작년에 SKT 프로젝트 한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}, "period": {"kind": "range", "from": "2025-01-01", "to": "2025-12-31"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
     }
   ]
 }
