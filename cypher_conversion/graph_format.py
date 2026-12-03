@@ -136,11 +136,16 @@ def nodes(ids, today=None, run=run_cypher):
 
 def raw(rel):
     """neo4j Relationship 또는 {"type", "source", "target", "props", "element_id"(선택)} → 뒤의 dict 모양.
-    element_id는 Neo4j 선 고유 id. 쿼리로 dict를 만들 때 같은 선이 여러 번 나올 수 있으면 elementId(r)로 넣는다."""
+    element_id는 Neo4j 선 고유 id. 쿼리로 dict를 만들 때 같은 선이 여러 번 나올 수 있으면 elementId(r)로 넣는다.
+    Relationship은 쿼리가 양 끝 노드도 돌려줘야 노드 코드가 채워진다 (RETURN r만 하면 비어 있음). 비어 있으면 오류."""
     if isinstance(rel, dict):
-        return {"props": {}, "element_id": None, **rel}
-    return {"type": rel.type, "source": rel.start_node["id"], "target": rel.end_node["id"], "props": dict(rel),
-            "element_id": rel.element_id}
+        out = {"props": {}, "element_id": None, **rel}
+    else:
+        out = {"type": rel.type, "source": rel.start_node.get("id"), "target": rel.end_node.get("id"),
+               "props": dict(rel), "element_id": rel.element_id}
+    if out.get("source") is None or out.get("target") is None:
+        raise ValueError(f"{out.get('type')} 선의 양 끝 노드 코드가 없음. 쿼리에서 path나 양 끝 노드를 같이 돌려줘야 함")
+    return out
 
 
 def unique(values):

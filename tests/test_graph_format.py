@@ -128,6 +128,11 @@ def test_same_relationship_counts_once():
     assert got[0]["attrs"]["days"] == 40 and len(got[0]["attrs"]["periods"]) == 2
 
 
+def test_edge_without_end_codes_is_error():
+    with pytest.raises(ValueError):
+        edges([rel("WORKED_WITH", None, "V0001")], fake_run())
+
+
 def test_worked_with_puts_smaller_code_first():
     """한 방향으로만 저장돼 있어서, 어느 쪽에서 찾아도 같은 선 하나가 된다."""
     props = {"shared_project_count": 2, "project_ids": ["P0002", "P0001"], "overlap_days": 30}
@@ -194,10 +199,14 @@ def test_same_neo4j_relationship_counts_once(run_cypher):
     """근거 경로처럼 Relationship 객체로 같은 선이 두 번 와도 일수는 한 번만."""
     from cypher_conversion.run import driver
     with driver().session() as session:
-        record = session.run("MATCH ()-[r:PARTICIPATED_IN]->() WHERE r.days IS NOT NULL "
-                             "WITH r ORDER BY elementId(r) LIMIT 1 RETURN r, r.days AS days").single()
+        record = session.run("MATCH (p:Person)-[r:PARTICIPATED_IN]->(j:Project) WHERE r.days IS NOT NULL "
+                             "WITH p, r, j ORDER BY elementId(r) LIMIT 1 RETURN p, r, j, r.days AS days").single()
+        bare = session.run("MATCH ()-[r:PARTICIPATED_IN]->() WITH r LIMIT 1 RETURN r").single()
     got = edges([record["r"], record["r"]])
     assert len(got) == 1 and got[0]["attrs"]["days"] == record["days"]
+    assert (got[0]["source"], got[0]["target"]) == (record["p"]["id"], record["j"]["id"])
+    with pytest.raises(ValueError):  # 선만 돌려받으면 양 끝 코드가 비어 있다
+        edges([bare["r"]])
 
 
 def test_pre_hire_edges_on_graph(run_cypher):
