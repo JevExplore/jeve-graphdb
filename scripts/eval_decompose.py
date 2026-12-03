@@ -37,7 +37,7 @@ def fallback_key(fallback):
 
 
 def names_key(names):
-    return sorted((n["field"], lookup_key(n["text"]), lookup_key(n.get("conditions") or "")) for n in names or [])
+    return [(n["field"], lookup_key(n["text"]), lookup_key(n.get("conditions") or "")) for n in names or []]
 
 
 def compare(expected, got):
