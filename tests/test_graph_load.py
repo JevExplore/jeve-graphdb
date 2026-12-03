@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from graph_load import load, rules
-from graph_load.compare import diff, to_file
+from graph_load.compare import diff, save, to_file
 from graph_load.rds import TABLES, columns, read_csv_dir
 
 
@@ -183,3 +183,11 @@ def test_write_stops_when_other_graph_is_attached():
 def empty_tables():
     return {k: [] for k in ("person", "project", "client", "domain", "program", "tech", "role", "participation",
                             "participation_segment", "segment_role", "segment_tech", "person_tech")}
+
+
+def test_save_is_owner_only(tmp_path):
+    path = tmp_path / "graph.json"
+    path.write_text("{}")
+    path.chmod(0o644)
+    save(path, {"nodes": [], "edges": []})
+    assert path.stat().st_mode & 0o777 == 0o600
