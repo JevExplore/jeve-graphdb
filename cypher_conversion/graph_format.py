@@ -30,7 +30,8 @@ RETURN n.id AS id, n.name AS name, n.start_year AS start, n.ax_start_year AS hir
        COUNT {{ MATCH (n)-[:WORKED_WITH]-(o:Person) RETURN DISTINCT o }} AS colleague_count,
        COLLECT {{ MATCH (n)-[h:HAS_SKILL]->(s:Skill)
                  WITH s, max(h.proficiency_rank) AS rank, max(h.project_count) AS used
-                 RETURN {{id: s.id, name: s.name}} ORDER BY rank DESC, used DESC, s.id LIMIT {TOP_SKILLS} }} AS top_skills""",
+                 RETURN {{id: s.id, name: s.name}} ORDER BY coalesce(rank, 0) DESC, coalesce(used, -1) DESC, s.id
+                 LIMIT {TOP_SKILLS} }} AS top_skills""",
     "project": f"""MATCH (n:Project) WHERE n.id IN $ids
 RETURN n.id AS id, n.name AS name, n.start AS start, n.end AS end, {CLIENT} AS client, {DOMAIN} AS domain,
        COLLECT {{ MATCH (n)-[r:IN_PROGRAM]->(g:Program) RETURN {{id: g.id, name: g.name, phase: r.order}} ORDER BY g.id LIMIT 1 }} AS program,
