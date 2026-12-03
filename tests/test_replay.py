@@ -141,6 +141,31 @@ def test_replay_fallback_preserves_zero_row_shape_and_handles_no_answer(replay_e
     assert got3["shape"] == {"type": "table", "kind": "person"}
     assert got3["rows"] == [] and got3["total"] == 0
 
+    # 4. count 질문은 늘 한 줄이어야 해서 0행이나 다른 칸이면 0건으로 덮지 않고 거절 (answer()와 같은 검사)
+    count_body = server.Replay(
+        questions=["몇 명"],
+        cypher="MATCH (p:Person) RETURN count(p) AS count",
+        cypher_params=stored_params(fallback={"reason": "AGG"}, extra=None),
+        user_id="u1",
+    )
+    count_body.cypher_params["result"]["answer_shape"] = {"type": "count"}
+    for bad_rows, bad_columns in (([], ["count"]), ([], ["person_id", "person_name"])):
+        monkeypatch.setattr(
+            server,
+            "run_checked",
+            lambda cypher, params, include_columns=False, r=bad_rows, c=bad_columns: (r, False, c),
+        )
+        assert call_result(server.post_replay(count_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+
+    # 5. 정상 count 한 줄은 value 모양
+    monkeypatch.setattr(
+        server,
+        "run_checked",
+        lambda cypher, params, include_columns=False: ([{"count": 3}], False, ["count"]),
+    )
+    status5, got5 = call_result(server.post_replay(count_body, x_internal_token=None))
+    assert status5 == 200 and got5["shape"] == {"type": "value"} and got5["rows"] == [{"count": 3}]
+
 
 @pytest.mark.parametrize(
     "bad_cypher",
@@ -184,6 +209,12 @@ def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay
         {"result": {"blocks": []}, "session": {"question": 123, "decomposed": {}}},
         {"result": {"blocks": []}, "session": {"question": "q", "decomposed": {}, "decided": "not-a-list"}},
         {"result": {"blocks": []}, "session": {"question": "q", "decomposed": {}, "decided": [{"field": "client", "value": "bad"}]}},
+        # values: null + codes — 검증을 통과하면 value_objects()가 None을 돌다 TypeError
+        {"result": {"blocks": [{"type": "participation", "client": {"values": None, "codes": ["C0001"]}}]}, "session": {"question": "q", "decomposed": {}}},
+        # decided의 to 누락·엉뚱한 값, 모르는 field — 이어지는 질문에서 block[hit["to"]] KeyError
+        {"result": {"blocks": []}, "session": {"question": "q", "decomposed": {}, "decided": [{"field": "project", "value": {"text": "KEPLA", "codes": ["P0001"]}}]}},
+        {"result": {"blocks": []}, "session": {"question": "q", "decomposed": {}, "decided": [{"field": "tech", "to": "role", "value": {"text": "Java", "codes": ["S0001"]}}]}},
+        {"result": {"blocks": []}, "session": {"question": "q", "decomposed": {}, "decided": [{"field": "unknown", "to": "unknown", "value": {"text": "x", "codes": []}}]}},
     ]
     for bad_params in bad_params_list:
         bad_body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id", cypher_params=bad_params, user_id="u1")

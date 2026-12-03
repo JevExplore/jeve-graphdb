@@ -283,8 +283,9 @@ def _valid_leaf_value(value):
 def _valid_value_object(value):
     if not isinstance(value, dict):
         return False
-    items = value.get("values")
-    if items is not None:
+    # value_objects()는 "values" 칸이 있으면 그 값을 그대로 순회한다. null이어도 칸이 있으면 목록이어야 한다
+    if "values" in value:
+        items = value["values"]
         return isinstance(items, list) and all(_valid_leaf_value(v) for v in items)
     return _valid_leaf_value(value)
 
@@ -311,7 +312,13 @@ def _valid_period(period):
 
 
 def _valid_decided_item(item):
-    if not isinstance(item, dict) or not isinstance(item.get("field"), str):
+    if not isinstance(item, dict) or item.get("field") not in FIELDS:
+        return False
+    # pipeline.remember()가 남기는 모양: 사업·프로젝트는 판정 뒤 서로 바뀔 수 있고(projects.target), 나머지는 같은 칸.
+    # 이어지는 질문이 block[hit["to"]]로 다시 쓰므로 없거나 엉뚱하면 KeyError가 난다
+    field = item["field"]
+    allowed = ("program", "project") if field in ("program", "project") else (field,)
+    if item.get("to") not in allowed:
         return False
     val = item.get("value")
     if (
@@ -380,9 +387,9 @@ def replayed(body):
             rows, cut, columns = run_checked(body.cypher, params, include_columns=True)
             answer_shape = result.get("answer_shape")
             counting = (answer_shape or {}).get("type") == "count"
-            if not rows or (not cut and not counting and no_answer(rows)):
-                shape = {"type": "value"} if counting else shape_of(columns, [], answer_shape)
-                searched = {"shape": shape, "columns": columns, "rows": [], "total": 0}
+            # 0건 ready는 표만. count는 늘 한 줄이 와야 해서 0행이면 shaped()가 BadShape로 거절한다 (answer()와 같은 검사)
+            if not counting and (not rows or (not cut and no_answer(rows))):
+                searched = {"shape": shape_of(columns, [], answer_shape), "columns": columns, "rows": [], "total": 0}
             else:
                 out = shaped(rows, answer_shape, total=None)
                 out["total"] = count_total(body.cypher, params, deadline - monotonic()) if cut else len(rows)
