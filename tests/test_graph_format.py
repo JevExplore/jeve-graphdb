@@ -204,6 +204,13 @@ def test_unknown_edge_props_are_not_looked_up():
     assert got[0]["attrs"] == {} and got[1]["attrs"]["roles"] == [{"id": "R0001", "name": "PM"}]
 
 
+def test_co_participants_with_segment_dates_only():
+    """줄 시작일 없이 구간 시작일만 있어도 날짜 있는 참여로 보고 센다."""
+    got = edges([rel("PARTICIPATED_IN", "V0001", "P0001", role_ids=[], tech_ids=[],
+                     seg_starts=[date(2021, 2, 1)], seg_ends=[date(2021, 6, 30)])], fake_run(co={("V0001", "P0001"): 2}))
+    assert got[0]["attrs"]["co_participant_count"] == 2
+
+
 def test_edge_without_end_codes_is_error():
     with pytest.raises(ValueError):
         edges([rel("WORKED_WITH", None, "V0001")], fake_run())
