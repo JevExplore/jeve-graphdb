@@ -83,16 +83,24 @@ def program_aliases(programs, projects):
 
 
 @cache
+def person_index():
+    """사람 이름 조회 키 → {코드: 방법}. 배포 시작 검사가 부르는 name_index()가 Neo4j를 읽지 않게 따로 둔다."""
+    index = defaultdict(dict)
+    for person in people():
+        if name := person["person_name"]:
+            index[lookup_key(name)][person["person_id"]] = "name"
+    return index
+
+
+@cache
 def name_index():
-    """이름 칸 종류 → {조회 키: {코드: 방법}}. 먼저 넣은 방법이 남는다."""
+    """고객사·사업·프로젝트 → {조회 키: {코드: 방법}}. 먼저 넣은 방법이 남는다."""
     index = defaultdict(lambda: defaultdict(dict))
 
     def add(kind, code, names, method, key=lookup_key):
         for name in filter(None, names):
             index[kind][key(name)].setdefault(code, method)
 
-    for person in people():
-        add("person", person["person_id"], [person["person_name"]], "name")
     for client in read("n_master/client.json"):
         for field in ("name", "display_name", "abbr"):
             add("client", client["id"], [client.get(field)], field, client_key)
@@ -110,23 +118,23 @@ def name_index():
 
 def find_name(kind, text):
     """이름 칸 표현 → {코드: 방법}. 목록 이름과 글자가 같아야 한다."""
-    return name_index()[kind].get(client_key(text) if kind == "client" else lookup_key(text), {})
+    index = person_index() if kind == "person" else name_index()[kind]
+    return index.get(client_key(text) if kind == "client" else lookup_key(text), {})
 
 
 def given_name(text):
     """그 글자(2글자 이상)로 끝나는 사람 이름 ("민수" → 김민수, 남궁민수). 성이 몇 글자인지 몰라도 된다."""
     if len(key := lookup_key(text)) < GIVEN_MIN:
         return {}
-    return {code: "given_name" for name, codes in name_index()["person"].items() if name.endswith(key) for code in codes}
+    return {code: "given_name" for name, codes in person_index().items() if name.endswith(key) for code in codes}
 
 
 @cache
 def mention_index():
     """질문에서 찾을 이름 → 코드 (#91). 사람(전체 이름), 고객사, 사업, 프로젝트, 기술(master, 사전)."""
     index = defaultdict(set)
-    names = name_index()
-    for kind in NAME_FIELDS:
-        for key, codes in names[kind].items():
+    for names in (person_index(), *name_index().values()):
+        for key, codes in names.items():
             index[key].update(codes)
     for found in ("master", "dictionary"):
         for key, (code, _) in indexes("tech")[found].items():
@@ -232,7 +240,7 @@ def match_names(names):
 def has_person(text):
     """기술·역할·도메인 표현에 직원 이름이 들어 있는지 ("이서연 PM")."""
     key = lookup_key(text)
-    return any(name in key for name in name_index()["person"])
+    return any(name in key for name in person_index())
 
 
 def move_domains(block):
