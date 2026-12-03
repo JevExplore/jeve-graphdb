@@ -36,13 +36,15 @@ def test_name_value_tries_said_text_first(monkeypatch, kind, text, expected):
 
 
 def test_people_from_neo4j_without_n_raw(monkeypatch, tmp_path):
-    """배포에는 n_raw가 없어 Neo4j에서 읽고, 한 번 읽으면 다시 읽지 않는다."""
-    rows, calls = [{"person_id": "V9001", "person_name": "남궁민수"}], []
+    """배포에는 n_raw가 없어 Neo4j에서 읽는다. 빈 명단은 캐시에 남기지 않고, 한 번 읽으면 다시 읽지 않는다."""
+    rows = [{"person_id": "V9001", "person_name": "남궁민수"}]
+    results = iter([[], rows])
     monkeypatch.setattr(data, "data_dir", lambda: tmp_path)
-    monkeypatch.setattr(run, "run_cypher", lambda *args: calls.append(args) or rows)
+    monkeypatch.setattr(run, "run_cypher", lambda *_: next(results))
     data.people.cache_clear()
     try:
+        with pytest.raises(RuntimeError):
+            data.people()
         assert data.people() == data.people() == rows
-        assert len(calls) == 1
     finally:
         data.people.cache_clear()

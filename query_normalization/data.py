@@ -26,4 +26,6 @@ def people():
     if files := sorted((data_dir() / "n_raw").glob("*.json")):
         return [json.loads(path.read_text(encoding="utf-8")) for path in files]
     from cypher_conversion.run import run_cypher  # 맨 위에서 부르면 순환 import
-    return run_cypher("MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name", {})
+    if not (rows := run_cypher("MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name", {})):
+        raise RuntimeError("Neo4j에 Person이 없습니다")  # 적재 중에 읽은 빈 명단이 캐시에 남지 않게
+    return rows
