@@ -29,8 +29,12 @@ SERVER_COMMANDS = ["SHOW", "GRANT", "DENY", "REVOKE", "ALTER", "RENAME", "START"
 SERVER_COMMAND = re.compile(rf"^\s*({'|'.join(SERVER_COMMANDS)})\b", re.IGNORECASE)
 # CALL 뒤에 프로시저 이름(db.labels, apoc.x)이 오면 막는다. 서브쿼리 CALL { }, CALL (p) { }는 허용한다
 PROCEDURE = re.compile(r"(?<![\w.$`])CALL\b(?!\s*[{(])", re.IGNORECASE)
-# RETURN apoc.cypher.runFirstColumnSingle(...) 같은 내장/확장 네임스페이스 함수 호출도 막는다
-NAMESPACE_CALL = re.compile(r"(?<![\w.$`])(?:apoc|db|dbms|gds)\s*\.", re.IGNORECASE)
+# RETURN apoc.cypher.runFirstColumnSingle(...) 같은 내장/확장 네임스페이스 함수 호출을 막는다.
+# 변수명이 db/gds인 속성 조회(db.id, gds.name)를 오탐하지 않도록 뒤에 호출 괄호 '('가 오는 형태만 차단한다.
+NAMESPACE_CALL = re.compile(
+    r"(?<![\w.$`])(?:apoc|db|dbms|gds)(?:\s*\.\s*\w+)+\s*\(",
+    re.IGNORECASE,
+)
 IN_TRANSACTIONS = re.compile(r"\bIN\s+(\d+\s+)?(CONCURRENT\s+)?TRANSACTIONS\b", re.IGNORECASE)
 PARAM = re.compile(r"\$(\w+)")
 CODE = re.compile(r"[A-Z]\d{4}", re.IGNORECASE)  # 앞뒤 공백은 떼고 본다 (' v0152'도 코드)

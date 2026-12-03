@@ -67,6 +67,12 @@ GOOD = {
     "문자열 안의 apoc 문구는 허용": (
         "MATCH (s:Skill) WHERE s.name = 'apoc.cypher.runFirstColumnSingle()' RETURN s.id AS id",
         {}),
+    "변수명이 db 또는 gds인 속성 조회는 허용": (
+        "MATCH (db:Person) WITH db AS gds RETURN gds.id AS person_id, gds.name AS person_name",
+        {}),
+    "변수명이 db인 속성 조회는 허용": (
+        "MATCH (db:Person) RETURN db.id AS person_id, db.name AS person_name",
+        {}),
 }
 
 BAD = {
@@ -86,6 +92,7 @@ BAD = {
     "apoc 호출": ("CALL apoc.periodic.iterate('MATCH (n) RETURN n', 'DETACH DELETE n', {})", {}),
     "RETURN apoc 함수 호출": ("RETURN apoc.cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS x", {}),
     "백틱 apoc 네임스페이스 우회": ("RETURN `apoc`.cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS x", {}),
+    "백틱 다중 세그먼트 apoc 우회": ("RETURN `apoc`.`cypher`.`runFirstColumnSingle`('MATCH (n) RETURN n', {}) AS x", {}),
     "백틱 전체 이름 apoc 우회": ("RETURN `apoc.cypher.runFirstColumnSingle`('MATCH (n) RETURN n', {}) AS x", {}),
     "백틱과 주석 사이 apoc 우회": ("RETURN `apoc` /* c */ .cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS x", {}),
     "백틱 db 네임스페이스 우회": ("RETURN `db`.labels() AS x", {}),

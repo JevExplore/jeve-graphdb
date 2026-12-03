@@ -9,6 +9,7 @@ INTERNAL_API_TOKEN이 있으면 Spring이 보낸 X-Internal-Token 헤더와 같�
 import hmac
 import json
 import logging
+import math
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -28,9 +29,11 @@ from pydantic import BaseModel, Field
 from agent import graph
 from agent.result import details, related
 from cypher_conversion.build import build_cypher
+from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import TIMEOUT_SECONDS as BLOCK_TIMEOUT_SECONDS, run, run_cypher
 from query_normalization import pipeline
 from query_normalization.data import ROOT
+from query_normalization.matching import FIELDS
 from text2cypher.answer import answer, count_total
 from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, run_checked
 from text2cypher.prompt import build_input
@@ -269,6 +272,90 @@ def shown(got, sessions):
             **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid], "notes": got["notes"]}}
 
 
+def _valid_leaf_value(value):
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("codes"), list)
+        and all(isinstance(c, str) for c in value["codes"])
+    )
+
+
+def _valid_value_object(value):
+    if not isinstance(value, dict):
+        return False
+    items = value.get("values")
+    if items is not None:
+        return isinstance(items, list) and all(_valid_leaf_value(v) for v in items)
+    return _valid_leaf_value(value)
+
+
+def _valid_period(period):
+    if not isinstance(period, dict) or not isinstance(period.get("kind"), str):
+        return False
+    if any(isinstance(v, (list, dict, set)) for v in period.values()):
+        return False
+    for key in ("from", "to"):
+        val = period.get(key)
+        if val is not None:
+            if not isinstance(val, str):
+                return False
+            try:
+                as_date(val)
+            except (ValueError, TypeError):
+                return False
+    if period["kind"] == "recent_years":
+        val = period.get("value")
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or not (0 < val <= 200):
+            return False
+    return True
+
+
+def _valid_decided_item(item):
+    if not isinstance(item, dict) or not isinstance(item.get("field"), str):
+        return False
+    val = item.get("value")
+    if (
+        not isinstance(val, dict)
+        or not isinstance(val.get("text"), str)
+        or not isinstance(val.get("codes"), list)
+        or not all(isinstance(c, str) for c in val["codes"])
+    ):
+        return False
+    if isinstance(val.get("conditions"), (list, dict, set)):
+        return False
+    clients = item.get("clients", ())
+    return isinstance(clients, (list, tuple)) and all(isinstance(c, str) for c in clients)
+
+
+def _validate_replay_metadata(result, session):
+    """저장된 result·session의 중첩 필드를 DB 실행 전에 검증해 손상된 기록이 500으로 새지 않게 한다."""
+    if not isinstance(result, dict) or not isinstance(session, dict):
+        return False
+    fallback = result.get("fallback")
+    if fallback is not None and not isinstance(fallback, (bool, dict)):
+        return False
+    answer_shape = result.get("answer_shape")
+    if answer_shape is not None and (
+        not isinstance(answer_shape, dict) or not isinstance(answer_shape.get("type"), str)
+    ):
+        return False
+    blocks = result.get("blocks")
+    if not isinstance(blocks, list):
+        return False
+    for b in blocks:
+        if not isinstance(b, dict) or not isinstance(b.get("type"), str):
+            return False
+        for kind in FIELDS:
+            if (val := b.get(kind)) is not None and not _valid_value_object(val):
+                return False
+        if (per := b.get("period")) is not None and not _valid_period(per):
+            return False
+    if not isinstance(session.get("question"), str) or not isinstance(session.get("decomposed"), dict):
+        return False
+    decided = session.get("decided", [])
+    return isinstance(decided, list) and all(_valid_decided_item(item) for item in decided)
+
+
 def replayed(body):
     """저장된 cypher·cypher_params를 읽기 전용으로 재실행해 ready 응답과 새 세션을 만든다.
 
@@ -279,15 +366,7 @@ def replayed(body):
     result = params.pop("result", None)
     session = params.pop("session", None)
     stored_notes = params.pop("notes", None)
-    if (
-        not isinstance(result, dict)
-        or not isinstance(result.get("blocks"), list)
-        or any(not isinstance(b, dict) or not isinstance(b.get("type"), str) for b in result["blocks"])
-        or not isinstance(session, dict)
-        or not isinstance(session.get("question"), str)
-        or not isinstance(session.get("decomposed"), dict)
-        or not isinstance(session.get("decided", []), list)
-    ):
+    if not _validate_replay_metadata(result, session):
         raise Rejected("UPSTREAM_FAILED")
 
     initial_notes = [n for n in stored_notes if isinstance(n, str)] if isinstance(stored_notes, list) else []

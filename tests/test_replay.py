@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from agent import result as result_mod, server
 from tests.test_agent import FakeRedis, SKT, TTL, evidence, output
+from text2cypher import guard
 from text2cypher.guard import CypherRejected, check_cypher
 
 
@@ -157,8 +158,10 @@ def test_replay_rejects_unsafe_fallback_cypher_before_neo4j(replay_env, monkeypa
     with pytest.raises(CypherRejected):
         check_cypher(bad_cypher, {"v0": ["C0001"]})
 
-    called = []
-    monkeypatch.setattr(server, "driver", lambda: called.append("driver"), raising=False)
+    def unexpected_driver():
+        pytest.fail("거부된 Cypher가 드라이버까지 도달함")
+
+    monkeypatch.setattr(guard, "driver", unexpected_driver)
     body = server.Replay(
         questions=["질문"],
         cypher=bad_cypher,
@@ -166,18 +169,21 @@ def test_replay_rejects_unsafe_fallback_cypher_before_neo4j(replay_env, monkeypa
         user_id="u1",
     )
     assert call_result(server.post_replay(body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
-    assert called == []
 
 
 def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay_env, monkeypatch):
     redis = replay_env
 
-    # 손상된 메타데이터 (누락, 비객체 block, 잘못된 session/decided 타입) → 500 대신 502
+    # 손상된 메타데이터 (누락, 비객체 block, 문자열 answer_shape, 리스트 client, 잘못된 period/decided) → DB 실행 전 502
     bad_params_list = [
         {},
         {"result": {"blocks": ["not-a-dict"]}, "session": {"question": "q", "decomposed": {}}},
+        {"result": {"blocks": [], "answer_shape": "find", "fallback": {"reason": "OTHER"}}, "session": {"question": "q", "decomposed": {}}},
+        {"result": {"blocks": [{"type": "participation", "client": ["C0001"]}], "fallback": {"reason": "OTHER"}}, "session": {"question": "q", "decomposed": {}}},
+        {"result": {"blocks": [{"type": "participation", "period": {"kind": "range", "from": "not-a-date"}}], "fallback": {"reason": "OTHER"}}, "session": {"question": "q", "decomposed": {}}},
         {"result": {"blocks": []}, "session": {"question": 123, "decomposed": {}}},
         {"result": {"blocks": []}, "session": {"question": "q", "decomposed": {}, "decided": "not-a-list"}},
+        {"result": {"blocks": []}, "session": {"question": "q", "decomposed": {}, "decided": [{"field": "client", "value": "bad"}]}},
     ]
     for bad_params in bad_params_list:
         bad_body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id", cypher_params=bad_params, user_id="u1")
