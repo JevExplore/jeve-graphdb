@@ -196,7 +196,7 @@ def participated_attrs(rows, names):
 def last_date(row):
     """줄의 가장 늦은 날짜. 줄 종료일과 구간 종료일(없으면 구간 시작일) 중 가장 늦은 것."""
     segments = (date_key(e if e is not None else s) for s, e in spans(row))
-    return max(date_key(row.get("end")), *segments)
+    return max(date_key(row.get("end")), max(segments, default=date.min))
 
 
 def pre_hire_attrs(rows, names):

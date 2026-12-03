@@ -128,6 +128,16 @@ def test_latest_pre_hire_row_without_end_uses_start():
     assert edges([ended, open_end], fake_run())[0]["attrs"]["domain"] == {"id": "D0002", "name": "제조"}
 
 
+def test_pre_hire_rows_without_dates():
+    """날짜가 하나도 없는 줄만 있으면 구간 []. 날짜 있는 줄이 섞이면 그 줄이 최근이다."""
+    undated = rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], domain_id="D0001")
+    dated = rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], domain_id="D0002",
+                start=date(2019, 1, 1), end=date(2019, 6, 30))
+    alone = edges([undated], fake_run())[0]["attrs"]
+    assert alone["periods"] == [] and alone["domain"] == {"id": "D0001", "name": "통신"}
+    assert edges([dated, undated], fake_run())[0]["attrs"]["domain"] == {"id": "D0002", "name": "제조"}
+
+
 def test_latest_pre_hire_row_checks_row_end_too():
     """종료 배열이 비어도 줄 종료일(2024년)이 있으면 그 줄이 2023년에 끝난 줄보다 최근이다."""
     long_row = rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], domain_id="D0002", days=1,
