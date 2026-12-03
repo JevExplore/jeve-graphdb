@@ -1,0 +1,86 @@
+"""RDS 행 → 그래프 규칙 (graph_load). DB 없이 돈다."""
+from datetime import date
+
+from graph_load import rules
+
+
+def part(pid="V0001-001", person="V0001", project="P0001", start="2024-01-01", end="2024-03-31", pre_hire="f",
+         client="C0001", months="3", end_type="recorded"):
+    return {"participation_id": pid, "person_id": person, "pre_hire": pre_hire, "project_id": project, "program_id": "",
+            "client_id": client, "domain_id": "D0001", "period_start": start, "period_end": end,
+            "duration_months": months, "period_end_type": end_type, "publish_revision": "1"}
+
+
+def seg(row_id, pid="V0001-001", no=1, start="2024-01-01", end="2024-03-31"):
+    return {"row_id": row_id, "participation_id": pid, "segment_no": str(no), "performed_project_name": "",
+            "period_start": start, "period_end": end, "duration_months": "", "period_end_type": "recorded"}
+
+
+def test_participation_segments_in_order():
+    segments = [seg("V0001-002", no=2, start="2024-02-01"), seg("V0001-001", no=1, end="2024-01-31")]
+    e = rules.participation(part(), segments, {"V0001-001": ["R0003"], "V0001-002": ["R0013", "R0003"]},
+                            {"V0001-002": ["S0002", "S0001"]})
+    assert (e["type"], e["source"], e["target"]) == ("PARTICIPATED_IN", "V0001", "P0001")
+    p = e["props"]
+    assert p["seg_row_ids"] == p["source_row_ids"] == ["V0001-001", "V0001-002"]
+    assert p["seg_starts"] == [date(2024, 1, 1), date(2024, 2, 1)]
+    assert p["seg_role_ids"] == ["R0003", "R0003,R0013"] and p["seg_tech_ids"] == ["", "S0001,S0002"]
+    assert p["role_ids"] == ["R0003", "R0013"] and p["tech_ids"] == ["S0001", "S0002"]
+    assert p["days"] == 91 and p["segment_count"] == 2
+    assert "duration_months" not in p  # 날짜가 있으면 개월 수는 안 넣는다
+
+
+def test_undated_participation_keeps_months_only():
+    e = rules.participation(part(start="", end="", months="18"), [seg("V0001-001", start="", end="")], {}, {})
+    p = e["props"]
+    assert p["duration_months"] == 18
+    assert not {"start", "end", "days", "seg_starts", "seg_ends"} & p.keys()
+
+
+def test_one_undated_segment_drops_segment_dates():
+    segments = [seg("V0001-001"), seg("V0001-002", no=2, start="", end="")]
+    p = rules.participation(part(), segments, {}, {})["props"]
+    assert "seg_starts" not in p and "seg_ends" not in p and p["start"] == date(2024, 1, 1)
+
+
+def test_pre_hire_goes_to_client_with_domain():
+    e = rules.participation(part(pre_hire="t", project=""), [seg("V0001-001")], {}, {})
+    assert (e["type"], e["target"], e["props"]["domain_id"]) == ("PRE_HIRE_SERVED", "C0001", "D0001")
+
+
+def test_participation_without_target_is_skipped():
+    got = rules.build({**empty_tables(), "participation": [part(project="")], "participation_segment": []})
+    assert got["skipped"] == [{"participation_id": "V0001-001", "why": "이을 프로젝트·고객사 없음"}]
+
+
+def test_worked_with_overlap_and_same_project_twice():
+    rows = [part("V0001-001", "V0001", start="2024-01-01", end="2024-01-10"),
+            part("V0001-002", "V0001", start="2024-01-08", end="2024-01-20"),
+            part("V0002-001", "V0002", start="2024-01-05", end="2024-01-31"),
+            part("V0003-001", "V0003", start="2024-02-01", end="2024-02-10"),
+            part("V0004-001", "V0004", start="", end="")]
+    joins = [rules.participation(r, [], {}, {}) for r in rows]
+    [w] = rules.worked_with(joins)
+    assert (w["source"], w["target"]) == ("V0001", "V0002")
+    assert w["props"] == {"project_ids": ["P0001"], "starts": [date(2024, 1, 5)], "ends": [date(2024, 1, 20)],
+                          "shared_project_count": 1, "overlap_days": 16}
+
+
+def test_in_program_order_by_contract_start_then_code():
+    projects = [{"project_id": "P0003", "program_id": "B0001", "contract_start": "2021-01-01"},
+                {"project_id": "P0002", "program_id": "B0001", "contract_start": "2020-01-01"},
+                {"project_id": "P0001", "program_id": "B0001", "contract_start": "2021-01-01"},
+                {"project_id": "P0004", "program_id": "", "contract_start": "2019-01-01"}]
+    got = [(e["source"], e["props"]["order"]) for e in rules.in_program(projects)]
+    assert got == [("P0002", 1), ("P0001", 2), ("P0003", 3)]
+
+
+def test_client_names_and_empty_values():
+    n = rules.client({"client_id": "C0002", "name": "에스케이브로드밴드", "display_name": "SK브로드밴드",
+                      "abbr": "", "dart_code": "00243988", "domain_id": "D0001"})
+    assert n["props"] == {"id": "C0002", "name": "에스케이브로드밴드", "official_name": "SK브로드밴드", "dart_code": "00243988"}
+
+
+def empty_tables():
+    return {k: [] for k in ("person", "project", "client", "domain", "program", "tech", "role", "participation",
+                            "participation_segment", "segment_role", "segment_tech", "person_tech")}
