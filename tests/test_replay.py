@@ -7,9 +7,11 @@ import pytest
 from fastapi.responses import JSONResponse
 from neo4j.exceptions import ServiceUnavailable
 from neo4j.time import Date
+from pydantic import ValidationError
 
 from agent import result as result_mod, server
 from tests.test_agent import FakeRedis, SKT, TTL, evidence, output
+from text2cypher.guard import CypherRejected, check_cypher
 
 
 def call_result(got):
@@ -31,7 +33,7 @@ def replay_env(monkeypatch):
     return redis
 
 
-def stored_params(fallback=None, extra=None):
+def stored_params(fallback=None, extra=None, notes=None):
     res = {
         "mode": "new",
         "blocks": [{"type": "participation", "client": {"match": "any", "values": [{"status": "confirmed", "codes": ["C0001"]}]}}],
@@ -39,22 +41,29 @@ def stored_params(fallback=None, extra=None):
         "fallback": fallback,
     }
     sess = {"question": "SKT 프로젝트 한 사람", "decomposed": output(SKT), "previous_id": "old-prev", "decided": []}
-    return {**(extra or {}), "result": res, "session": sess}
+    out = {**(extra or {}), "result": res, "session": sess}
+    if notes is not None:
+        out["notes"] = notes
+    return out
 
 
-def test_replay_block_query_rebuilds_ready_and_saves_new_session(replay_env, monkeypatch):
+def test_replay_block_query_rebuilds_from_result_and_bounds_rows(replay_env, monkeypatch):
+    """조건 블록 재실행은 저장된 cypher 문자열 대신 result에서 build_cypher로 다시 만들어 실행한다."""
     redis = replay_env
     seen = []
 
-    def fake_run(cypher, params):
-        seen.append((cypher, params))
-        return [{"person_id": "V0001", "person_name": "김민수", "start": Date(2024, 3, 1)}]
+    def fake_run_checked(cypher, params, max_rows=500, timeout=3, include_columns=False):
+        seen.append((cypher, params, max_rows, timeout))
+        return [{"person_id": "V0001", "person_name": "김민수", "start": Date(2024, 3, 1)}], True
 
-    monkeypatch.setattr(server, "run_cypher", fake_run)
+    monkeypatch.setattr(server, "run_checked", fake_run_checked)
+    monkeypatch.setattr(server, "count_total", lambda c, p, t: 142)
+
     body = server.Replay(
         questions=["SKT 프로젝트 한 사람"],
-        cypher="MATCH (p:Person)-[:PARTICIPATED_IN]->(:Project)-[:FOR_CLIENT]->(c:Client) WHERE c.id IN $v0 AND p.start_year <= date($today) RETURN p.id AS person_id, p.name AS person_name",
-        cypher_params=stored_params(extra={"v0": ["C0001"], "today": "2025-01-01"}),
+        # 저장된 cypher가 변조돼 있더라도 조건 블록 경로는 result에서 재생성한 쿼리만 실행
+        cypher="MATCH (n) RETURN n.id AS person_id",
+        cypher_params=stored_params(notes=["'SKT'는 SK텔레콤으로 찾았어요."]),
         user_id="u1",
     )
 
@@ -62,13 +71,15 @@ def test_replay_block_query_rebuilds_ready_and_saves_new_session(replay_env, mon
     assert status == 200
     assert got["status"] == "ready"
     assert got["session_id"]
-    assert got["total"] == 1
+    assert got["total"] == 142
+    assert got["notes"] == ["'SKT'는 SK텔레콤으로 찾았어요."]
     assert got["rows"] == [{"person_id": "V0001", "person_name": "김민수", "start": "2024-03-01"}]
     assert [p["person_id"] for p in got["people"]] == ["V0001"]
     assert "evidence" in got and "context" in got
-    # $today는 저장 당시 날짜(2025-01-01) 대신 현재 기준일(2026-12-01)로 갱신됨
-    assert seen[0][1] == {"v0": ["C0001"], "today": "2026-12-01"}
-    # 새 세션이 Redis에 저장되고 previous_id는 None으로 정리됨
+    # build_cypher로 재생성된 쿼리 + SHOW_ROWS 상한이 적용됨
+    assert "PARTICIPATED_IN" in seen[0][0] and "$v0" in seen[0][0]
+    assert seen[0][1]["v0"] == ["C0001"]
+    assert seen[0][2] == server.SHOW_ROWS
     saved = redis.session(got["session_id"])
     assert saved["user_id"] == "u1"
     assert saved["question"] == "SKT 프로젝트 한 사람"
@@ -76,12 +87,18 @@ def test_replay_block_query_rebuilds_ready_and_saves_new_session(replay_env, mon
     assert redis.ttl[server.SESSION_KEY.format(got["session_id"])] == TTL
 
 
-def test_replay_fallback_query_uses_run_checked_and_handles_empty(replay_env, monkeypatch):
+def test_replay_fallback_preserves_zero_row_shape_and_handles_no_answer(replay_env, monkeypatch):
     redis = replay_env
+
+    # 1. 정상 표 결과
     monkeypatch.setattr(
         server,
         "run_checked",
-        lambda cypher, params: ([{"person_id": "V0001", "person_name": "김민수", "days": 100}], False),
+        lambda cypher, params, include_columns=False: (
+            [{"person_id": "V0001", "person_name": "김민수", "days": 100}],
+            False,
+            ["person_id", "person_name", "days"],
+        ),
     )
     body = server.Replay(
         questions=["가장 최근 투입자"],
@@ -96,10 +113,32 @@ def test_replay_fallback_query_uses_run_checked_and_handles_empty(replay_env, mo
     assert got["total"] == 1
     assert redis.session(got["session_id"])["user_id"] == "u1"
 
-    # 그래프가 바뀌어 fallback 결과가 0건이어도 ready + 새 session_id 반환
-    monkeypatch.setattr(server, "run_checked", lambda cypher, params: ([], False))
+    # 2. 프로젝트 표가 0행으로 바뀌어도 shape(project table)와 columns 유지
+    monkeypatch.setattr(
+        server,
+        "run_checked",
+        lambda cypher, params, include_columns=False: ([], False, ["project_id", "project_name"]),
+    )
     status2, got2 = call_result(server.post_replay(body, x_internal_token=None))
-    assert status2 == 200 and got2["status"] == "ready" and got2["rows"] == [] and got2["total"] == 0
+    assert status2 == 200 and got2["status"] == "ready"
+    assert got2["shape"] == {"type": "table", "kind": "project"}
+    assert got2["columns"] == ["project_id", "project_name"]
+    assert got2["rows"] == [] and got2["total"] == 0
+
+    # 3. OPTIONAL MATCH가 null id 행만 돌려줘도 no_answer로 0건 ready 처리 (502 아님)
+    monkeypatch.setattr(
+        server,
+        "run_checked",
+        lambda cypher, params, include_columns=False: (
+            [{"person_id": None, "person_name": None}],
+            False,
+            ["person_id", "person_name"],
+        ),
+    )
+    status3, got3 = call_result(server.post_replay(body, x_internal_token=None))
+    assert status3 == 200 and got3["status"] == "ready"
+    assert got3["shape"] == {"type": "table", "kind": "person"}
+    assert got3["rows"] == [] and got3["total"] == 0
 
 
 @pytest.mark.parametrize(
@@ -109,27 +148,44 @@ def test_replay_fallback_query_uses_run_checked_and_handles_empty(replay_env, mo
         "MATCH (p:Person) DETACH DELETE p",
         "MATCH (p:Person) RETURN p; MATCH (p:Person) RETURN p",
         "CALL db.labels()",
+        "RETURN apoc.cypher.runFirstColumnSingle('CREATE (n) RETURN n', {})",
+        "RETURN db.labels()",
         "MATCH (p:Person) WHERE p.id = 'V0001' RETURN p.id AS person_id",
     ],
 )
-def test_replay_rejects_unsafe_cypher_before_neo4j(replay_env, monkeypatch, bad_cypher):
+def test_replay_rejects_unsafe_fallback_cypher_before_neo4j(replay_env, monkeypatch, bad_cypher):
+    with pytest.raises(CypherRejected):
+        check_cypher(bad_cypher, {"v0": ["C0001"]})
+
     called = []
-    monkeypatch.setattr(server, "run_cypher", lambda *a: called.append(a))
+    monkeypatch.setattr(server, "driver", lambda: called.append("driver"), raising=False)
     body = server.Replay(
         questions=["질문"],
         cypher=bad_cypher,
-        cypher_params=stored_params(extra={"v0": ["C0001"]}),
+        cypher_params=stored_params(fallback={"reason": "OTHER"}, extra={"v0": ["C0001"]}),
         user_id="u1",
     )
     assert call_result(server.post_replay(body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
     assert called == []
 
 
-def test_replay_rejects_missing_metadata_auth_config_and_timeout(replay_env, monkeypatch):
+def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay_env, monkeypatch):
     redis = replay_env
-    # cypher_params에 result/session 없음 → 502
-    bad_body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id", cypher_params={}, user_id="u1")
-    assert call_result(server.post_replay(bad_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+
+    # 손상된 메타데이터 (누락, 비객체 block, 잘못된 session/decided 타입) → 500 대신 502
+    bad_params_list = [
+        {},
+        {"result": {"blocks": ["not-a-dict"]}, "session": {"question": "q", "decomposed": {}}},
+        {"result": {"blocks": []}, "session": {"question": 123, "decomposed": {}}},
+        {"result": {"blocks": []}, "session": {"question": "q", "decomposed": {}, "decided": "not-a-list"}},
+    ]
+    for bad_params in bad_params_list:
+        bad_body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id", cypher_params=bad_params, user_id="u1")
+        assert call_result(server.post_replay(bad_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+
+    # cypher 길이 상한 검증
+    with pytest.raises(ValidationError):
+        server.Replay(questions=["q"], cypher="a" * 10_001, cypher_params={}, user_id="u1")
 
     valid_body = server.Replay(
         questions=["q"],
@@ -138,23 +194,19 @@ def test_replay_rejects_missing_metadata_auth_config_and_timeout(replay_env, mon
         user_id="u1",
     )
 
-    # 내부 토큰 검증
     monkeypatch.setenv("INTERNAL_API_TOKEN", "secret")
     assert call_result(server.post_replay(valid_body, x_internal_token="wrong")) == (401, {"error": "UNAUTHORIZED"})
     monkeypatch.delenv("INTERNAL_API_TOKEN")
 
-    # Neo4j 장애 → 502, 세션 미저장
-    monkeypatch.setattr(server, "run_cypher", lambda *a: (_ for _ in ()).throw(ServiceUnavailable("down")))
+    monkeypatch.setattr(server, "run_checked", lambda *a, **kw: (_ for _ in ()).throw(ServiceUnavailable("down")))
     assert call_result(server.post_replay(valid_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
     assert redis.data == {}
 
-    # 제한 시간 초과 → 502, 세션 미저장
     monkeypatch.setattr(server, "DEADLINE_SECONDS", 0.05)
-    monkeypatch.setattr(server, "run_cypher", lambda *a: time.sleep(0.25) or [])
+    monkeypatch.setattr(server, "run_checked", lambda *a, **kw: time.sleep(0.25) or ([], False))
     assert call_result(server.post_replay(valid_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
     time.sleep(0.3)
     assert redis.data == {}
 
-    # 필수 설정 누락 → 500
     monkeypatch.delenv("REDIS_URL")
     assert call_result(server.post_replay(valid_body, x_internal_token=None)) == (500, {"error": "CONFIG_MISSING"})

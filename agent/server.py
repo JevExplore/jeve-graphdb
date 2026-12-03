@@ -14,6 +14,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import cache
+from time import monotonic
 from typing import Annotated
 
 import openai
@@ -27,13 +28,13 @@ from pydantic import BaseModel, Field
 from agent import graph
 from agent.result import details, related
 from cypher_conversion.build import build_cypher
-from cypher_conversion.run import run, run_cypher
+from cypher_conversion.run import TIMEOUT_SECONDS as BLOCK_TIMEOUT_SECONDS, run, run_cypher
 from query_normalization import pipeline
 from query_normalization.data import ROOT
 from text2cypher.answer import answer, count_total
-from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, check_cypher, run_checked
+from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, run_checked
 from text2cypher.prompt import build_input
-from text2cypher.result import SHOW_ROWS, BadShape, shaped
+from text2cypher.result import SHOW_ROWS, BadShape, no_answer, shape_of, shaped
 
 DEADLINE_SECONDS = 55
 REQUIRED = ("DATA_DIR", "OPENAI_API_KEY", "JEV_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
@@ -66,7 +67,7 @@ class Question(BaseModel):
 
 class Replay(BaseModel):
     questions: list[str] = Field(default_factory=list, max_length=100)
-    cypher: str
+    cypher: str = Field(max_length=10_000)
     cypher_params: dict = Field(default_factory=dict)
     user_id: str = Field(max_length=128)
 
@@ -265,45 +266,60 @@ def shown(got, sessions):
         ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
     added, notes = details(result, ids, today)
     return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes, **searched, "rows": plain(searched["rows"]),
-            **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid]}}
+            **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid], "notes": got["notes"]}}
 
 
 def replayed(body):
-    """저장된 cypher·cypher_params를 읽기 전용으로 재실행해 ready 응답과 새 세션을 만든다."""
+    """저장된 cypher·cypher_params를 읽기 전용으로 재실행해 ready 응답과 새 세션을 만든다.
+
+    조건 블록 질의는 저장된 문자열 대신 result에서 build_cypher로 다시 만들어 실행하고,
+    fallback 질의는 run_checked(READ_ACCESS·행 상한·단일 시간 예산)로 실행한다.
+    """
     params = dict(body.cypher_params or {})
     result = params.pop("result", None)
     session = params.pop("session", None)
+    stored_notes = params.pop("notes", None)
     if (
         not isinstance(result, dict)
         or not isinstance(result.get("blocks"), list)
+        or any(not isinstance(b, dict) or not isinstance(b.get("type"), str) for b in result["blocks"])
         or not isinstance(session, dict)
-        or "question" not in session
-        or "decomposed" not in session
+        or not isinstance(session.get("question"), str)
+        or not isinstance(session.get("decomposed"), dict)
+        or not isinstance(session.get("decided", []), list)
     ):
         raise Rejected("UPSTREAM_FAILED")
 
+    initial_notes = [n for n in stored_notes if isinstance(n, str)] if isinstance(stored_notes, list) else []
     today = base_date() or date.today().isoformat()
-    if "today" in params or "$today" in body.cypher:
-        params["today"] = today
 
     try:
         if result.get("fallback"):
-            rows, cut = run_checked(body.cypher, params)
-            if not rows:
-                shape = result.get("answer_shape") or {"type": "table", "kind": "person"}
-                searched = {"shape": shape, "columns": [], "rows": [], "total": 0}
+            if "today" in params or "$today" in body.cypher:
+                params["today"] = today
+            deadline = monotonic() + TIMEOUT_SECONDS
+            rows, cut, columns = run_checked(body.cypher, params, include_columns=True)
+            answer_shape = result.get("answer_shape")
+            counting = (answer_shape or {}).get("type") == "count"
+            if not rows or (not cut and not counting and no_answer(rows)):
+                shape = {"type": "value"} if counting else shape_of(columns, [], answer_shape)
+                searched = {"shape": shape, "columns": columns, "rows": [], "total": 0}
             else:
-                out = shaped(rows, result.get("answer_shape"), total=None)
-                out["total"] = count_total(body.cypher, params, TIMEOUT_SECONDS) if cut else len(rows)
+                out = shaped(rows, answer_shape, total=None)
+                out["total"] = count_total(body.cypher, params, deadline - monotonic()) if cut else len(rows)
                 searched = {k: out[k] for k in ("shape", "columns", "rows", "total")}
             ids = []
         else:
-            check_cypher(body.cypher, params)
-            rows = run_cypher(body.cypher, params)
+            cypher, rebuilt_params = build_cypher(result, today)
+            deadline = monotonic() + BLOCK_TIMEOUT_SECONDS
+            rows, cut = run_checked(cypher, rebuilt_params, max_rows=SHOW_ROWS, timeout=BLOCK_TIMEOUT_SECONDS)
+            total = count_total(cypher, rebuilt_params, deadline - monotonic()) if cut else len(rows)
+            if cut and total is None:
+                raise Rejected("UPSTREAM_FAILED")
             shape = result.get("answer_shape") or {"type": "find"}
-            searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": len(rows)}
+            searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": total}
             ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
-    except (CypherRejected, BadShape) as e:
+    except (CypherRejected, BadShape, ValueError) as e:
         log.warning("저장된 쿼리 재실행 거부: %s", type(e).__name__)
         raise Rejected("UPSTREAM_FAILED") from None
 
@@ -311,7 +327,14 @@ def replayed(body):
     sid = str(uuid.uuid4())
     rebuilt = {k: v for k, v in session.items() if k != "user_id"}
     rebuilt["previous_id"] = None
-    body_out = {"status": "ready", "session_id": sid, "notes": notes, **searched, "rows": plain(searched["rows"]), **added}
+    body_out = {
+        "status": "ready",
+        "session_id": sid,
+        "notes": initial_notes + notes,
+        **searched,
+        "rows": plain(searched["rows"]),
+        **added,
+    }
     return body_out, sid, rebuilt
 
 
