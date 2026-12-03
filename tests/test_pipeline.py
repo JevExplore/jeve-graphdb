@@ -526,6 +526,13 @@ def test_jev_client_is_noted(model, judge):
     assert got["notes"] == ["'SK텔래콤'에 맞는 고객사를 찾았어요: SK텔레콤"]
 
 
+def test_subsidiary_is_not_parent(model, judge):
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["KT DS"]}}))
+    answers.append({"choice": "C0004 케이티", "probabilities": {"C0004 케이티": 0.97}})
+    assert pipeline.ask("KT DS 프로젝트 한 사람")["not_found"][0]["text"] == "KT DS"
+
+
 def test_fallback_name_not_found_ends(model, judge):
     _, outputs = model
     judge[1].append(NONE)
