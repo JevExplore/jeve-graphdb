@@ -100,7 +100,27 @@ def test_diff_ignores_code_order_but_not_values():
 def test_to_file_turns_dates_into_text():
     got = to_file({"nodes": [rules.person({"person_id": "V0001", "person_name": "가", "start_year": "20000403",
                                            "ax_start_year": "2010-01-04"})], "edges": []})
-    assert got["nodes"][0]["props"] == {"id": "V0001", "name": "가", "start_year": "2000-04-03", "ax_start_year": "2010-01-04"}
+    assert got["nodes"][0]["props"] == {"id": "V0001", "name": "가", "start_year": {"$date": "2000-04-03"},
+                                        "ax_start_year": {"$date": "2010-01-04"}}
+
+
+def test_diff_catches_text_dates_duplicates_and_uneven_arrays():
+    def graph(start, skills=1, ends=("2020-01-31",)):
+        return {"nodes": [{"label": "Person", "props": {"id": "V0001", "start_year": start}}],
+                "edges": [{"type": "HAS_SKILL", "source": "V0001", "target": "S0001", "props": {}}] * skills
+                         + [{"type": "WORKED_WITH", "source": "V0001", "target": "V0002",
+                             "props": {"project_ids": ["P1"], "starts": ["2020-01-01"], "ends": list(ends)}}]}
+    base = graph({"$date": "2000-01-01"})
+    assert diff(base, graph("2000-01-01"))  # 날짜와 같은 글자
+    assert diff(base, graph({"$date": "2000-01-01"}, skills=2))
+    assert diff(base, graph({"$date": "2000-01-01"}, ends=("2020-01-31", "2020-02-01")))
+
+
+def test_diff_hides_person_values():
+    a = {"nodes": [{"label": "Person", "props": {"id": "V0001", "name": "홍길동"}}], "edges": []}
+    b = {"nodes": [{"label": "Person", "props": {"id": "V0001", "name": "김철수"}}], "edges": []}
+    lines = diff(a, b)
+    assert lines and not any("홍길동" in line or "김철수" in line for line in lines)
 
 
 def write_csvs(folder, override=None):
