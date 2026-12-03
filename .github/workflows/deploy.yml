@@ -53,15 +53,29 @@ jobs:
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
       - name: Push image to ECR
         run: docker push "$IMAGE"
+      # runner를 다른 레포 작업과 같이 쓰니 ~/.kube/config 대신 이 job만 쓰는 kubeconfig를 둔다 (RUNNER_TEMP는 job마다 비워짐)
+      - name: Use job kubeconfig
+        run: echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
       - name: Deploy to EKS
         run: |
           aws eks update-kubeconfig --name "${{ env.EKS_CLUSTER }}" --region "${{ env.AWS_REGION }}"
+          # 에이전트 readiness(/ready)가 세션 Redis를 보니 Redis가 먼저 떠 있어야 한다
           kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f k8s/agent-redis.yaml
+          kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status deployment/jeve-search-agent-redis --timeout=120s
           kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f k8s/agent-configmap.yaml
           kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f k8s/agent-service.yaml
           sed "s|__IMAGE__|${IMAGE}|g" k8s/agent-deployment.yaml | kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f -
-          kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status deployment/jeve-search-agent-redis --timeout=120s
           kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status "deployment/${{ env.DEPLOYMENT_NAME }}" --timeout=300s
+      - name: Rollout failure diagnostics
+        if: failure()
+        run: |
+          # 앞 명령이 실패해도 뒤 진단까지 다 남기게 전부 || true
+          kubectl -n "${{ env.K8S_NAMESPACE }}" get pods -l "app=${{ env.DEPLOYMENT_NAME }}" -o wide || true
+          kubectl -n "${{ env.K8S_NAMESPACE }}" describe pods -l "app=${{ env.DEPLOYMENT_NAME }}" | tail -40 || true
+          # fetch-data(S3), 데이터 확인, 토큰 확인 실패가 여기 찍힌다
+          kubectl -n "${{ env.K8S_NAMESPACE }}" logs -l "app=${{ env.DEPLOYMENT_NAME }}" --tail=50 --all-containers --prefix || true
+          # 세션 Redis 단계에서 멈췄을 때 (Secret 없음, quota 부족 등)
+          kubectl -n "${{ env.K8S_NAMESPACE }}" describe pods -l app=jeve-search-agent-redis | tail -30 || true
       # self-hosted runner는 같이 쓰는 거라 배포마다 생기는 이미지를 남기지 않는다
       - name: Remove local image
         if: always()
