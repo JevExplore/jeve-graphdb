@@ -3,6 +3,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from functools import cache
+from itertools import chain
 
 from query_normalization.data import people, read
 
@@ -108,15 +109,15 @@ def name_index():
 
 
 def find_name(kind, text):
-    """이름 칸 표현 → {코드: 방법}. 사람은 전체 이름이 없으면 그 글자(2글자 이상)로 끝나는 이름을 모두 찾는다
-    ("민수" → 김민수, 남궁민수). 성이 몇 글자인지 몰라도 된다."""
-    index = name_index()
-    if kind == "person":
-        key = lookup_key(text)
-        if (found := index["person"].get(key)) or len(key) < GIVEN_MIN:
-            return found or {}
-        return {code: "given_name" for name, codes in index["person"].items() if name.endswith(key) for code in codes}
-    return index[kind].get(client_key(text) if kind == "client" else lookup_key(text), {})
+    """이름 칸 표현 → {코드: 방법}. 목록 이름과 글자가 같아야 한다."""
+    return name_index()[kind].get(client_key(text) if kind == "client" else lookup_key(text), {})
+
+
+def given_name(text):
+    """그 글자(2글자 이상)로 끝나는 사람 이름 ("민수" → 김민수, 남궁민수). 성이 몇 글자인지 몰라도 된다."""
+    if len(key := lookup_key(text)) < GIVEN_MIN:
+        return {}
+    return {code: "given_name" for name, codes in name_index()["person"].items() if name.endswith(key) for code in codes}
 
 
 @cache
@@ -195,6 +196,7 @@ def name_value(kind, text, conditions=None):
     """(칸, 값 객체). 후보가 여럿이면(동명이인) 모두 넣는다.
     고객사·사업·프로젝트는 LOOKUP 순서로 세 목록을 찾아, 찾은 종류의 칸으로 옮긴다 ("SOFA 프로젝트"를 고객사로 분해한 경우).
     원래 글자로 먼저 찾고, 없으면 끝에 붙어 온 말("사업", "프로젝트", "님", "씨")을 하나씩 떼며 찾는다.
+    사람은 그래도 전체 이름이 없으면 호칭을 뗀 글자로 끝나는 이름을 찾는다.
     그래도 없으면 그 글자들에서 가운데 낀 띄어 쓴 말("KEPLA 사업 2차"의 사업)까지 떼고 찾는다.
     값의 text는 질문에 이어서 나오는 글자로 남긴다. 가운데 말을 떼서 찾았으면 떼기 전 글자, 못 찾으면 끝 말만 뗀 글자다
     (질문 속 위치를 찾고, 다음 판정에 원래 표현을 넘기려고).
@@ -207,6 +209,8 @@ def name_value(kind, text, conditions=None):
         forms.setdefault(INSIDE.sub("", surface), surface)
     hits = ((found_kind, surface, codes) for form, surface in forms.items() for found_kind in LOOKUP[kind]
             if (codes := find_name(found_kind, form)))
+    if kind == "person":  # 전체 이름이 어디에도 없을 때만 끝 글자로
+        hits = chain(hits, (("person", said[-1], codes) for codes in [given_name(said[-1])] if codes))
     if hit := next(hits, None):
         found_kind, surface, codes = hit
         method = next(iter(codes.values())) if len(codes) == 1 else "all_candidates"

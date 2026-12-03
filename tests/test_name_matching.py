@@ -3,7 +3,7 @@ import pytest
 from query_normalization import matching
 from query_normalization.matching import name_value
 
-FAKE_NAMES = {"person": {"남궁민수": {"V9001": "name"}, "김민수": {"V9002": "name"}},
+FAKE_NAMES = {"person": {"남궁민수": {"V9001": "name"}, "김민수": {"V9002": "name"}, "남궁김민수님": {"V9003": "name"}},
               "project": {"차세대시스템구축사업": {"P9001": "name"}, "차세대시스템구축": {"P9002": "name"},
                           "차세대시스템구축3차": {"P9003": "name"}, "차세대구축사업": {"P9004": "name"},
                           "차세대구축": {"P9005": "name"}, "신플랫폼": {"P9006": "name"}},
@@ -21,6 +21,8 @@ FAKE_NAMES = {"person": {"남궁민수": {"V9001": "name"}, "김민수": {"V9002
     ("project", "신사업 플랫폼", ("신사업 플랫폼", [])),
     ("person", "남궁민수님", ("남궁민수", ["V9001"])),
     ("person", "민수", ("민수", ["V9001", "V9002"])),
+    ("person", "김민수님", ("김민수", ["V9002"])),
+    ("person", "궁민수", ("궁민수", ["V9001"])),
     ("person", "수", ("수", [])),
     ("person", "님", ("님", [])),
 ])
