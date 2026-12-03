@@ -25,10 +25,10 @@ def details(result, ids, today):
     return {"context": found, "people": people(ids, evidence, found["program"]), "evidence": evidence}, notes
 
 
-def related(result, ids, today):
+def related(result, ids, today, excluded=()):
     """(근거 그래프, 안내). 시간이 초과되면 검색 결과까지 버리지 않게 사람 노드만 준다."""
     try:
-        found = graph(result, ids, today)
+        found = graph(result, ids, today, excluded=excluded) if excluded else graph(result, ids, today)
         return found, [TRUNCATED] if found["truncated"] else []
     except ClientError as e:
         if query_failure(e) != "timeout":

@@ -33,6 +33,12 @@ class FakeRedis:
     def delete(self, key):
         self.data.pop(key, None)
 
+    def expire(self, key, ex):
+        if key not in self.data:
+            return False
+        self.ttl[key] = ex
+        return True
+
     def pipeline(self):
         return self
 

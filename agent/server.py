@@ -13,18 +13,20 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import cache
+from typing import Annotated
 
 import openai
 import redis
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header
+from fastapi import BackgroundTasks, FastAPI, Header, Query
 from fastapi.responses import JSONResponse
 from neo4j.exceptions import DriverError, Neo4jError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from agent.result import details
+from agent import graph
+from agent.result import details, related
 from cypher_conversion.build import build_cypher
-from cypher_conversion.run import run_cypher
+from cypher_conversion.run import run, run_cypher
 from query_normalization import pipeline
 from query_normalization.data import ROOT
 from text2cypher.answer import answer
@@ -33,10 +35,19 @@ from text2cypher.result import SHOW_ROWS
 
 DEADLINE_SECONDS = 55
 REQUIRED = ("DATA_DIR", "OPENAI_API_KEY", "JEV_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
-STATUS = {"INVALID_PREVIOUS": 400, "UNAUTHORIZED": 401, "UPSTREAM_FAILED": 502, "CONFIG_MISSING": 500}
+GRAPH_REQUIRED = ("NEO4J_URI", "NEO4J_PASSWORD")
+STATUS = {
+    "INVALID_PREVIOUS": 400,
+    "UNAUTHORIZED": 401,
+    "SESSION_NOT_FOUND": 404,
+    "NOT_FOUND": 404,
+    "UPSTREAM_FAILED": 502,
+    "CONFIG_MISSING": 500,
+}
 # 외부 호출 실패와 시간 초과(TimeoutError는 OSError). Jev는 HTTP 오류를 RuntimeError로 올린다
 UPSTREAM = (openai.APIError, Neo4jError, DriverError, redis.RedisError, OSError, RuntimeError)
 SESSION_KEY = "ask:session:{}"
+PersonCode = Annotated[str, Field(pattern=r"^V[0-9]{1,10}$")]
 
 load_dotenv(ROOT / ".env")
 log = logging.getLogger(__name__)
@@ -48,6 +59,14 @@ class Question(BaseModel):
     question: str
     previous_session_id: str | None = None
     user_id: str
+
+
+class GraphQuery(BaseModel):
+    session_id: str = Field(max_length=128)
+    question: str = Field(max_length=500)
+    result_people: list[PersonCode] = Field(default_factory=list, max_length=500)
+    excluded: list[PersonCode] = Field(default_factory=list, max_length=500)
+    user_id: str = Field(max_length=128)
 
 
 class Rejected(Exception):
@@ -90,24 +109,104 @@ def post_question(body: Question, x_internal_token: str | None = Header(None)):
     return handle(prepare, body.user_id, x_internal_token)
 
 
-def handle(prepare, user_id, token):
-    """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다."""
+@app.get("/graph/nodes/{node_id}/neighbors")
+def get_neighbors(
+    node_id: str,
+    user_id: str,
+    limit: int = Query(graph.DEFAULT_LIMIT, ge=1, le=graph.MAX_LIMIT),
+    x_internal_token: str | None = Header(None),
+):
+    def work():
+        if node_id[:1] not in graph.KIND_OF:
+            raise graph.NotFound(node_id)
+        return graph.neighbors(node_id, limit=limit, today=base_date())
+
+    return dispatch(work, x_internal_token, required=GRAPH_REQUIRED)
+
+
+@app.post("/graph/query")
+def post_graph_query(
+    body: GraphQuery,
+    background_tasks: BackgroundTasks,
+    x_internal_token: str | None = Header(None),
+):
+    def work():
+        prior = load(body.session_id, body.user_id)
+        if not prior or "question" not in prior:
+            raise Rejected("SESSION_NOT_FOUND")
+        return graph.query_graph(
+            body.session_id,
+            body.question,
+            prior,
+            body.result_people,
+            body.excluded,
+            today=base_date() or date.today().isoformat(),
+            ask=pipeline.ask,
+            run_query=run,
+            fallback_answer=answer,
+            build_evidence=related,
+        )
+
+    got = dispatch(work, x_internal_token, required=REQUIRED)
+    if not isinstance(got, JSONResponse):
+        background_tasks.add_task(touch, body.session_id)
+    return got
+
+
+@app.get("/graph/people/{person_id}/projects")
+def get_person_projects(
+    person_id: str,
+    user_id: str,
+    session_id: str | None = None,
+    program_code: str | None = None,
+    x_internal_token: str | None = Header(None),
+):
+    required = (*GRAPH_REQUIRED, "REDIS_URL") if session_id is not None else GRAPH_REQUIRED
+
+    def work():
+        if session_id is not None and not load(session_id, user_id):
+            raise Rejected("SESSION_NOT_FOUND")
+        return graph.person_projects(person_id, program_code=program_code)
+
+    return dispatch(work, x_internal_token, required=required)
+
+
+def dispatch(work, token, required=REQUIRED):
+    """내부 토큰·설정 확인 후 제한 시간 안에 work를 실행한다."""
     if not authorized(token):
         return error("UNAUTHORIZED")
-    if missing := [k for k in REQUIRED if not os.getenv(k)]:
+    if missing := [k for k in required if not os.getenv(k)]:
         log.error("설정 없음: %s", ", ".join(missing))
         return error("CONFIG_MISSING")
+    future = executor.submit(work)
+    try:
+        return future.result(timeout=DEADLINE_SECONDS)
+    except TimeoutError:
+        future.cancel()
+        log.warning("외부 호출 실패: TimeoutError")
+        return error("UPSTREAM_FAILED")
+    except Rejected as e:
+        return error(str(e))
+    except graph.NotFound:
+        return error("NOT_FOUND")
+    except UPSTREAM as e:
+        log.warning("외부 호출 실패: %s", type(e).__name__)
+        return error("UPSTREAM_FAILED")
 
+
+def handle(prepare, user_id, token):
+    """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다."""
     def work():
         call, sessions = prepare()
         loaded = set(sessions)
         return shown(call(sessions), sessions), sessions, loaded
 
+    result = dispatch(work, token, required=REQUIRED)
+    if isinstance(result, JSONResponse):
+        return result
+    body, sessions, loaded = result
     try:
-        body, sessions, loaded = executor.submit(work).result(timeout=DEADLINE_SECONDS)
         save(sessions, loaded - sessions.keys(), user_id)
-    except Rejected as e:
-        return error(str(e))
     except UPSTREAM as e:
         log.warning("외부 호출 실패: %s", type(e).__name__)
         return error("UPSTREAM_FAILED")
@@ -186,3 +285,12 @@ def save(sessions, gone, user_id):
         for sid in gone:
             tx.delete(SESSION_KEY.format(sid))
         tx.execute()
+
+
+def touch(sid):
+    """기존 세션 내용은 건드리지 않고 TTL만 연장한다. 만료·삭제된 세션은 되살리지 않고, 실패해도 로그만 남긴다."""
+    ttl = int(os.getenv("ASK_SESSION_TTL_SECONDS", "1800"))
+    try:
+        store().expire(SESSION_KEY.format(sid), ttl)
+    except UPSTREAM as e:
+        log.warning("세션 TTL 연장 실패: %s", type(e).__name__)
