@@ -206,6 +206,26 @@ def test_same_key_same_code_kept(model, judge):
     pipeline.ask("그중에 PL만", previous_id=first["session"])
     assert judged == []
 
+def test_continue_mentions_term_judges_again(model, judge):
+    """이어지는 질문에 그 표현이 다시 나오면 뜻을 고쳐 묻는 것일 수 있어 다시 판정한다."""
+    (_, outputs), (judged, answers) = model, judge
+    outputs += [output(MONGO), output(MONGO, mode="continue")]
+    answers += [MONGO_DB, ORACLE]
+    first = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    second = pipeline.ask("그중 몽고는 다른 걸로 다시 찾아줘", previous_id=first["session"])
+    assert len(judged) == 2
+    assert second["result"]["blocks"][0]["tech"]["values"][0]["codes"] == ["S0067"]
+
+
+def test_continue_mentions_project_judges_again(model, judge):
+    (_, outputs), (judged, answers) = model, judge
+    outputs += [output(KEPLA_22), output({**KEPLA_22, **PL}, mode="continue")]
+    answers += KEPLA_22_ANSWERS * 2
+    first = pipeline.ask("22년 KEPLA 참여자")
+    judged.clear()
+    pipeline.ask("22년 KEPLA에서 PL만", previous_id=first["session"])
+    assert judged
+
 def test_continue_from_session_without_decided(model, judge):
     """판정을 저장하기 전에 만든 세션이면 지금처럼 다시 판정한다."""
     (_, outputs), (judged, answers) = model, judge
