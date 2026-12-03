@@ -17,7 +17,7 @@ SPACES = r"\s*"
 LETTER = re.compile(r"[A-Za-z]")
 # 이름 끝에 붙어 오는 말과 가운데 낀 말("KEPLA 사업 2차"). 원래 글자로 못 찾을 때만 뗀다. 맨 앞("사업 관리 시스템")은 안 뗀다
 SUFFIXES = {"person": re.compile(r"(?<=\S)\s*[님씨]$"), **dict.fromkeys(WORKS, re.compile(r"(?<=\S)\s*(사업|프로젝트)$"))}
-INSIDE = re.compile(r"(?<=\S)\s*(사업|프로젝트)(?=\s)")
+INSIDE = re.compile(r"(?<=\S)\s+(사업|프로젝트)(?=\s)")
 GIVEN_MIN = 2
 # 찾아볼 목록 순서. 분해의 project 칸은 프로젝트 → 사업, 전 단계 참여 블록은 사업부터 (#70)
 LOOKUP = {"person": ["person"], "client": ["client", "project", "program"],
@@ -194,20 +194,23 @@ def term_value(kind, text):
 def name_value(kind, text, conditions=None):
     """(칸, 값 객체). 후보가 여럿이면(동명이인) 모두 넣는다.
     고객사·사업·프로젝트는 LOOKUP 순서로 세 목록을 찾아, 찾은 종류의 칸으로 옮긴다 ("SOFA 프로젝트"를 고객사로 분해한 경우).
-    원래 글자로 먼저 찾고, 없으면 끝에 붙어 온 말("사업", "프로젝트", "님", "씨")을 하나씩 떼며 찾고, 마지막으로 가운데 낀 말까지 뗀다.
-    값의 text는 질문에 이어서 나오는 글자로 남긴다. 가운데 말을 떼서 찾았거나 못 찾으면 끝 말만 뗀 글자다
+    원래 글자로 먼저 찾고, 없으면 끝에 붙어 온 말("사업", "프로젝트", "님", "씨")을 하나씩 떼며 찾는다.
+    그래도 없으면 그 글자들에서 가운데 낀 띄어 쓴 말("KEPLA 사업 2차"의 사업)까지 떼고 찾는다.
+    값의 text는 질문에 이어서 나오는 글자로 남긴다. 가운데 말을 떼서 찾았으면 떼기 전 글자, 못 찾으면 끝 말만 뗀 글자다
     (질문 속 위치를 찾고, 다음 판정에 원래 표현을 넘기려고).
     사업·프로젝트 범위를 좁히는 말(conditions)은 사업·프로젝트 값에만 남긴다."""
     said = [text.strip()]
     while (shorter := SUFFIXES[kind].sub("", said[-1])) != said[-1]:
         said.append(shorter)
-    forms = [*said, INSIDE.sub("", said[-1])] if kind in WORKS else said
-    hits = ((found_kind, form, codes) for form in dict.fromkeys(forms) for found_kind in LOOKUP[kind]
+    forms = dict(zip(said, said))  # 찾을 글자 → 값에 남길 글자
+    for surface in said if kind in WORKS else ():
+        forms.setdefault(INSIDE.sub("", surface), surface)
+    hits = ((found_kind, surface, codes) for form, surface in forms.items() for found_kind in LOOKUP[kind]
             if (codes := find_name(found_kind, form)))
     if hit := next(hits, None):
-        found_kind, form, codes = hit
+        found_kind, surface, codes = hit
         method = next(iter(codes.values())) if len(codes) == 1 else "all_candidates"
-        value = {"text": form if form in said else said[-1], "codes": sorted(codes), "status": "confirmed", "method": method}
+        value = {"text": surface, "codes": sorted(codes), "status": "confirmed", "method": method}
     else:
         found_kind, value = kind, {"text": said[-1], "codes": [], "status": "not_found"}
     if conditions and found_kind in ("program", "project"):
