@@ -128,6 +128,17 @@ def test_latest_pre_hire_row_without_end_uses_start():
     assert edges([ended, open_end], fake_run())[0]["attrs"]["domain"] == {"id": "D0002", "name": "제조"}
 
 
+def test_latest_pre_hire_row_checks_row_end_too():
+    """종료 배열이 비어도 줄 종료일(2024년)이 있으면 그 줄이 2023년에 끝난 줄보다 최근이다."""
+    long_row = rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], domain_id="D0002", days=1,
+                   start=date(2019, 1, 1), end=date(2024, 6, 30), seg_starts=[date(2019, 1, 1)], seg_ends=[])
+    ended = rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], domain_id="D0001", days=1,
+                start=date(2020, 1, 1), end=date(2023, 6, 30))
+    attrs = edges([ended, long_row], fake_run())[0]["attrs"]
+    assert attrs["domain"] == {"id": "D0002", "name": "제조"}
+    assert {"start": "2019-01", "end": None} in attrs["periods"]
+
+
 def test_same_relationship_counts_once():
     """조건 블록 두 개가 같은 선을 찾아도 일수, 구간은 한 번만. element_id가 다른 줄은 계속 합친다."""
     row = {"role_ids": [], "tech_ids": [], "days": 20, "seg_starts": [date(2016, 1, 1)], "seg_ends": [date(2016, 1, 20)]}

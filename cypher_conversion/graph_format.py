@@ -193,9 +193,15 @@ def participated_attrs(rows, names):
             "planned": any(r.get("period_end_type") == "planned" for r in rows)}
 
 
+def last_date(row):
+    """줄의 가장 늦은 날짜. 줄 종료일과 구간 종료일(없으면 구간 시작일) 중 가장 늦은 것."""
+    segments = (date_key(e if e is not None else s) for s, e in spans(row))
+    return max(date_key(row.get("end")), *segments)
+
+
 def pre_hire_attrs(rows, names):
-    """도메인은 줄마다 다를 수 있어서 가장 최근 줄 것을 쓴다. 종료일이 없는 구간은 시작일로 비교한다."""
-    latest = max(rows, key=lambda r: max((date_key(e if e is not None else s) for s, e in spans(r)), default=date.min))
+    """도메인은 줄마다 다를 수 있어서 가장 최근 줄 것을 쓴다."""
+    latest = max(rows, key=last_date)
     code = latest.get("domain_id")
     return {**worked(rows, names), "domain": ref(code, names) if code else None}
 
