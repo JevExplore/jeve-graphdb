@@ -161,19 +161,6 @@ ORACLE = {"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.93}}
 KEPLA_22_OTHER = [{"noul": 0.1}, {"noul": 0.1}, {"noul": 0.9}, {"noul": 0.1}, {"noul": 0.1}]  # 소속 중 두 번째
 
 
-def test_same_key_other_codes_not_kept(model, judge):
-    """한 질문에서 같은 키에 판정이 갈리면 남기지 않고, 이어지는 질문에서 다시 판정한다."""
-    (_, outputs), (judged, answers) = model, judge
-    outputs += [output(MONGO, copy.deepcopy(MONGO)), output(MONGO, copy.deepcopy(MONGO), mode="continue")]
-    answers += [MONGO_DB, ORACLE, MONGO_DB, MONGO_DB]
-    first = pipeline.ask("SKT에서 몽고 쓴 사람이랑 SKT에서 또 몽고 쓴 사람")
-    assert [b["tech"]["values"][0]["codes"] for b in first["result"]["blocks"]] == [["S0075"], ["S0067"]]
-    assert pipeline.SESSIONS[first["session"]]["decided"] == []
-    judged.clear()
-    pipeline.ask("그중에 PL만", previous_id=first["session"])
-    assert judged
-
-
 def test_same_key_other_projects_not_kept(model, judge):
     (_, outputs), (judged, answers) = model, judge
     outputs += [output(KEPLA_22, copy.deepcopy(KEPLA_22)), output(KEPLA_22, copy.deepcopy(KEPLA_22), mode="continue")]
@@ -197,11 +184,13 @@ def test_block_and_name_other_projects_not_kept(model, judge):
     assert pipeline.SESSIONS[first["session"]]["decided"] == []
 
 
-def test_same_key_same_code_kept(model, judge):
+def test_same_term_judged_once(model, judge):
+    """같은 표현이 여러 번 나와도 한 번만 물어 같은 코드를 쓴다."""
     (_, outputs), (judged, answers) = model, judge
     outputs += [output(MONGO, copy.deepcopy(MONGO)), output(MONGO, copy.deepcopy(MONGO), mode="continue")]
-    answers += [MONGO_DB, MONGO_DB]
+    answers.append(MONGO_DB)
     first = pipeline.ask("SKT에서 몽고 쓴 사람이랑 SKT에서 또 몽고 쓴 사람")
+    assert [b["tech"]["values"][0]["codes"] for b in first["result"]["blocks"]] == [["S0075"], ["S0075"]]
     assert len(pipeline.SESSIONS[first["session"]]["decided"]) == 1
     judged.clear()
     pipeline.ask("그중에 PL만", previous_id=first["session"])
@@ -529,7 +518,7 @@ def test_jev_client_is_noted(model, judge):
     typo = {"choice": "C0001 SK텔레콤", "probabilities": {"C0001 SK텔레콤": 0.99}}
     block = {"type": "participation", "client": {"match": "any", "texts": ["SK텔래콤"]}}
     outputs.append(output(block, fallback={"reason": "PATH"}, names=[{"field": "client", "text": "SK텔래콤"}]))
-    answers += [typo, typo]
+    answers.append(typo)
     got = pipeline.ask("SK텔래콤 프로젝트 했던 사람들이랑 일해 본 사람")
     value = {"text": "SK텔래콤", "codes": ["C0001"], "status": "confirmed", "method": "jev"}
     assert got["result"]["blocks"][0]["client"]["values"] == [value]

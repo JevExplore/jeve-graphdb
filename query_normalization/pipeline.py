@@ -114,10 +114,12 @@ def interpret(question, previous, decided, lost, today):
         else:
             pending.append((kind, value))
     if pending:
-        state, questions = jev.request(question, [(kind, value["text"]) for kind, value in pending])
+        asked = list(dict.fromkeys((kind, value["text"]) for kind, value in pending))
+        state, questions = jev.request(question, asked)
         answers = jev.ask(state, questions)
-        for qid, (kind, value) in zip(questions, pending):
-            if code := jev.decided(kind, answers.get(qid, {})):
+        codes = {item: jev.decided(item[0], answers.get(qid, {})) for qid, item in zip(questions, asked)}
+        for kind, value in pending:
+            if code := codes[kind, value["text"]]:
                 value.update(codes=[code], status="confirmed", method="jev")
                 remember(used, decision_key(kind, value), {"field": kind, "to": kind, "value": copy.deepcopy(value)})
             else:
