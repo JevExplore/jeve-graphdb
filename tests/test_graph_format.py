@@ -317,11 +317,12 @@ def test_project_count_includes_pre_hire_on_graph(run_cypher):
 
 
 def test_co_participants_on_graph(run_cypher):
-    """참여 선 co_participant_count = 그 프로젝트에서 기간이 겹친 다른 참여자 수. 날짜 없는 참여는 None."""
+    """참여 선 co_participant_count = 그 프로젝트가 project_ids에 든 WORKED_WITH 상대 수. 날짜 없는 참여는 None.
+    기간 겹침을 어떻게 볼지는 WORKED_WITH를 만드는 적재 쪽 기준을 따른다."""
     rows = run_cypher("""MATCH (p:Person)-[r:PARTICIPATED_IN]->(j:Project) WITH p, r, j ORDER BY p.id, j.id LIMIT 40
         RETURN {type: type(r), source: p.id, target: j.id, props: properties(r), element_id: elementId(r)} AS e,
-               CASE WHEN r.start IS NULL THEN null ELSE COUNT { MATCH (j)<-[r2:PARTICIPATED_IN]-(o:Person)
-                    WHERE o <> p AND r2.start IS NOT NULL AND r.start <= coalesce(r2.end, date($day))
-                      AND r2.start <= coalesce(r.end, date($day)) RETURN DISTINCT o } END AS expected""", {"day": "2026-12-01"})
+               CASE WHEN r.start IS NULL AND size(coalesce(r.seg_starts, [])) = 0 THEN null
+                    ELSE COUNT { MATCH (p)-[w:WORKED_WITH]-(o:Person) WHERE j.id IN w.project_ids RETURN DISTINCT o } END
+               AS expected""", {})
     got = {e["id"]: e["attrs"]["co_participant_count"] for e in edges([r["e"] for r in rows])}
     assert got == {f"{r['e']['source']}-PARTICIPATED_IN-{r['e']['target']}": r["expected"] for r in rows}
