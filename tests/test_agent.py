@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import json
 import os
@@ -164,7 +165,7 @@ def test_config_missing(agent, monkeypatch):
 
 
 def test_health():
-    assert server.health() == {"status": "ok"}
+    assert asyncio.run(server.health()) == {"status": "ok"}
 
 
 class Ping:
@@ -188,7 +189,7 @@ def test_ready_config_missing(agent, monkeypatch):
     assert server.ready().status_code == 503
 
 
-@pytest.mark.parametrize("error", [server.redis.AuthenticationError(), server.redis.ConnectionError(), TimeoutError()])
+@pytest.mark.parametrize("error", [server.redis.AuthenticationError(), server.redis.ConnectionError(), TimeoutError(), ValueError()])
 def test_ready_redis_down(agent, monkeypatch, error):
     monkeypatch.setattr(server, "probe", lambda: Ping(error))
     assert server.ready().status_code == 503

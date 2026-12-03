@@ -51,8 +51,9 @@ class Rejected(Exception):
 
 
 @app.get("/health")
-def health():
-    """살아 있는지만 본다(liveness). Redis가 잠깐 끊겨도 파드를 재시작하지 않게 외부 연결은 안 본다."""
+async def health():
+    """살아 있는지만 본다(liveness). Redis가 잠깐 끊겨도 파드를 재시작하지 않게 외부 연결은 안 본다.
+    async라 검색 요청이 스레드 풀을 다 써도 이벤트 루프에서 바로 답해서, 바쁜 파드를 죽은 걸로 보고 재시작하지 않는다."""
     return {"status": "ok"}
 
 
@@ -65,7 +66,7 @@ def ready():
         return JSONResponse({"status": "unavailable"}, status_code=503)
     try:
         probe().ping()
-    except (redis.RedisError, OSError) as e:
+    except (redis.RedisError, OSError, ValueError) as e:  # ValueError: REDIS_URL 형식 오류
         log.warning("세션 Redis 연결 실패: %s", type(e).__name__)
         return JSONResponse({"status": "unavailable"}, status_code=503)
     return {"status": "ok"}
