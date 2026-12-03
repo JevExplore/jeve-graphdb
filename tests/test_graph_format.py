@@ -227,3 +227,11 @@ def test_pre_hire_edges_on_graph(run_cypher):
     assert len(got) == len(pairs)
     assert all(e["attrs"]["days"] == sum(r["e"]["props"]["days"] for r in rels
                                          if (r["e"]["source"], r["e"]["target"]) == (e["source"], e["target"])) for e in got)
+
+
+def test_project_count_includes_pre_hire_on_graph(run_cypher):
+    """사람 project_count는 검색의 프로젝트 수처럼 사내 프로젝트 수 + 입사 전 이력 줄 수."""
+    row = run_cypher("""MATCH (p:Person) WHERE (p)-[:PRE_HIRE_SERVED]->() WITH p ORDER BY p.id LIMIT 1
+                        RETURN p.id AS id, COUNT { MATCH (p)-[:PARTICIPATED_IN]->(j:Project) RETURN DISTINCT j } AS in_house,
+                               COUNT { (p)-[:PRE_HIRE_SERVED]->() } AS pre""", {})[0]
+    assert nodes([row["id"]])[0]["attrs"]["project_count"] == row["in_house"] + row["pre"]

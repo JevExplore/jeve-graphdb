@@ -26,7 +26,8 @@ DOMAIN = "COLLECT { MATCH (n)-[:IN_DOMAIN]->(d:Domain) RETURN {id: d.id, name: d
 NODE_QUERIES = {
     "person": f"""MATCH (n:Person) WHERE n.id IN $ids
 RETURN n.id AS id, n.name AS name, n.start_year AS start, n.ax_start_year AS hire,
-       COUNT {{ MATCH (n)-[:PARTICIPATED_IN]->(j:Project) RETURN DISTINCT j }} AS project_count,
+       COUNT {{ MATCH (n)-[:PARTICIPATED_IN]->(j:Project) RETURN DISTINCT j }}
+       + COUNT {{ MATCH (n)-[:PRE_HIRE_SERVED]->(:Client) }} AS project_count,
        COUNT {{ MATCH (n)-[:WORKED_WITH]-(o:Person) RETURN DISTINCT o }} AS colleague_count,
        COLLECT {{ MATCH (n)-[h:HAS_SKILL]->(s:Skill)
                  WITH s, max(h.proficiency_rank) AS rank, max(h.project_count) AS used
