@@ -22,4 +22,8 @@ def read(path):
 
 @cache
 def people():
-    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted((data_dir() / "n_raw").glob("*.json"))]
+    """직원 명단. n_raw가 없으면(배포) Neo4j에서 읽는다."""
+    if files := sorted((data_dir() / "n_raw").glob("*.json")):
+        return [json.loads(path.read_text(encoding="utf-8")) for path in files]
+    from cypher_conversion.run import run_cypher  # 맨 위에서 부르면 순환 import
+    return run_cypher("MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name", {})

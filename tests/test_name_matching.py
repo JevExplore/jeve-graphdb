@@ -1,6 +1,7 @@
 import pytest
 
-from query_normalization import matching
+from cypher_conversion import run
+from query_normalization import data, matching
 from query_normalization.matching import name_value
 
 FAKE_NAMES = {"person": {"남궁민수": {"V9001": "name"}, "김민수": {"V9002": "name"}, "남궁김민수님": {"V9003": "name"}},
@@ -32,3 +33,16 @@ def test_name_value_tries_said_text_first(monkeypatch, kind, text, expected):
     monkeypatch.setattr(matching, "name_index", lambda: FAKE_NAMES)
     _, value = name_value(kind, text)
     assert (value["text"], value["codes"]) == expected
+
+
+def test_people_from_neo4j_without_n_raw(monkeypatch, tmp_path):
+    """배포에는 n_raw가 없어 Neo4j에서 읽고, 한 번 읽으면 다시 읽지 않는다."""
+    rows, calls = [{"person_id": "V9001", "person_name": "남궁민수"}], []
+    monkeypatch.setattr(data, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(run, "run_cypher", lambda *args: calls.append(args) or rows)
+    data.people.cache_clear()
+    try:
+        assert data.people() == data.people() == rows
+        assert len(calls) == 1
+    finally:
+        data.people.cache_clear()
