@@ -2,7 +2,7 @@
 import pytest
 
 from cypher_conversion.build import build_cypher
-from cypher_conversion.evidence import empty, evidence_queries, graph
+from cypher_conversion.evidence import cut, empty, evidence_queries, graph
 from tests.test_cypher import CASES, any_of, block, part, query, v
 from text2cypher.guard import check_cypher
 from text2cypher.result import SHOW_ROWS
@@ -36,6 +36,21 @@ def test_number_answers_have_no_graph(shape, extra):
     """숫자로 답하면 그릴 사람이 없어 빈 그래프 (서버 명세 2-3절)."""
     assert graph(query(part(client=any_of(v(SKT))), shape=shape, **extra), ["V0001"]) == empty()
 
+
+def edge(source, target, kind="IN_DOMAIN"):
+    return {"id": f"{source}-{kind}-{target}", "type": kind, "source": source, "target": target, "attrs": {}}
+
+
+def test_cut_keeps_result_people_and_whole_edges():
+    """노드가 넘치면 앞(결과 인물)부터 남기고, 양 끝이 남은 선과 그 선의 경로만 둔다."""
+    got = {"nodes": [{"id": i} for i in ("V1", "V2", "P1", "P2")],
+           "edges": [edge("V1", "P1", "PARTICIPATED_IN"), edge("V2", "P2", "PARTICIPATED_IN")],
+           "paths": {"V1": ["V1-PARTICIPATED_IN-P1"], "V2": ["V2-PARTICIPATED_IN-P2"]}}
+    assert cut(got, limit=4)["truncated"] is False
+    small = cut(got, limit=3)
+    assert [n["id"] for n in small["nodes"]] == ["V1", "V2", "P1"] and small["truncated"] is True
+    assert [e["id"] for e in small["edges"]] == ["V1-PARTICIPATED_IN-P1"]
+    assert small["paths"] == {"V1": ["V1-PARTICIPATED_IN-P1"], "V2": []}
 
 
 def test_participation_shows_project_surroundings():
@@ -102,7 +117,7 @@ def test_client_block_reaches_client(run_cypher):
 def test_person_only_block_gives_person_nodes(run_cypher):
     got = graph(query(block("person", person=v("V0001"))), ["V0001"])
     assert [n["id"] for n in got["nodes"]] == ["V0001"] and got["nodes"][0]["kind"] == "person"
-    assert got["edges"] == [] and got["paths"] == {"V0001": []}
+    assert got["edges"] == [] and got["paths"] == {"V0001": []} and got["truncated"] is False
 
 
 def test_only_shown_people(run_cypher):
