@@ -587,6 +587,16 @@ def test_continue_dropped_alias_is_not_missing(model):
     assert len(calls) == 2
 
 
+def test_continue_dropped_jev_name_is_not_missing(model, judge):
+    """앞에서 Jev로 찾은 "몽고"를 MongoDB로 바꿔 불러도 일부러 뺀 이름이다."""
+    (calls, outputs), (_, answers) = model, judge
+    outputs += [output(MONGO), output(SKT, mode="continue")]
+    answers.append(MONGO_DB)
+    first = pipeline.ask("SKT 프로젝트에서 몽고 쓴 사람")
+    assert pipeline.ask("MongoDB 조건은 빼줘", previous_id=first["session"])["status"] == "ready"
+    assert len(calls) == 2
+
+
 def test_two_names_in_one_value_checked_by_code(model):
     """값 하나에 기술 둘이 섞여 오면("Java와 Python") 표현으로 넘기지 않고 다시 나눈다."""
     calls, outputs = model
