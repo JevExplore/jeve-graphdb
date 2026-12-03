@@ -30,7 +30,7 @@ from datetime import date
 from neo4j import READ_ACCESS
 
 from cypher_conversion.build import Params, codes, in_house_conditions, pre_hire_conditions, skill_edge, tech_codes
-from cypher_conversion.graph_format import edge_id, subgraph
+from cypher_conversion.graph_format import edge_id, raw, subgraph
 from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS
 
@@ -110,16 +110,13 @@ def empty():
     return {"nodes": [], "edges": [], "paths": {}, "truncated": False}
 
 
-def cut(got, limit=MAX_NODES):
-    """노드가 limit을 넘으면 앞에서부터 limit개만 남긴다 (결과 인물이 앞에 있다). 양 끝이 남은 선, 남은 선의 경로만 둔다."""
-    if len(got["nodes"]) <= limit:
-        return {**got, "truncated": False}
-    nodes = got["nodes"][:limit]
-    kept = {n["id"] for n in nodes}
-    edges = [e for e in got["edges"] if e["source"] in kept and e["target"] in kept]
-    shown = {e["id"] for e in edges}
-    paths = {person: [i for i in ids if i in shown] for person, ids in got["paths"].items() if person in kept}
-    return {"nodes": nodes, "edges": edges, "paths": paths, "truncated": True}
+def cut(ids, rels, limit=MAX_NODES):
+    """포매터에 넘기기 전에 남길 노드를 정한다 (속성 계산을 남는 노드, 선에만 하려고).
+    노드 순서는 결과 인물 → 선이 나온 순서. 앞에서부터 limit개, 양 끝이 다 남은 선만. (남길 노드, 남길 선, 잘림 여부)."""
+    order = list(dict.fromkeys([*ids, *(code for r in rels for code in (raw(r)["source"], raw(r)["target"]))]))
+    kept = order[:limit]
+    keep = set(kept)
+    return kept, [r for r in rels if raw(r)["source"] in keep and raw(r)["target"] in keep], len(order) > limit
 
 
 def graph(query, ids, today=None):
@@ -138,7 +135,8 @@ def graph(query, ids, today=None):
                     for path in record["paths"]:
                         rels += path.relationships
                         paths.setdefault(owner, []).extend(edge_id(r) for r in path.relationships)
-            got = subgraph(rels, ids, today, run=lambda c, p: tx.run(c, p).data())
+            kept, rels, truncated = cut(ids, rels)
+            got = subgraph(rels, kept, today, run=lambda c, p: tx.run(c, p).data())
     shown = {e["id"] for e in got["edges"]}
     got["paths"] = {person: [i for i in dict.fromkeys(found) if i in shown] for person, found in paths.items()}
-    return cut(got)
+    return {**got, "truncated": truncated}
