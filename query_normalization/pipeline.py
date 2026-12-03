@@ -104,7 +104,7 @@ def interpret(question, previous, decided, lost, today):
     known = {decision_key(d["field"], d["value"], d.get("clients", ())): d for d in decided}
     used = {}
     pending = []
-    for kind, value in value_objects(result["blocks"]):
+    for kind, value in value_objects([*result["blocks"], *result["names"]]):
         if value["status"] != "pending":
             continue
         key = decision_key(kind, value)
