@@ -37,20 +37,16 @@ def test_number_answers_have_no_graph(shape, extra):
     assert graph(query(part(client=any_of(v(SKT))), shape=shape, **extra), ["V0001"]) == empty()
 
 
-def edge(source, target, kind="IN_DOMAIN"):
-    return {"id": f"{source}-{kind}-{target}", "type": kind, "source": source, "target": target, "attrs": {}}
+def rel(source, target, kind="PARTICIPATED_IN"):
+    return {"type": kind, "source": source, "target": target, "props": {}}
 
 
-def test_cut_keeps_result_people_and_whole_edges():
-    """노드가 넘치면 앞(결과 인물)부터 남기고, 양 끝이 남은 선과 그 선의 경로만 둔다."""
-    got = {"nodes": [{"id": i} for i in ("V1", "V2", "P1", "P2")],
-           "edges": [edge("V1", "P1", "PARTICIPATED_IN"), edge("V2", "P2", "PARTICIPATED_IN")],
-           "paths": {"V1": ["V1-PARTICIPATED_IN-P1"], "V2": ["V2-PARTICIPATED_IN-P2"]}}
-    assert cut(got, limit=4)["truncated"] is False
-    small = cut(got, limit=3)
-    assert [n["id"] for n in small["nodes"]] == ["V1", "V2", "P1"] and small["truncated"] is True
-    assert [e["id"] for e in small["edges"]] == ["V1-PARTICIPATED_IN-P1"]
-    assert small["paths"] == {"V1": ["V1-PARTICIPATED_IN-P1"], "V2": []}
+def test_cut_before_formatting():
+    """포매터 전에 남길 노드를 정한다. 결과 인물이 먼저, 그다음 선이 나온 순서. 양 끝이 다 남은 선만."""
+    rels = [rel("V1", "P1"), rel("V2", "P2"), rel("P2", "C1", "FOR_CLIENT")]
+    assert cut(["V1", "V2"], rels, limit=5) == (["V1", "V2", "P1", "P2", "C1"], rels, False)
+    kept, kept_rels, truncated = cut(["V1", "V2"], rels, limit=3)
+    assert kept == ["V1", "V2", "P1"] and kept_rels == [rels[0]] and truncated is True
 
 
 def test_participation_shows_project_surroundings():
