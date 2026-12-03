@@ -108,7 +108,7 @@ def interpret(question, previous, decided, lost):
             continue
         if hit := known.get(decision_key(kind, value)):
             value.update(codes=hit["value"]["codes"], status="confirmed", method="jev")
-            used[decision_key(kind, value)] = hit
+            remember(used, decision_key(kind, value), hit)
         else:
             pending.append((kind, value))
     if pending:
@@ -117,12 +117,12 @@ def interpret(question, previous, decided, lost):
         for qid, (kind, value) in zip(questions, pending):
             if code := jev.decided(kind, answers.get(qid, {})):
                 value.update(codes=[code], status="confirmed", method="jev")
-                used[decision_key(kind, value)] = {"field": kind, "to": kind, "value": copy.deepcopy(value)}
+                remember(used, decision_key(kind, value), {"field": kind, "to": kind, "value": copy.deepcopy(value)})
             else:
                 value["status"] = "not_found"
     resolve_projects(question, result, known, used)
     result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
-    return decomposed, result, list(used.values())
+    return decomposed, result, [entry for entry in used.values() if entry]
 
 
 def resolve_projects(question, result, known, used):
@@ -145,14 +145,23 @@ def resolve_projects(question, result, known, used):
         if hit := known.get(key):
             del block[field]
             block[hit["to"]] = {**hit["value"], "text": value["text"]}
-            used[key] = hit
+            remember(used, key, hit)
         else:
             projects.resolve(question, block)
             to, after = projects.target(block)
             if after is not value and after["status"] == "confirmed":
-                used[key] = {"field": field, "to": to, "value": copy.deepcopy(after), "clients": clients}
+                remember(used, key, {"field": field, "to": to, "value": copy.deepcopy(after), "clients": clients})
         if not named:
             settled[same].append(projects.target(block))
+
+
+def remember(used, key, entry):
+    """판정을 세션에 남길 값으로 모은다. 한 질문에서 같은 키에 다른 코드가 나오면 그 키는 남기지 않는다.
+    남기면 이어지는 질문에서 두 값이 한 코드로 합쳐져 앞 검색과 조건이 달라진다. 다음 질문에서 다시 판정한다."""
+    if key not in used:
+        used[key] = entry
+    elif used[key] and (used[key]["to"], used[key]["value"]["codes"]) != (entry["to"], entry["value"]["codes"]):
+        used[key] = None
 
 
 def missing_names(question, values, previous_question=None):

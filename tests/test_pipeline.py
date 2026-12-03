@@ -155,6 +155,57 @@ def test_spacing_kept_apart(model, judge):
     first = pipeline.ask("SKT에서 몽고 디비랑 몽고디 비 쓴 사람")
     assert len(pipeline.SESSIONS[first["session"]]["decided"]) == 2
 
+MONGO_DB = {"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.93}}
+ORACLE = {"choice": "S0067 Oracle", "probabilities": {"S0067 Oracle": 0.93}}
+KEPLA_22_OTHER = [{"noul": 0.1}, {"noul": 0.1}, {"noul": 0.9}, {"noul": 0.1}, {"noul": 0.1}]  # 소속 중 두 번째
+
+
+def test_same_key_other_codes_not_kept(model, judge):
+    """한 질문에서 같은 키에 판정이 갈리면 남기지 않고, 이어지는 질문에서 다시 판정한다."""
+    (_, outputs), (judged, answers) = model, judge
+    outputs += [output(MONGO, copy.deepcopy(MONGO)), output(MONGO, copy.deepcopy(MONGO), mode="continue")]
+    answers += [MONGO_DB, ORACLE, MONGO_DB, MONGO_DB]
+    first = pipeline.ask("SKT에서 몽고 쓴 사람이랑 SKT에서 또 몽고 쓴 사람")
+    assert [b["tech"]["values"][0]["codes"] for b in first["result"]["blocks"]] == [["S0075"], ["S0067"]]
+    assert pipeline.SESSIONS[first["session"]]["decided"] == []
+    judged.clear()
+    pipeline.ask("그중에 PL만", previous_id=first["session"])
+    assert judged
+
+
+def test_same_key_other_projects_not_kept(model, judge):
+    (_, outputs), (judged, answers) = model, judge
+    outputs += [output(KEPLA_22, copy.deepcopy(KEPLA_22)), output(KEPLA_22, copy.deepcopy(KEPLA_22), mode="continue")]
+    answers += [*KEPLA_22_ANSWERS, *KEPLA_22_OTHER, *KEPLA_22_ANSWERS * 2]
+    first = pipeline.ask("22년 KEPLA랑 22년 KEPLA 둘 다 한 사람")
+    codes = [b["project"]["codes"] for b in first["result"]["blocks"]]
+    assert codes[0] != codes[1]
+    assert pipeline.SESSIONS[first["session"]]["decided"] == []
+    judged.clear()
+    pipeline.ask("그중에 PL만", previous_id=first["session"])
+    assert judged
+
+
+def test_block_and_name_other_projects_not_kept(model, judge):
+    """블록과 names가 같은 키를 따로 판정해 갈려도 남기지 않는다."""
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(KEPLA_22, fallback={"reason": "PATH"}, names=[{"field": "project", "text": "KEPLA", "conditions": "22년"}]))
+    answers += [*KEPLA_22_ANSWERS, *KEPLA_22_OTHER]
+    first = pipeline.ask("22년 KEPLA 팀원들이랑 일해 봤고 22년 KEPLA도 한 사람")
+    assert first["result"]["names"][0]["codes"] != first["result"]["blocks"][0]["project"]["codes"]
+    assert pipeline.SESSIONS[first["session"]]["decided"] == []
+
+
+def test_same_key_same_code_kept(model, judge):
+    (_, outputs), (judged, answers) = model, judge
+    outputs += [output(MONGO, copy.deepcopy(MONGO)), output(MONGO, copy.deepcopy(MONGO), mode="continue")]
+    answers += [MONGO_DB, MONGO_DB]
+    first = pipeline.ask("SKT에서 몽고 쓴 사람이랑 SKT에서 또 몽고 쓴 사람")
+    assert len(pipeline.SESSIONS[first["session"]]["decided"]) == 1
+    judged.clear()
+    pipeline.ask("그중에 PL만", previous_id=first["session"])
+    assert judged == []
+
 def test_continue_from_session_without_decided(model, judge):
     """판정을 저장하기 전에 만든 세션이면 지금처럼 다시 판정한다."""
     (_, outputs), (judged, answers) = model, judge
