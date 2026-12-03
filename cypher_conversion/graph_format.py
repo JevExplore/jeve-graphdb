@@ -244,8 +244,9 @@ def edges(rels, run=run_cypher):
         if rel["type"] in UNDIRECTED and target < source:
             source, target = target, source
         groups.setdefault((source, rel["type"], target), []).append(rel["props"])
-    codes = referenced(p for rows in groups.values() for p in rows)
-    names = {r["id"]: r["name"] for r in run(NAMES, {"ids": sorted(codes)})} if codes else {}
+    # 이름은 attrs를 만드는 선 종류만 찾는다. 처음 보는 종류의 속성(숫자 코드 등)은 보지 않는다
+    codes = referenced(p for (_, kind, _), rows in groups.items() if kind in EDGE_ATTRS for p in rows)
+    names = {r["id"]: r["name"] for r in run(NAMES, {"ids": list(codes)})} if codes else {}
     return [{"id": f"{source}-{kind}-{target}", "type": kind, "source": source, "target": target,
              "attrs": EDGE_ATTRS[kind](rows, names) if kind in EDGE_ATTRS else {}}
             for (source, kind, target), rows in groups.items()]
