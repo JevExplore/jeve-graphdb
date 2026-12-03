@@ -8,6 +8,7 @@
 사람 노드는 실명이 있어 다른 칸 이름과 개수만 보여 준다.
 """
 import json
+import os
 import sys
 from collections import Counter
 from datetime import date
@@ -33,6 +34,14 @@ def to_file(graph):
     return {"nodes": [{"label": n["label"], "props": {k: plain(v) for k, v in n["props"].items()}} for n in graph["nodes"]],
             "edges": [{**{k: e[k] for k in ("type", "source", "target")}, "props": {k: plain(v) for k, v in e["props"].items()}}
                       for e in graph["edges"]]}
+
+
+def save(path, graph):
+    """사람 이름이 들어 있어 나만 읽을 수 있게(0600) 쓴다."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.chmod(path, 0o600)  # 이미 있던 파일도
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(graph, f, ensure_ascii=False)
 
 
 def dump():
@@ -110,7 +119,7 @@ def diff(a, b, show=5):
 
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "dump":
-        json.dump(dump(), open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False)
+        save(sys.argv[2], dump())
         print(f"저장: {sys.argv[2]}")
     elif len(sys.argv) == 4 and sys.argv[1] == "diff":
         a, b = (json.load(open(p, encoding="utf-8")) for p in sys.argv[2:])
