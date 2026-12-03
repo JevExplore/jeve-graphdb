@@ -13,13 +13,12 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import cache
-from time import monotonic
 from typing import Annotated
 
 import openai
 import redis
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, Query
+from fastapi import BackgroundTasks, FastAPI, Header, Query
 from fastapi.responses import JSONResponse
 from neo4j.exceptions import DriverError, Neo4jError
 from pydantic import BaseModel, Field
@@ -126,14 +125,16 @@ def get_neighbors(
 
 
 @app.post("/graph/query")
-def post_graph_query(body: GraphQuery, x_internal_token: str | None = Header(None)):
-    deadline = monotonic() + DEADLINE_SECONDS
-
+def post_graph_query(
+    body: GraphQuery,
+    background_tasks: BackgroundTasks,
+    x_internal_token: str | None = Header(None),
+):
     def work():
         prior = load(body.session_id, body.user_id)
         if not prior or "question" not in prior:
             raise Rejected("SESSION_NOT_FOUND")
-        got = graph.query_graph(
+        return graph.query_graph(
             body.session_id,
             body.question,
             prior,
@@ -145,12 +146,11 @@ def post_graph_query(body: GraphQuery, x_internal_token: str | None = Header(Non
             fallback_answer=answer,
             build_evidence=related,
         )
-        if monotonic() >= deadline:
-            raise TimeoutError
-        touch(body.session_id)
-        return got
 
-    return dispatch(work, x_internal_token, required=REQUIRED)
+    got = dispatch(work, x_internal_token, required=REQUIRED)
+    if not isinstance(got, JSONResponse):
+        background_tasks.add_task(touch, body.session_id)
+    return got
 
 
 @app.get("/graph/people/{person_id}/projects")
@@ -178,8 +178,13 @@ def dispatch(work, token, required=REQUIRED):
     if missing := [k for k in required if not os.getenv(k)]:
         log.error("설정 없음: %s", ", ".join(missing))
         return error("CONFIG_MISSING")
+    future = executor.submit(work)
     try:
-        return executor.submit(work).result(timeout=DEADLINE_SECONDS)
+        return future.result(timeout=DEADLINE_SECONDS)
+    except TimeoutError:
+        future.cancel()
+        log.warning("외부 호출 실패: TimeoutError")
+        return error("UPSTREAM_FAILED")
     except Rejected as e:
         return error(str(e))
     except graph.NotFound:
@@ -283,6 +288,9 @@ def save(sessions, gone, user_id):
 
 
 def touch(sid):
-    """기존 세션 내용은 건드리지 않고 TTL만 연장한다. 이미 만료·삭제된 세션은 되살리지 않는다."""
+    """기존 세션 내용은 건드리지 않고 TTL만 연장한다. 만료·삭제된 세션은 되살리지 않고, 실패해도 로그만 남긴다."""
     ttl = int(os.getenv("ASK_SESSION_TTL_SECONDS", "1800"))
-    store().expire(SESSION_KEY.format(sid), ttl)
+    try:
+        store().expire(SESSION_KEY.format(sid), ttl)
+    except UPSTREAM as e:
+        log.warning("세션 TTL 연장 실패: %s", type(e).__name__)

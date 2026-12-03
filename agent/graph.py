@@ -80,23 +80,28 @@ RETURN j.id AS code, j.name AS name, properties(r) AS props,
 PERSON_PRE_HIRE = """MATCH (p:Person {id: $id})-[r:PRE_HIRE_SERVED]->(c:Client)
 RETURN c.id AS client_code, coalesce(c.official_name, c.name) AS client_name, properties(r) AS props"""
 
-# '이중화', '이분법', '이분 탐색' 등 기술 용어 오탐을 막기 위해 경계·후행어를 확인한다
+# '이중화', '이분법', '이분 탐색', '상위 사람' 등 오탐을 막기 위해 앞 공백·후행어를 확인한다
 RESULT_SCOPE_RE = re.compile(
-    r"(?:(?<!\S)이\s*중(?!화)|이들\s*중|결과\s*중|결과에서|(?<!\S)그\s*중|"
+    r"(?<!\S)(?:이\s*중(?!화)|이들\s*중|결과\s*중|결과에서|그\s*중|"
     r"이\s*사람|이\s*인원|이\s*분들|이\s*분\s*(?:중|만|은|이)|해당\s*인원|위\s*사람|"
     r"현재\s*결과|위\s*결과|목록\s*중|여기\s*중|여기에서|여기서)"
 )
 
+EXCLUSION = r"(?:말고|대신|빼고|제외하고)"
+
 # 현재 결과 인물 집합 자체를 제외하고 전체에서 다시 찾는 표현
-OTHER_PEOPLE_RE = re.compile(r"(?:이|위|해당)\s*(?:사람(?:들)?|인원|분(?:들)?)\s*(?:말고|대신)")
+OTHER_PEOPLE_RE = re.compile(rf"(?<!\S)(?:이|위|해당)\s*(?:사람들?|인원|분들?)(?:을|를)?\s*{EXCLUSION}")
+
+# 전체 범위 표현. 바로 뒤에 부정이 오면("회사 전체 말고 이 중") 전체 범위로 보지 않는다
+WHOLE_SCOPE_RE = re.compile(
+    rf"(?:회사\s*전체(?:에서)?|전체\s*(?:에서|중(?:에서)?))(?P<negated>\s*(?:을|를)?\s*{EXCLUSION})?"
+)
 
 GLOBAL_SCOPE_CUES = (
-    "전체에서",
-    "전체 중",
-    "전체중",
-    "회사 전체",
     "결과 말고",
     "결과 대신",
+    "결과 빼고",
+    "결과 제외하고",
 )
 
 NO_PEOPLE_NOTE = "그래프에서 인물을 찾을 수 있는 질문으로 다시 물어봐 주세요."
@@ -186,7 +191,9 @@ def has_other_people_cue(question):
 
 def has_global_cue(question):
     text = question or ""
-    return any(cue in text for cue in GLOBAL_SCOPE_CUES)
+    return any(not m["negated"] for m in WHOLE_SCOPE_RE.finditer(text)) or any(
+        cue in text for cue in GLOBAL_SCOPE_CUES
+    )
 
 
 def decide_scope(question, mode):
@@ -347,16 +354,7 @@ def query_graph(
             notes.append("조건에 맞는 인원은 0명이에요.")
         return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
 
-    # Text2Cypher는 후보 제한이 ORDER BY·LIMIT보다 먼저 적용된다고 보장할 수 없어 제한이 필요한 질의는 안내로 끝낸다
-    if result.get("fallback") and (scope == "result" or excluded_set):
-        return {
-            "scope": scope,
-            "notes": [*notes, SCOPED_FALLBACK_NOTE],
-            "items": [],
-            "evidence": {"nodes": [], "edges": []},
-        }
-
-    # 일반 조건 블록은 조회 전에 사람 블록으로 좁혀 top_n·excluded가 순위 계산 전에 적용되게 한다
+    # 조회 전에 사람 블록으로 좁혀 top_n·fallback·excluded가 순위 계산 전에 적용되게 한다
     if scope == "result":
         query_for_search = narrowed(result, result_set)
     elif excluded_set:
@@ -372,11 +370,20 @@ def query_graph(
             if found.get("message"):
                 notes.append(found["message"])
             return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
+        found_rows = found.get("rows") or []
+        total = found.get("total", len(found_rows))
+        if (scope == "result" or excluded_set) and (total is None or total > len(found_rows)):
+            return {
+                "scope": scope,
+                "notes": [*notes, SCOPED_FALLBACK_NOTE],
+                "items": [],
+                "evidence": {"nodes": [], "edges": []},
+            }
         shape = found.get("shape") or {}
         if shape.get("type") != "table" or shape.get("kind") != "person":
             notes.append(NO_PEOPLE_NOTE)
             return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
-        people = extract_people(found.get("rows") or [])
+        people = extract_people(found_rows)
     else:
         shape_type = (result.get("answer_shape") or {}).get("type")
         if is_count:
@@ -397,6 +404,8 @@ def query_graph(
     ]
     if is_count:
         notes.append(f"조건에 맞는 인원은 {len(filtered)}명이에요.")
+    if len(filtered) > SHOW_ROWS:
+        notes.append(f"{len(filtered)}명 중 {SHOW_ROWS}명만 보여 드려요.")
 
     shown = filtered[:SHOW_ROWS]
     matched_ids = [pid for pid, _ in shown]
@@ -406,7 +415,11 @@ def query_graph(
     elif result.get("fallback"):
         ev, more = fallback_evidence(matched_ids, today, run=run), []
     else:
-        ev, more = build_evidence(query_for_evidence, matched_ids, today)
+        ev, more = (
+            build_evidence(query_for_evidence, matched_ids, today, excluded=excluded_set)
+            if excluded_set
+            else build_evidence(query_for_evidence, matched_ids, today)
+        )
     notes.extend(more)
 
     ev = strip_excluded(ev, excluded_set)
@@ -414,6 +427,17 @@ def query_graph(
     nodes_by_id = {n["id"]: n for n in ev["nodes"]}
     edges_by_id = {e["id"]: e for e in ev["edges"]}
     paths = ev.get("paths") or {}
+
+    if result.get("fallback"):
+        shown = [
+            (pid, nodes_by_id[pid]["name"])
+            for pid, _ in shown
+            if pid in nodes_by_id and isinstance(nodes_by_id[pid].get("name"), str)
+        ]
+        valid_ids = {pid for pid, _ in shown}
+        ev = {**ev, "nodes": [n for n in ev["nodes"] if n["id"] in valid_ids]}
+        if not shown:
+            notes.append(SCOPED_FALLBACK_NOTE)
 
     items = [
         {

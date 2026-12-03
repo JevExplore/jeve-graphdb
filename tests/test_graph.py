@@ -1,20 +1,29 @@
 """그래프 조회 API 3종 단위 테스트 (#107, #77)."""
+import asyncio
 import json
 import os
 import time
 
 import pytest
+from fastapi import BackgroundTasks
 from fastapi.responses import JSONResponse
 from neo4j.exceptions import ClientError, ServiceUnavailable
 from neo4j.time import Date
 from pydantic import ValidationError
 
 from agent import graph, result as result_mod, server
+from cypher_conversion import evidence as evidence_mod
 from tests.test_agent import FakeRedis, SKT, TTL, output
 
 
 def call_result(got):
     return (got.status_code, json.loads(got.body)) if isinstance(got, JSONResponse) else (200, got)
+
+
+def post_graph(body, token=None):
+    bg = BackgroundTasks()
+    status, got = call_result(server.post_graph_query(body, bg, x_internal_token=token))
+    return status, got, bg
 
 
 @pytest.fixture
@@ -105,7 +114,6 @@ def test_neighbors_sort_truncate_and_undirected():
     assert (worked["id"], worked["source"], worked["target"]) == ("V0001-WORKED_WITH-V0067", "V0001", "V0067")
     joined = next(e for e in got["edges"] if e["type"] == "PARTICIPATED_IN")
     assert joined["attrs"]["co_participant_count"] == 3
-    # 이웃 탐색·선 조회 쿼리 모두 7종 관계 제한 + Neo4j 정렬·절단 포함
     neighbor_cypher, neighbor_params = next((c, p) for c, p in seen if "RETURN size(ids) AS total" in c)
     rel_cypher, _ = next((c, p) for c, p in seen if "elementId(r) AS element_id" in c)
     assert f"[:{graph.EDGE_PATTERN}]" in neighbor_cypher
@@ -189,7 +197,7 @@ def seed_session(redis, sid="s-1", user="u1", q="SKT 프로젝트 한 사람"):
     )
 
 
-def test_graph_query_result_scope_and_session_touched_not_overwritten(env, monkeypatch):
+def test_graph_query_result_scope_and_background_touch(env, monkeypatch):
     redis = env
     seed_session(redis, "s-1", "u1")
     redis.ttl[server.SESSION_KEY.format("s-1")] = 60
@@ -211,6 +219,7 @@ def test_graph_query_result_scope_and_session_touched_not_overwritten(env, monke
         }
 
     captured = []
+    seen_excluded = []
 
     def fake_run(result, today):
         captured.append(result)
@@ -220,19 +229,23 @@ def test_graph_query_result_scope_and_session_touched_not_overwritten(env, monke
             {"person_id": "V0999", "person_name": "결과밖인물"},
         ]
 
+    def fake_related(result, ids, today, excluded=()):
+        seen_excluded.append(set(excluded))
+        return ({
+            "nodes": [
+                {"id": "V0071", "kind": "person", "name": "이성진", "attrs": {}},
+                {"id": "S0120", "kind": "skill", "name": "React", "attrs": {}},
+            ],
+            "edges": [
+                {"id": "V0071-HAS_SKILL-S0120", "type": "HAS_SKILL", "source": "V0071", "target": "S0120", "attrs": {}},
+            ],
+            "paths": {"V0071": ["V0071-HAS_SKILL-S0120"]},
+            "truncated": False,
+        }, [])
+
     monkeypatch.setattr(server.pipeline, "ask", fake_ask)
     monkeypatch.setattr(server, "run", fake_run)
-    monkeypatch.setattr(server, "related", lambda result, ids, today: ({
-        "nodes": [
-            {"id": "V0071", "kind": "person", "name": "이성진", "attrs": {}},
-            {"id": "S0120", "kind": "skill", "name": "React", "attrs": {}},
-        ],
-        "edges": [
-            {"id": "V0071-HAS_SKILL-S0120", "type": "HAS_SKILL", "source": "V0071", "target": "S0120", "attrs": {}},
-        ],
-        "paths": {"V0071": ["V0071-HAS_SKILL-S0120"]},
-        "truncated": False,
-    }, []))
+    monkeypatch.setattr(server, "related", fake_related)
 
     body = server.GraphQuery(
         session_id="s-1",
@@ -241,7 +254,7 @@ def test_graph_query_result_scope_and_session_touched_not_overwritten(env, monke
         excluded=["V0090"],
         user_id="u1",
     )
-    status, got = call_result(server.post_graph_query(body, x_internal_token=None))
+    status, got, bg = post_graph(body)
     assert status == 200
     assert got["scope"] == "result"
     assert got["notes"] == []
@@ -252,20 +265,22 @@ def test_graph_query_result_scope_and_session_touched_not_overwritten(env, monke
         "edge_ids": ["V0071-HAS_SKILL-S0120"],
     }]
     assert [n["id"] for n in got["evidence"]["nodes"]] == ["V0071", "S0120"]
-    # 조회 전 person 블록으로 result_people - excluded가 주입됨
     assert captured[0]["blocks"][-1] == {
         "type": "person",
         "negate": False,
         "person": {"status": "confirmed", "codes": ["V0067", "V0071"]},
     }
-    # 원래 세션 내용 유지, EXPIRE로 TTL 연장, 새 임시 세션 미저장
+    assert seen_excluded == [{"V0090"}]
+    # BackgroundTasks 실행 전에는 아직 TTL 60, 실행 후 EXPIRE로 TTL 갱신
+    assert redis.ttl[server.SESSION_KEY.format("s-1")] == 60
+    asyncio.run(bg())
     assert set(redis.data) == {server.SESSION_KEY.format("s-1")}
     assert redis.session("s-1")["question"] == "SKT 프로젝트 한 사람"
     assert redis.ttl[server.SESSION_KEY.format("s-1")] == TTL
 
 
-def test_graph_query_touch_does_not_resurrect_expired_session(env, monkeypatch):
-    """요청 실행 중 만료·삭제된 세션은 EXPIRE만 호출하므로 되살아나지 않는다."""
+def test_graph_query_touch_does_not_resurrect_or_fail_on_redis_error(env, monkeypatch):
+    """요청 실행 중 만료·삭제된 세션은 되살아나지 않고, touch 실패는 응답을 깨지 않는다."""
     redis = env
     seed_session(redis, "s-1", "u1")
 
@@ -275,13 +290,85 @@ def test_graph_query_touch_does_not_resurrect_expired_session(env, monkeypatch):
 
     monkeypatch.setattr(server.pipeline, "ask", expire_mid_flight)
     body = server.GraphQuery(session_id="s-1", question="이 중 React", user_id="u1")
-    status, _ = call_result(server.post_graph_query(body, x_internal_token=None))
+    status, _, bg = post_graph(body)
     assert status == 200
+    asyncio.run(bg())
     assert server.SESSION_KEY.format("s-1") not in redis.data
+
+    # touch 중 Redis 오류가 나도 예외를 삼키고 로그만 남김
+    monkeypatch.setattr(redis, "expire", lambda *a: (_ for _ in ()).throw(server.redis.ConnectionError("down")))
+    server.touch("s-1")
+
+
+def test_evidence_graph_drops_excluded_before_cut(monkeypatch):
+    """제외 인물은 500노드 cut() 전에 빠져 정상 노드 자리를 차지하지 않는다."""
+    class FakeRel:
+        def __init__(self, src, dst, eid):
+            self.type = "WORKED_WITH"
+            self.start_node = {"id": src}
+            self.end_node = {"id": dst}
+            self.element_id = eid
+
+        def __iter__(self):
+            return iter(())
+
+    class FakePath:
+        def __init__(self, src, dst, eid):
+            self.start_node = {"id": src}
+            self.relationships = [FakeRel(src, dst, eid)]
+
+    # V0001(결과 1명) + V9999(제외 1명) + 정상 동료 499명 = 제외 빼면 정확히 500노드 (잘림 없음)
+    records = [{"paths": [FakePath("V0001", "V9999", "e-excl")]}] + [
+        {"paths": [FakePath("V0001", f"V{i:04d}", f"e-{i}")]} for i in range(2, 501)
+    ]
+
+    class FakeTx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def run(self, cypher, params):
+            return records
+
+    class FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def begin_transaction(self, timeout=None):
+            return FakeTx()
+
+    class FakeDriver:
+        def session(self, default_access_mode=None):
+            return FakeSession()
+
+    captured = {}
+
+    def fake_subgraph(rels, kept, today, run=None):
+        captured["kept"] = kept
+        return {
+            "nodes": [{"id": nid, "kind": "person", "name": nid, "attrs": {}} for nid in kept],
+            "edges": [{"id": evidence_mod.edge_id(r), "type": "WORKED_WITH",
+                       "source": min(r.start_node["id"], r.end_node["id"]),
+                       "target": max(r.start_node["id"], r.end_node["id"]), "attrs": {}} for r in rels],
+        }
+
+    monkeypatch.setattr(evidence_mod, "driver", lambda: FakeDriver())
+    monkeypatch.setattr(evidence_mod, "evidence_queries", lambda q, ids, today: (["MATCH ()"], {}))
+    monkeypatch.setattr(evidence_mod, "subgraph", fake_subgraph)
+
+    got = evidence_mod.graph({"answer_shape": {"type": "find"}, "blocks": []}, ["V0001"], "2026-12-01", excluded={"V9999"})
+    assert got["truncated"] is False
+    assert len(captured["kept"]) == 500
+    assert "V9999" not in captured["kept"]
 
 
 def test_graph_query_narrows_before_top_n_and_other_people_excludes_result():
-    """top_n은 조회 전 person 블록으로 좁히고, '이 사람들 말고'는 기존 결과 인물을 제외 조건에 넣는다."""
+    """top_n은 조회 전 person 블록으로 좁히고, '이 사람들 빼고/말고'는 기존 결과 인물을 제외 조건에 넣는다."""
     prior = {"question": "Java 경험자", "decomposed": output(SKT)}
     seen_queries = []
 
@@ -308,7 +395,7 @@ def test_graph_query_narrows_before_top_n_and_other_people_excludes_result():
         today="2026-12-01",
         ask=fake_ask_top_n,
         run_query=fake_run,
-        build_evidence=lambda q, ids, today: ({
+        build_evidence=lambda q, ids, today, excluded=(): ({
             "nodes": [{"id": pid, "kind": "person", "name": f"이름{pid}", "attrs": {}} for pid in ids],
             "edges": [], "paths": {pid: [] for pid in ids}, "truncated": False,
         }, []),
@@ -319,10 +406,10 @@ def test_graph_query_narrows_before_top_n_and_other_people_excludes_result():
         "type": "person", "negate": False, "person": {"status": "confirmed", "codes": ["V0010", "V0011", "V0012"]},
     }
 
-    # '이 사람들 말고 다른 사람' → scope='all' + 기존 result_people을 negate=True 제외 조건에 포함
+    # '이 사람들 빼고 React 경험자' → scope='all' + 기존 result_people을 negate=True 제외 조건에 포함
     seen_other = []
     other_got = graph.query_graph(
-        "s-1", "이 사람들 말고 다른 사람", prior,
+        "s-1", "이 사람들 빼고 React 경험자", prior,
         result_people=["V0010", "V0011"], excluded=["V0090"],
         today="2026-12-01",
         ask=lambda *_: {
@@ -333,7 +420,7 @@ def test_graph_query_narrows_before_top_n_and_other_people_excludes_result():
             {"person_id": "V0010", "person_name": "기존인물"},
             {"person_id": "V0200", "person_name": "새인물"},
         ],
-        build_evidence=lambda q, ids, today: ({
+        build_evidence=lambda q, ids, today, excluded=(): ({
             "nodes": [{"id": pid, "kind": "person", "name": "새인물", "attrs": {}} for pid in ids],
             "edges": [], "paths": {pid: [] for pid in ids}, "truncated": False,
         }, []),
@@ -346,38 +433,89 @@ def test_graph_query_narrows_before_top_n_and_other_people_excludes_result():
     assert other_got["items"][0]["in_result"] is False
 
 
-def test_graph_query_fallback_guards_and_shape_check():
-    """fallback은 후보 제한이 필요하면 안내로 끝내고, 전체 실행 시 person table만 인물 항목으로 변환한다."""
+def test_graph_query_over_show_rows_adds_truncation_note():
+    """결과 인원이 SHOW_ROWS(100명)를 넘으면 몇 명 중 100명만 보여 주는지 notes에 남긴다."""
+    prior = {"question": "PL 해 본 사람", "decomposed": output(SKT)}
+    got = graph.query_graph(
+        "s-1", "PL 해 본 사람", prior,
+        result_people=[], excluded=[],
+        today="2026-12-01",
+        ask=lambda *_: {
+            "status": "ready", "session": "tmp", "notes": [],
+            "result": {"mode": "new", "blocks": [{"type": "participation"}], "answer_shape": {"type": "find"}, "fallback": None},
+        },
+        run_query=lambda *_: [{"person_id": f"V{i:04d}", "person_name": f"이름{i}"} for i in range(1, 124)],
+        build_evidence=lambda q, ids, today: ({
+            "nodes": [{"id": pid, "kind": "person", "name": pid, "attrs": {}} for pid in ids],
+            "edges": [], "paths": {pid: [] for pid in ids}, "truncated": False,
+        }, []),
+    )
+    assert len(got["items"]) == 100
+    assert "123명 중 100명만 보여 드려요." in got["notes"]
+
+
+def test_graph_query_fallback_narrowed_truncation_shape_and_name_validation():
+    """fallback은 narrowed로 실행하되 100건 절단·빈 결과면 안내, 표 모양과 Neo4j 실존 인물/문자열 이름을 검증한다."""
     prior = {"question": "Java 경험자", "decomposed": output(SKT)}
-    called = []
 
-    def fail_if_called(*_):
-        called.append(True)
-        return {"status": "ok", "shape": {"type": "table", "kind": "person"}, "rows": []}
+    # 1. scope='result' fallback이 절단 없이 결과 인물을 반환하면 정상 응답 + Neo4j 노드 이름으로 안전하게 label 생성
+    seen_fb = []
+    ok_fb = graph.query_graph(
+        "s-1", "이 중 최근에 투입된 사람 1명", prior,
+        result_people=["V0010", "V0011"], excluded=[],
+        today="2026-12-01",
+        ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
+                        "result": {"mode": "continue", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}},
+        fallback_answer=lambda q, today: seen_fb.append(q) or {
+            "status": "ok",
+            "shape": {"type": "table", "kind": "person"},
+            "rows": [
+                {"person_id": "V0010", "person_name": {"unexpected": "obj"}},  # 객체 이름 → Neo4j 노드 이름으로 대체
+                {"person_id": "V0011", "person_name": "없는사람"},               # Neo4j 미존재 → 제외
+            ],
+            "total": 2,
+        },
+        run=lambda c, p: [{"id": "V0010", "name": "김민수", "start": None, "hire": None,
+                           "project_count": 1, "colleague_count": 0, "top_skills": []}],
+    )
+    assert seen_fb[0]["blocks"][-1] == {
+        "type": "person", "negate": False, "person": {"status": "confirmed", "codes": ["V0010", "V0011"]},
+    }
+    assert ok_fb["items"] == [{"person_id": "V0010", "label": "김민수", "in_result": True, "edge_ids": []}]
+    assert [n["id"] for n in ok_fb["evidence"]["nodes"]] == ["V0010"]
 
-    # scope='result' fallback → 안내 반환, Text2Cypher 미호출
-    scoped_fb = graph.query_graph(
-        "s-1", "이 중 가장 최근 투입된 사람", prior,
+    # 2. scope='result' fallback이 100건에서 잘림(total > len(rows) 또는 total is None) → 안내 반환
+    for truncated_total in (120, None):
+        cut_fb = graph.query_graph(
+            "s-1", "이 중 PM 하다가 PL 한 사람", prior,
+            result_people=["V0010"], excluded=[],
+            ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
+                            "result": {"mode": "continue", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}},
+            fallback_answer=lambda *_: {
+                "status": "ok",
+                "shape": {"type": "table", "kind": "person"},
+                "rows": [{"person_id": "V0010", "person_name": "김민수"}],
+                "total": truncated_total,
+            },
+        )
+        assert cut_fb["items"] == [] and cut_fb["notes"] == [graph.SCOPED_FALLBACK_NOTE]
+
+    # 3. fallback이 범위 밖 사람만 돌려줘 filtered가 비면 안내 반환
+    miss_fb = graph.query_graph(
+        "s-1", "이 중 최근 투입자 1명", prior,
         result_people=["V0010"], excluded=[],
         ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
                         "result": {"mode": "continue", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}},
-        fallback_answer=fail_if_called,
+        fallback_answer=lambda *_: {
+            "status": "ok",
+            "shape": {"type": "table", "kind": "person"},
+            "rows": [{"person_id": "V0999", "person_name": "결과밖"}],
+            "total": 1,
+        },
     )
-    assert scoped_fb["items"] == [] and scoped_fb["notes"] == [graph.SCOPED_FALLBACK_NOTE]
-    assert called == []
+    assert miss_fb["items"] == [] and miss_fb["notes"] == [graph.SCOPED_FALLBACK_NOTE]
 
-    # scope='all' + excluded fallback → 안내 반환, Text2Cypher 미호출
-    excl_fb = graph.query_graph(
-        "s-1", "가장 최근 투입된 사람", prior,
-        result_people=["V0010"], excluded=["V0090"],
-        ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
-                        "result": {"mode": "new", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}},
-        fallback_answer=fail_if_called,
-    )
-    assert excl_fb["items"] == [] and excl_fb["notes"] == [graph.SCOPED_FALLBACK_NOTE]
-    assert called == []
-
-    # scope='all' + excluded 없음 + project 표에 부가 person_id 열이 있어도 인물 결과로 바꾸지 않음
+    # 4. project 표에 부가 person_id 열이 있어도 인물 결과로 바꾸지 않음
     proj_table = graph.query_graph(
         "s-1", "최근 프로젝트 목록", prior,
         result_people=["V0010"], excluded=[],
@@ -387,25 +525,10 @@ def test_graph_query_fallback_guards_and_shape_check():
             "status": "ok",
             "shape": {"type": "table", "kind": "project"},
             "rows": [{"project_id": "P0001", "project_name": "사업1", "person_id": "V0010", "person_name": "김민수"}],
+            "total": 1,
         },
     )
     assert proj_table["items"] == [] and proj_table["notes"] == [graph.NO_PEOPLE_NOTE]
-
-    # scope='all' + excluded 없음 + person table은 정상 반환
-    person_table = graph.query_graph(
-        "s-1", "가장 최근 투입된 사람", prior,
-        result_people=["V0010"], excluded=[],
-        ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
-                        "result": {"mode": "new", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}},
-        fallback_answer=lambda *_: {
-            "status": "ok",
-            "shape": {"type": "table", "kind": "person"},
-            "rows": [{"person_id": "V0010", "person_name": "김민수"}],
-        },
-        run=lambda c, p: [{"id": "V0010", "name": "김민수", "start": None, "hire": None,
-                           "project_count": 1, "colleague_count": 0, "top_skills": []}],
-    )
-    assert [i["person_id"] for i in person_table["items"]] == ["V0010"]
 
 
 def test_graph_query_all_scope_excludes_hidden_from_items_and_evidence():
@@ -419,8 +542,9 @@ def test_graph_query_all_scope_excludes_hidden_from_items_and_evidence():
             "result": {"mode": "new", "blocks": [{"type": "worked_with"}], "answer_shape": {"type": "find"}, "fallback": None},
         }
 
-    def fake_ev(result, ids, today):
+    def fake_ev(result, ids, today, excluded=()):
         assert ids == ["V0071", "V0200"]
+        assert set(excluded) == {"V0090"}
         return ({
             "nodes": [
                 {"id": "V0071", "kind": "person", "name": "이성진", "attrs": {}},
@@ -469,7 +593,7 @@ def test_graph_query_evidence_timeout_falls_back_to_person_nodes(monkeypatch):
     """근거 그래프가 시간 초과되면 502 대신 사람 노드와 TIMED_OUT 안내를 돌려준다."""
     prior = {"question": "SKT 프로젝트 한 사람", "decomposed": output(SKT)}
 
-    def slow_graph(*_):
+    def slow_graph(*_, **__):
         err = ClientError("timeout")
         err._neo4j_code = "Neo.ClientError.Transaction.TransactionTimedOut"
         raise err
@@ -501,7 +625,6 @@ def test_graph_query_end_count_and_fallback_empty():
     )
     assert end_got == {"scope": "result", "notes": ["목록에 없어요."], "items": [], "evidence": {"nodes": [], "edges": []}}
 
-    # count 질문도 인물 목록과 근거를 반환하고 인원 수 note 추가
     count_got = graph.query_graph(
         "s-1", "이 중 React 써 본 사람 몇 명", prior, result_people=["V0071", "V0072"],
         ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
@@ -513,7 +636,6 @@ def test_graph_query_end_count_and_fallback_empty():
     assert [i["person_id"] for i in count_got["items"]] == ["V0071"]
     assert any("1명" in n for n in count_got["notes"])
 
-    # fallback empty → notes에 안내, 빈 결과
     fb_empty = graph.query_graph(
         "s-1", "가장 최근 투입자", prior, result_people=["V0071"],
         ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
@@ -522,12 +644,11 @@ def test_graph_query_end_count_and_fallback_empty():
     )
     assert fb_empty["items"] == [] and fb_empty["notes"] == ["결과가 없어요."]
 
-    # fallback value → 안내 note 추가
     fb_value = graph.query_graph(
         "s-1", "평균 경력", prior, result_people=["V0071"],
         ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
                         "result": {"mode": "new", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "AGG"}}},
-        fallback_answer=lambda *_: {"status": "ok", "shape": {"type": "value"}, "rows": [{"value": 5.2}]},
+        fallback_answer=lambda *_: {"status": "ok", "shape": {"type": "value"}, "rows": [{"value": 5.2}], "total": 1},
     )
     assert fb_value["items"] == [] and fb_value["notes"] == [graph.NO_PEOPLE_NOTE]
 
@@ -536,16 +657,18 @@ def test_graph_query_session_not_found_deadline_and_validation(env, monkeypatch)
     redis = env
     seed_session(redis, "s-1", "u1")
 
-    # 없는 세션 / 다른 사용자 세션 / 옛 세션(question 없음)
     for sid, uid in [("없는-세션", "u1"), ("s-1", "u2")]:
         body = server.GraphQuery(session_id=sid, question="이 중 React", user_id=uid)
-        assert call_result(server.post_graph_query(body, x_internal_token=None)) == (404, {"error": "SESSION_NOT_FOUND"})
+        status, got, bg = post_graph(body)
+        assert (status, got) == (404, {"error": "SESSION_NOT_FOUND"})
+        assert bg.tasks == []
 
     redis.set(server.SESSION_KEY.format("legacy"), json.dumps({"decomposed": output(SKT), "user_id": "u1"}), TTL)
     legacy_body = server.GraphQuery(session_id="legacy", question="이 중 React", user_id="u1")
-    assert call_result(server.post_graph_query(legacy_body, x_internal_token=None)) == (404, {"error": "SESSION_NOT_FOUND"})
+    status, got, bg = post_graph(legacy_body)
+    assert (status, got) == (404, {"error": "SESSION_NOT_FOUND"})
+    assert bg.tasks == []
 
-    # 입력 상한 및 인물 코드 형식 검증 (빈 문자열·비인물 코드 422 차단)
     with pytest.raises(ValidationError):
         server.GraphQuery(session_id="s-1", question="a" * 501, user_id="u1")
     with pytest.raises(ValidationError):
@@ -556,15 +679,14 @@ def test_graph_query_session_not_found_deadline_and_validation(env, monkeypatch)
         with pytest.raises(ValidationError):
             server.GraphQuery(session_id="s-1", question="q", excluded=bad_list, user_id="u1")
 
-    # 제한 시간 초과 시 502, 작업 스레드 종료 후에도 touch 미호출
-    touched = []
-    monkeypatch.setattr(server, "touch", lambda sid: touched.append(sid))
+    # 제한 시간 초과 시 502, BackgroundTasks에 touch 미등록
     monkeypatch.setattr(server, "DEADLINE_SECONDS", 0.05)
     monkeypatch.setattr(server.pipeline, "ask", lambda *a: time.sleep(0.25) or {"status": "end", "message": "x"})
     body = server.GraphQuery(session_id="s-1", question="이 중 React", user_id="u1")
-    assert call_result(server.post_graph_query(body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+    status, got, bg = post_graph(body)
+    assert (status, got) == (502, {"error": "UPSTREAM_FAILED"})
+    assert bg.tasks == []
     time.sleep(0.3)
-    assert touched == []
 
 
 def test_decide_scope_rules():
@@ -573,16 +695,20 @@ def test_decide_scope_rules():
     assert graph.decide_scope("이들 중 AWS 경험자", "new") == "result"
     assert graph.decide_scope("결과에서 PM만", "new") == "result"
     assert graph.decide_scope("React도 해 본 사람", "continue") == "result"
-    # 기술·역할 조건만 바꾸는 이어 묻기는 결과 안 유지
+    # 기술·역할 조건만 바꾸는 이어 묻기 및 전체 범위 부정은 result 유지
     assert graph.decide_scope("React 말고 Vue 써 본 사람", "continue") == "result"
     assert graph.decide_scope("이 중 PM을 한 사람 말고 PL을 한 사람", "continue") == "result"
-    # '이중화'·'이분법'·'이분 탐색' 등 기술 용어 오탐 방지
+    assert graph.decide_scope("회사 전체 말고 이 중 React 경험자", "new") == "result"
+    # 오탐 방지 ('이중화', '이분법', '이분 탐색', '상위 사람')
     assert graph.decide_scope("DB 이중화 경험 있는 사람", "new") == "all"
     assert graph.decide_scope("이중화 경험자", "new") == "all"
     assert graph.decide_scope("이분 탐색 알고리즘 경험자", "new") == "all"
     assert graph.decide_scope("이분법 사고", "new") == "all"
-    # 범위를 전체로 넓히는 표현은 all
+    assert graph.decide_scope("상위 사람 10명", "new") == "all"
+    # 인물 집합 제외 표현('말고', '대신', '빼고', '제외하고') 및 전체 범위는 all
     assert graph.decide_scope("이 사람들 말고 다른 사람", "continue") == "all"
+    assert graph.decide_scope("이 사람들 빼고 React 경험자", "continue") == "all"
+    assert graph.decide_scope("이 인원을 제외하고 Java 경험자", "new") == "all"
     assert graph.decide_scope("전체에서 React 써 본 사람", "continue") == "all"
     assert graph.decide_scope("SOFA를 함께 한 사람", "new") == "all"
 
@@ -610,7 +736,6 @@ def fake_person_run(exists=True, skills=(), in_house=(), pre_hire=(), names=None
 
 def test_person_projects_full_history_program_and_pre_hire():
     """진행 중 → 종료일 최근 순 → 기간 없음 순 정렬, 중복 고객사 제거, 사업 필터, 입사 전 code=None·in_house=False."""
-    # 단독 프로젝트 사업은 agent/result.py와 같게 단계 생략 조건 포함
     assert "COUNT { (:Project)-[:IN_PROGRAM]->(g) } > 1" in graph.PERSON_IN_HOUSE
 
     run = fake_person_run(
@@ -624,7 +749,6 @@ def test_person_projects_full_history_program_and_pre_hire():
                 "program": [{"id": "B0012", "order": 1}],
                 "client": [{"code": "C0002", "name": "SK하이닉스"}],
             },
-            # 같은 프로젝트 P0768의 두 번째 참여 줄 → 합쳐짐
             {
                 "code": "P0768", "name": "KEPLA 1차",
                 "props": {"start": Date(2023, 1, 1), "end": Date(2023, 3, 31),
@@ -634,7 +758,7 @@ def test_person_projects_full_history_program_and_pre_hire():
             },
             {
                 "code": "P0900", "name": "KEPLA 2차",
-                "props": {"start": Date(2025, 6, 1), "end": None,  # 진행 중 → 맨 앞
+                "props": {"start": Date(2025, 6, 1), "end": None,
                           "role_ids": ["R0001"], "tech_ids": ["S0001"]},
                 "program": [{"id": "B0012", "order": 2}],
                 "client": [{"code": "C0002", "name": "SK하이닉스"}],
@@ -642,12 +766,11 @@ def test_person_projects_full_history_program_and_pre_hire():
             {
                 "code": "P1007", "name": "기간 미상 프로젝트",
                 "props": {"role_ids": ["R0003"], "tech_ids": []},
-                "program": [{"id": "B0099", "order": None}],  # 단독 프로젝트 사업 → phase None
+                "program": [{"id": "B0099", "order": None}],
                 "client": [{"code": "C0001", "name": "SK텔레콤"}],
             },
         ],
         pre_hire=[
-            # 같은 고객사 C0045에 입사 전 이력 2건 → 둘 다 code=None, in_house=False로 구분되며 충돌 없음
             {
                 "client_code": "C0045", "client_name": "삼성전자",
                 "props": {"start": Date(2019, 1, 1), "end": Date(2020, 12, 31),
@@ -666,7 +789,6 @@ def test_person_projects_full_history_program_and_pre_hire():
     assert got["person_id"] == "V0067"
     assert got["reason"] is None
     assert got["skills"] == ["프로젝트 계획 수립", "Java", "Oracle"]
-    # 최근 순: P0900(진행 중) → P0768(2023-03) → 삼성 입사전(2020-12) → 삼성 입사전(2018-06) → P1007(기간 없음)
     assert [(h["code"], h["in_house"]) for h in got["history"]] == [
         ("P0900", True),
         ("P0768", True),
@@ -698,7 +820,6 @@ def test_person_projects_full_history_program_and_pre_hire():
     for hr_field in ("employeeNo", "employee_no", "team", "job", "grade", "joined", "joinType", "certificates"):
         assert hr_field not in got
 
-    # program_code 생략 시 program_projects는 빈 배열
     no_prog = graph.person_projects("V0067", program_code=None, run=run)
     assert no_prog["program_projects"] == []
 
@@ -719,11 +840,9 @@ def test_person_projects_endpoint_session_and_errors(env, monkeypatch):
         },
     )
 
-    # session_id 없으면 REDIS_URL 없이도 성공
     monkeypatch.delenv("REDIS_URL")
     assert call_result(server.get_person_projects("V0067", user_id="u1"))[0] == 200
 
-    # session_id 있으면 소유권 확인 (공백·없는 세션·타인 세션 모두 404 SESSION_NOT_FOUND)
     monkeypatch.setenv("REDIS_URL", "redis://test")
     assert call_result(server.get_person_projects("V0067", user_id="u1", session_id="s-1"))[0] == 200
     assert call_result(server.get_person_projects("V0067", user_id="u2", session_id="s-1")) == (
@@ -736,12 +855,60 @@ def test_person_projects_endpoint_session_and_errors(env, monkeypatch):
         404, {"error": "SESSION_NOT_FOUND"},
     )
 
-    # 없는 인물 → 404 NOT_FOUND
     monkeypatch.setattr(graph, "person_projects", lambda *a, **kw: (_ for _ in ()).throw(graph.NotFound("V9999")))
     assert call_result(server.get_person_projects("V9999", user_id="u1")) == (404, {"error": "NOT_FOUND"})
 
-    # 토큰 불일치 → 401 UNAUTHORIZED
     monkeypatch.setenv("INTERNAL_API_TOKEN", "secret")
     assert call_result(server.get_person_projects("V0067", user_id="u1", x_internal_token="bad")) == (
         401, {"error": "UNAUTHORIZED"},
     )
+
+
+# ---------------------------------------------------------------- 4. Neo4j 실연결 정렬·절단 검증 (읽기 전용)
+
+def test_neighbors_live_neo4j_sort_and_limit():
+    """Neo4j 접속 가능 시 실제 그래프에서 이웃 정렬(기준월 내림차순·id 오름차순)과 limit 절단을 검증한다."""
+    from cypher_conversion.graph_format import ym
+    from cypher_conversion.run import run_cypher
+
+    try:
+        rows = run_cypher(
+            f"""MATCH (p:Person)-[:{graph.EDGE_PATTERN}]-(m)
+WHERE m.id IS NOT NULL AND m.id <> p.id
+  AND (m:Person OR m:Project OR m:Program OR m:Client OR m:Domain OR m:Skill)
+WITH p, count(DISTINCT m) AS deg
+WHERE deg >= 3
+RETURN p.id AS id, deg ORDER BY p.id LIMIT 1""",
+            {},
+        )
+    except Exception as e:
+        pytest.skip(f"Neo4j에 접속할 수 없어 건너뜀: {type(e).__name__}")
+    if not rows:
+        pytest.skip("이웃 3개 이상인 Person 노드가 없어 건너뜀")
+
+    pid = rows[0]["id"]
+    all_nb = graph.neighbors(pid, limit=200, today="2026-12-01")
+    cut_nb = graph.neighbors(pid, limit=2, today="2026-12-01")
+    assert cut_nb["total"] == all_nb["total"] >= 3
+    assert cut_nb["truncated"] is True
+    assert [n["id"] for n in cut_nb["nodes"]] == [n["id"] for n in all_nb["nodes"][:3]]
+
+    # 같은 기준월이면 id 오름차순, 기준월 없는 이웃은 뒤로 정렬되는지 확인
+    raw_rows = run_cypher(
+        f"""MATCH (n:Person {{id: $id}})-[:{graph.EDGE_PATTERN}]-(m)
+WHERE m.id IS NOT NULL AND m.id <> n.id
+  AND (m:Person OR m:Project OR m:Program OR m:Client OR m:Domain OR m:Skill)
+WITH DISTINCT m
+OPTIONAL MATCH (m)-[:PARTICIPATED_IN]->(pj:Project) WHERE m:Person AND pj.end IS NOT NULL
+WITH m, max(pj.end) AS person_end
+OPTIONAL MATCH (gj:Project)-[:IN_PROGRAM]->(m) WHERE m:Program AND gj.end IS NOT NULL
+WITH m, person_end, max(gj.end) AS program_end
+RETURN m.id AS id,
+  CASE WHEN m:Project THEN m.end WHEN m:Program THEN program_end WHEN m:Person THEN person_end ELSE null END AS ref_end""",
+        {"id": pid},
+    )
+    expected = sorted(
+        raw_rows,
+        key=lambda r: (1, 0, 0, r["id"]) if ym(r["ref_end"]) is None else (0, -int(ym(r["ref_end"])[:4]), -int(ym(r["ref_end"])[5:7]), r["id"]),
+    )
+    assert [n["id"] for n in cut_nb["nodes"][1:]] == [r["id"] for r in expected[:2]]

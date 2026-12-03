@@ -119,13 +119,15 @@ def cut(ids, rels, limit=MAX_NODES):
     return kept, [r for r in rels if raw(r)["source"] in keep and raw(r)["target"] in keep], len(order) > limit
 
 
-def graph(query, ids, today=None):
+def graph(query, ids, today=None, excluded=()):
     """답인 사람(ids)과 근거 경로 → {nodes, edges, paths, truncated}. 숫자로 답하는 질문이면 빈 그래프.
-    today는 기준일 (Meta.base_date). 기간 조건과 경력 연수에 같이 쓴다."""
+    today는 기준일 (Meta.base_date). 기간 조건과 경력 연수에 같이 쓴다.
+    excluded에 있는 노드는 500개 상한 자르기(cut) 전에 빼서 정상 노드 자리를 차지하지 않게 한다."""
     if query["answer_shape"]["type"] in NUMBER_SHAPES:
         return empty()
     today = today or date.today()  # 기간 조건과 경력 연수가 같은 날을 보게 한 번만 정한다
     ids = list(ids)[:SHOW_ROWS]
+    excluded_set = set(excluded)
     cyphers, params = evidence_queries(query, ids, today)
     rels, paths = [], {person: [] for person in ids}
     with driver().session(default_access_mode=READ_ACCESS) as session:
@@ -136,6 +138,8 @@ def graph(query, ids, today=None):
                     for path in record["paths"]:
                         rels += path.relationships
                         paths.setdefault(owner, []).extend(edge_id(r) for r in path.relationships)
+            if excluded_set:
+                rels = [r for r in rels if raw(r)["source"] not in excluded_set and raw(r)["target"] not in excluded_set]
             kept, rels, truncated = cut(ids, rels)
             got = subgraph(rels, kept, today, run=lambda c, p: tx.run(c, p).data())
     shown = {e["id"] for e in got["edges"]}
