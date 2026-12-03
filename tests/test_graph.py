@@ -203,7 +203,7 @@ def test_graph_query_result_scope_and_background_touch(env, monkeypatch):
     redis.ttl[server.SESSION_KEY.format("s-1")] = 60
 
     def fake_ask(q, prev, sessions, today):
-        assert prev == "s-1"
+        assert (prev, today) == ("s-1", "2026-12-01")
         sessions["scratch-new"] = {"question": q, "decomposed": output(SKT)}
         return {
             "status": "ready",
