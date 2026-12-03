@@ -573,6 +573,23 @@ def test_continue_dropped_name_is_not_missing(model):
     assert pipeline.ask("그중에 KT도", previous_id=first["session"])["status"] == "end"  # KT는 앞 질문에 없던 이름
 
 
+@pytest.mark.parametrize("question, block, dropped", [
+    ("SKT 프로젝트 한 사람", SKT, "SKT"),
+    ("SKT 프로젝트 한 사람", SKT, "SK텔레콤"),
+    ("김민수랑 일한 사람", {"type": "worked_with", "person": "김민수"}, "김민수"),
+])
+def test_continue_dropped_older_name_is_not_missing(model, question, block, dropped):
+    """두 질문 전에 나온 이름도 조건으로 이어 왔으면 일부러 뺀 이름이다."""
+    calls, outputs = model
+    kt = {"type": "participation", "client": {"match": "any", "texts": ["KT"]}}
+    outputs += [output(block), output(block, {"type": "participation", "role": {"match": "any", "texts": ["PM"]}}, mode="continue"),
+                output(kt, mode="continue")]
+    first = pipeline.ask(question)
+    second = pipeline.ask("그중 PM만", previous_id=first["session"])
+    assert pipeline.ask(f"{dropped} 말고 KT로 바꿔서", previous_id=second["session"])["status"] == "ready"
+    assert len(calls) == 3
+
+
 def test_continue_dropped_alias_is_not_missing(model):
     """앞 질문의 SKT를 SK텔레콤으로 바꿔 불러도 같은 고객사라 일부러 뺀 이름이다."""
     calls, outputs = model
