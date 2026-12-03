@@ -127,14 +127,15 @@ def interpret(question, previous, decided, lost):
 
 def resolve_projects(question, result, known, used):
     """블록과 names의 사업·프로젝트를 정한다. 블록은 고객사를 보고 정하므로, 같은 표현·범위의 블록이 하나뿐인 이름은
-    그 블록이 정한 값을 그대로 쓴다. 따로 정하면 블록은 사업 전체, names는 프로젝트 하나처럼 범위가 갈릴 수 있다."""
+    그 블록이 정한 값을 그대로 쓴다. 따로 정하면 블록은 사업 전체, names는 프로젝트 하나처럼 범위가 갈릴 수 있다.
+    질문에 그 표현이 두 번 이상 나오면 고객사가 다른 프로젝트일 수 있어("한빛 통합시스템", "새빛 통합시스템") 따로 정한다."""
     settled = defaultdict(list)
     for named, block in [*((False, b) for b in result["blocks"]), *((True, n) for n in result["names"])]:
         field, value = projects.target(block) if block["type"] == "participation" else (None, None)
         if not field:
             continue
         same = (field, value["text"], value.get("conditions"))
-        if named and len(settled[same]) == 1:
+        if named and len(settled[same]) == 1 and len(spans(question, value["text"])) == 1:
             to, after = settled[same][0]
             del block[field]
             block[to] = copy.deepcopy(after)

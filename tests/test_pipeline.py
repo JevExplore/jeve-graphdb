@@ -428,6 +428,15 @@ def test_fallback_name_reuses_block_project(model, judge):
     assert [n["codes"] for n in got["names"]] == [got["blocks"][0]["project"]["codes"]]
 
 
+def test_fallback_repeated_name_judged_apart(model, judge):
+    """질문에 같은 표현이 두 번 나오면 다른 프로젝트일 수 있어 블록 값을 빌려 쓰지 않고 따로 판정한다."""
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(KEPLA_22, fallback={"reason": "PATH"}, names=[{"field": "project", "text": "KEPLA", "conditions": "22년"}]))
+    answers += KEPLA_22_ANSWERS * 2
+    pipeline.ask("22년 KEPLA 팀원들이랑 일해 봤고 22년 KEPLA도 한 사람")
+    assert answers == []
+
+
 def test_fallback_name_not_found_ends(model):
     _, outputs = model
     outputs.append(output(fallback={"reason": "PATH"}, names=[{"field": "client", "text": "LG전자"}]))
