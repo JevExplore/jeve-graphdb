@@ -155,11 +155,12 @@ def unique(values):
 
 
 def spans(props):
-    """나눠 참여한 구간 (시작, 종료) 원래 날짜. 두 배열 길이가 다르면 짧은 쪽은 None으로 채운다.
-    구간 배열이 없거나 둘 다 비면 시작, 종료로 한 구간. 날짜가 아예 없으면 []."""
-    starts, ends = props.get("seg_starts") or [], props.get("seg_ends") or []
-    if starts or ends:
-        return list(zip_longest(starts, ends))
+    """나눠 참여한 구간 (시작, 종료) 원래 날짜. 두 배열 길이가 다르면 짧은 쪽은 None으로 채우고, 둘 다 빈 구간은 뺀다.
+    남은 구간이 없으면 시작, 종료로 한 구간. 날짜가 아예 없으면 []."""
+    segments = [(s, e) for s, e in zip_longest(props.get("seg_starts") or [], props.get("seg_ends") or [])
+                if s is not None or e is not None]
+    if segments:
+        return segments
     if props.get("start") is None and props.get("end") is None:
         return []
     return [(props.get("start"), props.get("end"))]

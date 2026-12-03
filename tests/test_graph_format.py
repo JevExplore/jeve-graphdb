@@ -149,6 +149,13 @@ def test_latest_pre_hire_row_does_not_depend_on_order():
         assert edges(rows, fake_run())[0]["attrs"]["domain"]["id"] == domain
 
 
+def test_empty_segment_is_skipped():
+    """시작, 종료가 다 빈 구간은 빼고, 남은 구간이 없으면 줄의 시작, 종료를 쓴다."""
+    attrs = edges([rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], seg_starts=[None], seg_ends=[None],
+                       start=date(2019, 3, 1), end=date(2019, 5, 31))], fake_run())[0]["attrs"]
+    assert attrs["periods"] == [{"start": "2019-03", "end": "2019-05"}]
+
+
 def test_latest_pre_hire_row_checks_row_end_too():
     """종료 배열이 비어도 줄 종료일(2024년)이 있으면 그 줄이 2023년에 끝난 줄보다 최근이다."""
     long_row = rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], domain_id="D0002", days=1,
