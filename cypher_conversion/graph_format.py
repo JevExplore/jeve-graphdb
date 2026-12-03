@@ -199,9 +199,15 @@ def last_date(row):
     return max(date_key(row.get("end")), max(segments, default=date.min))
 
 
+def latest_key(row):
+    """최근 줄을 고르는 순서. 마지막 날짜 → 가장 늦은 구간 시작일 → 도메인 코드. 들어온 순서와 상관없이 같은 줄이 골라진다."""
+    started = max((date_key(s) for s, _ in spans(row)), default=date.min)
+    return last_date(row), started, row.get("domain_id") or ""
+
+
 def pre_hire_attrs(rows, names):
     """도메인은 줄마다 다를 수 있어서 가장 최근 줄 것을 쓴다."""
-    latest = max(rows, key=last_date)
+    latest = max(rows, key=latest_key)
     code = latest.get("domain_id")
     return {**worked(rows, names), "domain": ref(code, names) if code else None}
 

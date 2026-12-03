@@ -138,6 +138,17 @@ def test_pre_hire_rows_without_dates():
     assert edges([dated, undated], fake_run())[0]["attrs"]["domain"] == {"id": "D0002", "name": "제조"}
 
 
+def test_latest_pre_hire_row_does_not_depend_on_order():
+    """종료일이 같으면 늦게 시작한 줄, 그것도 같으면 도메인 코드 순. 넣는 순서를 바꿔도 같은 도메인."""
+    def row(start, domain):
+        return rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], domain_id=domain, days=1,
+                   start=start, end=date(2020, 12, 31))
+    early, late = row(date(2018, 1, 1), "D0002"), row(date(2020, 1, 1), "D0001")
+    same_a, same_b = row(date(2020, 1, 1), "D0001"), row(date(2020, 1, 1), "D0002")
+    for rows, domain in [([early, late], "D0001"), ([late, early], "D0001"), ([same_a, same_b], "D0002"), ([same_b, same_a], "D0002")]:
+        assert edges(rows, fake_run())[0]["attrs"]["domain"]["id"] == domain
+
+
 def test_latest_pre_hire_row_checks_row_end_too():
     """종료 배열이 비어도 줄 종료일(2024년)이 있으면 그 줄이 2023년에 끝난 줄보다 최근이다."""
     long_row = rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], domain_id="D0002", days=1,
