@@ -305,6 +305,7 @@ VALUE_LIST = {"client", "domain", "role", "tech"}      # {"match", "values"}
 NUMBERS = {"min_count", "min_years", "max_years", "min_project_count", "max_project_count", "min_shared_projects"}
 CHOICES = {"min_proficiency": set(PROFICIENCY_RANK), "max_proficiency": set(PROFICIENCY_RANK), "basis": set(HIRE_BASIS)}
 PERIOD_KINDS = {"recent_years", "range", "current"}
+CURRENT_BLOCKS = {"participation"}  # 진행 중은 사내 참여만. 입사 전 이력, 입사 시기에는 필요 없다 (#88)
 # 연수가 너무 크면 Neo4j duration 범위를 넘어 실행 중에 오류가 난다. top_n.n은 그대로 LIMIT이 된다
 YEARS = {"min_years", "max_years"}
 MAX_YEARS = 100
@@ -340,6 +341,8 @@ def check_value(name, value):
 def check_period(period):
     if not isinstance(period, dict) or not one_of(period.get("kind"), PERIOD_KINDS):
         raise ValueError(f"기간 kind는 {sorted(PERIOD_KINDS)} 중 하나여야 한다: {period!r}")
+    if period["kind"] == "current" and set(period) != {"kind"}:
+        raise ValueError(f"current 기간은 kind 말고 다른 칸이 없어야 한다: {period!r}")
     if period["kind"] == "recent_years" and not (is_number(period.get("value")) and 0 < period["value"] <= MAX_YEARS):
         raise ValueError(f"recent_years의 value는 0보다 크고 {MAX_YEARS} 이하인 수여야 한다: {period!r}")
     for key in ("from", "to"):
@@ -387,6 +390,8 @@ def check_block(block):
                 raise ValueError(f"{name}은 {sorted(CHOICES[name])} 중 하나여야 한다: {field!r}")
         elif name == "period":
             check_period(field)
+            if field["kind"] == "current" and kind not in CURRENT_BLOCKS:
+                raise ValueError(f"current 기간은 {sorted(CURRENT_BLOCKS)} 블록에서만 쓴다: {kind}")
     check_ranges(block)
 
 
