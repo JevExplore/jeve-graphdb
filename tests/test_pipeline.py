@@ -22,8 +22,8 @@ def model(monkeypatch):
     """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다."""
     calls, outputs = [], []
 
-    def fake(question, previous=None):
-        calls.append((question, previous))
+    def fake(question, previous=None, missing=()):
+        calls.append((question, previous, missing) if missing else (question, previous))
         return copy.deepcopy(outputs.pop(0)), None
 
     monkeypatch.setattr(pipeline, "decompose", fake)
@@ -430,3 +430,28 @@ def test_names_only_for_fallback(model):
     outputs.append(output(SKT, names=[{"field": "client", "text": "SKT"}]))
     assert pipeline.ask("SKT 프로젝트 한 사람")["result"]["names"] == []
 
+
+def test_missing_name_decomposes_again(model):
+    """블록에 없는 이름은 알려 주며 다시 나눈다. fallback이 아니면 names에만 있어도 빠진 것이다."""
+    calls, outputs = model
+    outputs += [output(JAVA, names=[{"field": "client", "text": "SKT"}]), output({**SKT, **JAVA})]
+    got = pipeline.ask("SKT 프로젝트에서 Java 쓴 사람")
+    assert got["status"] == "ready" and calls[1] == ("SKT 프로젝트에서 Java 쓴 사람", None, ["SKT"])
+
+
+def test_missing_name_twice_ends(model):
+    _, outputs = model
+    outputs += [output(JAVA), output(JAVA)]
+    assert pipeline.ask("SKT 프로젝트에서 Java 쓴 사람") == {
+        "status": "end", "message": "질문에 나온 'SKT' 조건을 반영하지 못했어요. 다른 표현으로 다시 질문해 주세요."}
+
+
+def test_continue_dropped_name_is_not_missing(model):
+    """"SKT 말고 KT로"의 SKT는 일부러 뺀 이름이다."""
+    calls, outputs = model
+    kt = {"type": "participation", "client": {"match": "any", "texts": ["KT"]}}
+    outputs += [output(SKT), output(kt, mode="continue"), output(SKT, mode="continue"), output(SKT, mode="continue")]
+    first = pipeline.ask("SKT 프로젝트 한 사람")
+    assert pipeline.ask("SKT 말고 KT로 바꿔서", previous_id=first["session"])["status"] == "ready"
+    assert len(calls) == 2
+    assert pipeline.ask("그중에 KT도", previous_id=first["session"])["status"] == "end"  # KT는 앞 질문에 없던 이름

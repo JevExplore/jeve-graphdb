@@ -1,21 +1,29 @@
 import copy
-import re
 import uuid
 
 from cypher_conversion.build import check_query
 from query_normalization import jev, projects
 from query_normalization.decompose import decompose
-from query_normalization.matching import MASTER_FIELDS, Unsupported, has_person, match, match_names, value_objects
+from query_normalization.matching import (MASTER_FIELDS, Unsupported, has_person, lookup_key, match, match_names,
+                                          mentioned, spans, value_objects)
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
+MISSING_MESSAGE = "질문에 나온 {} 조건을 반영하지 못했어요. 다른 표현으로 다시 질문해 주세요."
 ATTEMPTS = 2
 SESSIONS = {}
-LETTER = re.compile(r"[A-Za-z]")
 
 
 class Stop(Exception):
     """안내 문구와 함께 끝낸다."""
+
+
+class Missing(Exception):
+    """질문에 나온 이름이 분해 결과에 없다. 빠진 표현을 담는다."""
+
+    def __init__(self, texts):
+        super().__init__(texts)
+        self.texts = texts
 
 
 def ask(question, previous_id=None, sessions=SESSIONS):
@@ -29,13 +37,20 @@ def ask(question, previous_id=None, sessions=SESSIONS):
     previous = (prior["question"], prior["decomposed"]) if prior else None
     try:
         # 사람 이름이 다른 칸에 붙어 왔거나, Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸,
-        # 날짜가 아닌 기간)이면 분해를 한 번 더 한다
+        # 날짜가 아닌 기간)이거나, 질문에 나온 이름이 빠졌으면(빠진 이름을 알려 주며) 분해를 한 번 더 한다
+        lost = []
         for _ in range(ATTEMPTS):
-            decomposed, result, decided = interpret(question, previous, prior.get("decided", []))
+            try:
+                decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost)
+            except Missing as missing:
+                lost, result = missing.texts, None
+                continue
+            lost = []
             if result and (not_found(result) or result["fallback"] or valid(result)):
                 break
         else:
-            raise Stop(GUARD_MESSAGE)
+            names = ", ".join(f"'{text}'" for text in lost)
+            raise Stop(MISSING_MESSAGE.format(names) if lost else GUARD_MESSAGE)
     except Stop as stop:
         return {"status": "end", "message": str(stop)}
     if failed := not_found(result):
@@ -60,12 +75,12 @@ def ask(question, previous_id=None, sessions=SESSIONS):
     }}
 
 
-def interpret(question, previous, decided):
+def interpret(question, previous, decided, lost):
     """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, Jev로 정한 값). 끝까지 못 찾은 값은 not_found로 남긴다.
     기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다.
     decided는 이전 세션에서 Jev로 정한 값이다. 이어지는 질문에서 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다.
-    fallback 질문의 names(질문에 나온 이름)도 블록 값처럼 코드를 찾는다."""
-    got, _ = decompose(question, previous)
+    fallback 질문의 names(질문에 나온 이름)도 블록 값처럼 코드를 찾는다. lost는 앞 분해에서 빠진 이름이다."""
+    got, _ = decompose(question, previous, missing=lost)
     if got["mode"] != "continue":
         decided = []
     check_shared(got)
@@ -81,6 +96,9 @@ def interpret(question, previous, decided):
     if any(kind in MASTER_FIELDS and has_person(value["text"]) for kind, value in value_objects(result["blocks"])):
         return decomposed, None, []
     result["names"] = match_names(got["names"]) if result["fallback"] else []
+    values = [value for _, value in value_objects([*result["blocks"], *result["names"]])]
+    if lost := missing_names(question, values, previous[0] if previous and got["mode"] == "continue" else None):
+        raise Missing(lost)
     known = {decision_key(d["field"], d["value"], d.get("clients", ())): d for d in decided}
     used = {}
     pending = []
@@ -122,6 +140,17 @@ def interpret(question, previous, decided):
     return decomposed, result, list(used.values())
 
 
+def missing_names(question, values, previous_question=None):
+    """질문에 나온 이름(master, 사전) 중 값 객체 어디에도 없는 표현. 코드가 겹치거나 값 표현 안에 그 이름이 있으면 있는 걸로 본다
+    ("KEPLA 4차" 안의 KEPLA). 값 표현 안의 이름도 긴 이름만 보므로 "SKT"가 있다고 KT가 있는 걸로 보지 않는다.
+    이어지는 질문에서 앞 질문에 있던 이름은 안 본다. "SKT 말고 KT로"의 SKT는 일부러 뺀 것이다."""
+    codes = {code for value in values for code in value["codes"]}
+    present = {lookup_key(text) for value in values for text, _ in mentioned(value["text"])}
+    before = {lookup_key(text) for text, _ in mentioned(previous_question or "")}
+    return list(dict.fromkeys(text for text, found in mentioned(question)
+                              if not found & codes and lookup_key(text) not in present | before))
+
+
 def ready_names(question, named):
     """names 참여 블록 → [{"field", "text", "codes", ...}]. 질문에 나온 순서대로 둔다 (Text2Cypher의 $person1, $person2 순서)."""
     names = [{"field": kind, **value} for kind, value in value_objects(named)]
@@ -147,19 +176,6 @@ def not_found(result):
                 item |= {"program": value["codes"][0], "scope": value.get("conditions", value["text"])}
             found.setdefault((kind, value["text"], item.get("scope")), item)
     return list(found.values())
-
-
-def spans(question, text):
-    """질문에서 그 표현이 나온 자리 [{"start", "end"}] (유니코드 글자 단위, end는 포함 안 함).
-    띄어쓰기, 대소문자 차이는 무시한다. 영문으로 시작하거나 끝나면 다른 영문 단어 안("Food"의 "Foo")은 뺀다."""
-    if not (compact := re.sub(r"\s+", "", text)):
-        return []
-    pattern = r"\s*".join(map(re.escape, compact))
-    if LETTER.fullmatch(compact[0]):
-        pattern = rf"(?<!{LETTER.pattern}){pattern}"
-    if LETTER.fullmatch(compact[-1]):
-        pattern = rf"{pattern}(?!{LETTER.pattern})"
-    return [{"start": m.start(), "end": m.end()} for m in re.finditer(pattern, question, re.IGNORECASE)]
 
 
 def valid(result):

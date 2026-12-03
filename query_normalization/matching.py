@@ -14,6 +14,7 @@ LEGAL_FORMS = ("주식회사", "유한회사", "(주)", "(유)", "(사)", "(학)
 PROGRAM_ALIAS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
 VERSION = re.compile(r"^(?P<head>.*?\D)\s*v?\d+(?:\.\d+)*[a-z]?$", re.IGNORECASE)
 SPACES = r"\s*"
+LETTER = re.compile(r"[A-Za-z]")
 # 분해가 이름 뒤에 남긴 말. 목록에 이 말로 끝나는 이름은 없다
 SUFFIXES = {"person": re.compile(r"\s*[님씨]$"), **dict.fromkeys(WORKS, re.compile(r"\s*(사업|프로젝트)$"))}
 # 찾아볼 목록 순서. 분해의 project 칸은 프로젝트 → 사업, 전 단계 참여 블록은 사업부터 (#70)
@@ -112,6 +113,42 @@ def find_name(kind, text):
         key = lookup_key(text)
         return index["person"].get(key) or index["given"].get(key, {})
     return index[kind].get(client_key(text) if kind == "client" else lookup_key(text), {})
+
+
+@cache
+def mention_index():
+    """질문에서 찾을 이름 → 코드 (#91). 사람(전체 이름), 고객사, 사업, 프로젝트, 기술(master, 사전)."""
+    index = defaultdict(set)
+    names = name_index()
+    for kind in NAME_FIELDS:
+        for key, codes in names[kind].items():
+            index[key].update(codes)
+    for found in ("master", "dictionary"):
+        for key, (code, _) in indexes("tech")[found].items():
+            index[key].add(code)
+    return index
+
+
+def mentioned(question):
+    """질문에 나온 이름 [(질문 속 표현, 코드)]. 겹치면 긴 이름만 남긴다 ("SKT" 안의 "KT", "자바스크립트" 안의 "자바")."""
+    compact = lookup_key(question)
+    hits = [(s["start"], s["end"], codes) for key, codes in mention_index().items() if key in compact
+            for s in spans(question, key)]
+    return [(question[a:b], codes) for a, b, codes in hits
+            if not any(c <= a and b <= d and d - c > b - a for c, d, _ in hits)]
+
+
+def spans(question, text):
+    """질문에서 그 표현이 나온 자리 [{"start", "end"}] (유니코드 글자 단위, end는 포함 안 함).
+    띄어쓰기, 대소문자 차이는 무시한다. 영문으로 시작하거나 끝나면 다른 영문 단어 안("Food"의 "Foo")은 뺀다."""
+    if not (compact := re.sub(r"\s+", "", text)):
+        return []
+    pattern = r"\s*".join(map(re.escape, compact))
+    if LETTER.fullmatch(compact[0]):
+        pattern = rf"(?<!{LETTER.pattern}){pattern}"
+    if LETTER.fullmatch(compact[-1]):
+        pattern = rf"{pattern}(?!{LETTER.pattern})"
+    return [{"start": m.start(), "end": m.end()} for m in re.finditer(pattern, question, re.IGNORECASE)]
 
 
 def role_suffix(text):
