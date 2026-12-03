@@ -30,6 +30,7 @@
 5. 기간:
    - "최근 N년" → period {"kind": "recent_years", "value": N}
    - "YYYY년 이후" → {"kind": "range", "from": "YYYY-01-01"}, "YYYY년부터 ZZZZ년" → from "YYYY-01-01", to "ZZZZ-12-31". "22년"은 2022년이다.
+   - "지금 하고 있는", "현재 진행 중인", "투입 중인" → {"kind": "current"}. participation에서만 쓴다. "올해"는 current가 아니라 range다. "지금까지"는 기간이 아니다.
 6. 숫자 조건은 경계를 포함한다. min은 이상, max는 이하.
    - 연수(min_years, max_years): "N년 넘게", "N년 이상" → min N. "N년 미만", "N년 안 된", "N년 이하" → max N.
    - 정수(횟수, 개수): "N번 넘게" → min N+1, "N개 미만" → max N-1.
