@@ -48,6 +48,8 @@ STATUS = {
     "UNAUTHORIZED": 401,
     "SESSION_NOT_FOUND": 404,
     "NOT_FOUND": 404,
+    # 다시 열기: 저장 기록을 지금 그래프로 다시 만들 수 없음. 다시 시도해도 같아서 502와 구분 (Spring SEARCH4091, jeve-server#143)
+    "NOT_REPLAYABLE": 409,
     "UPSTREAM_FAILED": 502,
     "CONFIG_MISSING": 500,
 }
@@ -376,7 +378,7 @@ def replayed(body):
     session = params.pop("session", None)
     stored_notes = params.pop("notes", None)
     if not _validate_replay_metadata(result, session):
-        raise Rejected("UPSTREAM_FAILED")
+        raise Rejected("NOT_REPLAYABLE")
 
     initial_notes = [n for n in stored_notes if isinstance(n, str)] if isinstance(stored_notes, list) else []
     today = base_date() or date.today().isoformat()
@@ -407,8 +409,9 @@ def replayed(body):
             searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": len(rows)}
             ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
     except (CypherRejected, BadShape, ValueError) as e:
+        # 저장 쿼리가 검사에 걸리거나 지금 그래프 구조·모양과 안 맞음 → 다시 시도해도 같음. Neo4j 일시 실패·시간 초과는 UPSTREAM_FAILED 그대로
         log.warning("저장된 쿼리 재실행 거부: %s", type(e).__name__)
-        raise Rejected("UPSTREAM_FAILED") from None
+        raise Rejected("NOT_REPLAYABLE") from None
 
     added, notes = details(result, ids, today)
     sid = str(uuid.uuid4())

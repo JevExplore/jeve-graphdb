@@ -158,7 +158,7 @@ def test_replay_fallback_preserves_zero_row_shape_and_handles_no_answer(replay_e
             "run_checked",
             lambda cypher, params, include_columns=False, r=bad_rows, c=bad_columns: (r, False, c),
         )
-        assert call_result(server.post_replay(count_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+        assert call_result(server.post_replay(count_body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
     # 5. 정상 count 한 줄은 value 모양
     monkeypatch.setattr(
@@ -196,13 +196,13 @@ def test_replay_rejects_unsafe_fallback_cypher_before_neo4j(replay_env, monkeypa
         cypher_params=stored_params(fallback={"reason": "OTHER"}, extra={"v0": ["C0001"]}),
         user_id="u1",
     )
-    assert call_result(server.post_replay(body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 
 def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay_env, monkeypatch):
     redis = replay_env
 
-    # 손상된 메타데이터 (누락, 비객체 block, 문자열 answer_shape, 리스트 client, 잘못된 period/decided) → DB 실행 전 502
+    # 손상된 메타데이터 (누락, 비객체 block, 문자열 answer_shape, 리스트 client, 잘못된 period/decided) → DB 실행 전 409 NOT_REPLAYABLE
     bad_params_list = [
         {},
         {"result": {"blocks": ["not-a-dict"]}, "session": {"question": "q", "decomposed": {}}},
@@ -221,7 +221,7 @@ def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay
     ]
     for bad_params in bad_params_list:
         bad_body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id", cypher_params=bad_params, user_id="u1")
-        assert call_result(server.post_replay(bad_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+        assert call_result(server.post_replay(bad_body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
     # cypher 길이 상한 검증
     with pytest.raises(ValidationError):
