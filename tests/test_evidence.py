@@ -2,7 +2,7 @@
 import pytest
 
 from cypher_conversion.build import build_cypher
-from cypher_conversion.evidence import evidence_queries, graph
+from cypher_conversion.evidence import empty, evidence_queries, graph
 from tests.test_cypher import CASES, any_of, block, part, query, v
 from text2cypher.guard import check_cypher
 from text2cypher.result import SHOW_ROWS
@@ -33,7 +33,8 @@ def test_negate_block_has_no_path():
 @pytest.mark.parametrize("shape, extra", [("count", {}), ("group_count", {"by": "role"}),
                                           ("aggregate", {"func": "avg", "field": "days"})])
 def test_number_answers_have_no_graph(shape, extra):
-    assert graph(query(part(client=any_of(v(SKT))), shape=shape, **extra), ["V0001"]) is None
+    """숫자로 답하면 그릴 사람이 없어 빈 그래프 (서버 명세 2-3절)."""
+    assert graph(query(part(client=any_of(v(SKT))), shape=shape, **extra), ["V0001"]) == empty()
 
 
 
