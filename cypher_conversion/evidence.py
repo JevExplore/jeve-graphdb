@@ -16,15 +16,18 @@ NOT 블록("SKT는 안 해 본")은 없다는 게 근거라 그릴 선이 없어
 숫자로 답하는 질문(count, group_count, aggregate)은 그래프 없이 숫자만 넘긴다 (graph()가 None).
 경로는 화면에 넘기는 사람(앞 SHOW_ROWS명)만 찾는다.
 
-쿼리마다 경로 목록 한 칸(paths)을 돌려준다. graph()는 이 경로를 화면에 넘길 노드, 선 목록으로 바꾼다.
+쿼리마다 경로 목록 한 칸(paths)을 돌려준다. graph()는 이 경로를 #77 형식으로 바꾼다 (#100).
+노드, 선 모양은 graph_format(#97)을 따르고, paths는 결과 인물마다 근거 선 id 목록이다.
 
-    {"nodes": [{"id", "label", "name"}], "edges": [{"source", "target", "type"}]}
+    {"nodes": [{"id", "kind", "name", "attrs"}], "edges": [{"id", "type", "source", "target", "attrs"}],
+     "paths": {"V0145": ["V0145-PARTICIPATED_IN-P0716", ...]}}
 """
 from datetime import date
 
 from neo4j import READ_ACCESS
 
 from cypher_conversion.build import Params, codes, in_house_conditions, pre_hire_conditions, skill_edge, tech_codes
+from cypher_conversion.graph_format import edge_id, subgraph
 from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS
 
@@ -99,31 +102,23 @@ def evidence_queries(query, ids, today=None):
     return cyphers, values
 
 
-def node(n):
-    return {"id": n["id"], "label": next(iter(n.labels)), "name": n.get("name")}
-
-
-def edge(r):
-    return {"source": r.start_node["id"], "target": r.end_node["id"], "type": r.type}
-
-
 def graph(query, ids, today=None):
-    """답인 사람(ids)과 근거 경로의 노드, 선. 같은 노드, 선은 한 번만 넣는다. 숫자로 답하는 질문이면 None."""
+    """답인 사람(ids)과 근거 경로 → {nodes, edges, paths}. 숫자로 답하는 질문이면 None.
+    today는 기준일 (Meta.base_date). 기간 조건과 경력 연수에 같이 쓴다."""
     if query["answer_shape"]["type"] in NUMBER_SHAPES:
         return None
     ids = list(ids)[:SHOW_ROWS]
     cyphers, params = evidence_queries(query, ids, today)
-    nodes, edges = {}, {}
+    rels, paths = [], {person: [] for person in ids}
     with driver().session(default_access_mode=READ_ACCESS) as session:
         with session.begin_transaction(timeout=TIMEOUT_SECONDS) as tx:
-            for record in tx.run("MATCH (p:Person) WHERE p.id IN $ids RETURN p", {"ids": ids}):
-                nodes.setdefault(record["p"]["id"], node(record["p"]))
             for cypher in cyphers:
                 for record in tx.run(cypher, params):
+                    owner = record["paths"][0].start_node["id"]  # 첫 경로는 늘 답인 사람에서 시작한다
                     for path in record["paths"]:
-                        for n in path.nodes:
-                            nodes.setdefault(n["id"], node(n))
-                        for r in path.relationships:
-                            e = edge(r)
-                            edges.setdefault((e["source"], e["target"], e["type"]), e)
-    return {"nodes": list(nodes.values()), "edges": list(edges.values())}
+                        rels += path.relationships
+                        paths.setdefault(owner, []).extend(edge_id(r) for r in path.relationships)
+            got = subgraph(rels, ids, today, run=lambda c, p: tx.run(c, p).data())
+    shown = {e["id"] for e in got["edges"]}
+    got["paths"] = {person: [i for i in dict.fromkeys(found) if i in shown] for person, found in paths.items()}
+    return got

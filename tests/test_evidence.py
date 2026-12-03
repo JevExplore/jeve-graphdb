@@ -36,6 +36,7 @@ def test_number_answers_have_no_graph(shape, extra):
     assert graph(query(part(client=any_of(v(SKT))), shape=shape, **extra), ["V0001"]) is None
 
 
+
 def test_participation_shows_project_surroundings():
     cyphers, _ = evidence_queries(query(part(client=any_of(v(SKT)))), ["V0001"])
     assert len(cyphers) == 1 and "FOR_CLIENT|IN_DOMAIN|IN_PROGRAM" in cyphers[0]
@@ -78,7 +79,11 @@ def test_graph_nodes_and_edges(run_cypher, name):
     by_id = {n["id"]: n for n in got["nodes"]}
     assert set(ids) <= set(by_id)  # 답인 사람은 모두 노드에 있다
     assert all(e["source"] in by_id and e["target"] in by_id for e in got["edges"])
-    assert len({(e["source"], e["target"], e["type"]) for e in got["edges"]}) == len(got["edges"])
+    edge_ids = [e["id"] for e in got["edges"]]
+    assert len(set(edge_ids)) == len(edge_ids)
+    assert set(got["paths"]) == set(ids[:SHOW_ROWS])  # 경로는 결과 인물마다
+    assert all(i in set(edge_ids) for found in got["paths"].values() for i in found)
+    assert all({"id", "kind", "name", "attrs"} <= set(n) for n in got["nodes"])
 
 
 def test_client_block_reaches_client(run_cypher):
@@ -89,11 +94,14 @@ def test_client_block_reaches_client(run_cypher):
     joined = [e for e in got["edges"] if e["type"] == "PARTICIPATED_IN"]
     assert all(e["target"] in skt_projects for e in joined)
     assert {e["source"] for e in joined} == set(ids)
+    for person in ids:  # 사람마다 자기 참여 선이 경로에 있다
+        assert any(i.startswith(f"{person}-PARTICIPATED_IN-") for i in got["paths"][person])
 
 
 def test_person_only_block_gives_person_nodes(run_cypher):
     got = graph(query(block("person", person=v("V0001"))), ["V0001"])
-    assert got == {"nodes": [got["nodes"][0]], "edges": []} and got["nodes"][0]["label"] == "Person"
+    assert [n["id"] for n in got["nodes"]] == ["V0001"] and got["nodes"][0]["kind"] == "person"
+    assert got["edges"] == [] and got["paths"] == {"V0001": []}
 
 
 def test_only_shown_people(run_cypher):
@@ -101,7 +109,7 @@ def test_only_shown_people(run_cypher):
     everyone = [r["id"] for r in run_cypher("MATCH (p:Person) RETURN p.id AS id ORDER BY id", {})]
     assert len(everyone) > SHOW_ROWS
     got = graph(query(part(client=any_of(v(SKT)))), everyone)
-    people = {n["id"] for n in got["nodes"] if n["label"] == "Person"}
+    people = {n["id"] for n in got["nodes"] if n["kind"] == "person"}
     assert people == set(everyone[:SHOW_ROWS])
 
 
@@ -121,3 +129,11 @@ def test_program_paths_only_fully_done(run_cypher):
         WHERE NOT (:Person {id: pair[0]})-[:PARTICIPATED_IN]->(stage)
         RETURN count(*) AS n""", {"pairs": [list(x) for x in drawn]})
     assert undone[0]["n"] == 0
+
+
+def test_worked_with_paths_use_formatted_edge_ids(run_cypher):
+    """함께 일함 선은 저장 방향과 상관없이 코드 작은 사람이 앞인 id로 경로에 들어간다."""
+    ids = answer_ids(run_cypher, "함께 일함")
+    got = graph(CASES["함께 일함"], ids)
+    worked = [i for found in got["paths"].values() for i in found if "-WORKED_WITH-" in i]
+    assert worked and all(i.split("-WORKED_WITH-")[0] < i.split("-WORKED_WITH-")[1] for i in worked)
