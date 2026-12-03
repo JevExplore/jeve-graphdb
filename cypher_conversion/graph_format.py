@@ -49,28 +49,36 @@ NAMES = "\nUNION ALL\n".join(f"MATCH (n:{label}) WHERE n.id IN $ids RETURN n.id 
                              for label in ("Role", "Skill", "Domain", "Project"))
 
 
+def as_date(value):
+    """Neo4j·파이썬 날짜, 'YYYY-MM-DD', 'YYYYMMDD'(예전 적재본 입사일) → date. None이면 실제 오늘."""
+    if value is None:
+        return date.today()
+    if isinstance(value, str):
+        text = value.strip()
+        if len(text) == 8 and text.isdigit():
+            text = f"{text[:4]}-{text[4:6]}-{text[6:]}"
+        return date.fromisoformat(text[:10])
+    return date(value.year, value.month, value.day)
+
+
+def date_key(value):
+    """고르고 정렬할 때 쓰는 날짜. 월로 자르기 전 날짜로 비교해야 같은 달 안 순서가 맞다. 없으면 가장 앞."""
+    return date.min if value is None else as_date(value)
+
+
 def ym(value):
-    """Neo4j·파이썬 날짜나 'YYYY-MM-DD' → 'YYYY-MM'. 없으면 None."""
+    """날짜 → 'YYYY-MM'. 없으면 None."""
     if value is None:
         return None
-    if isinstance(value, str):
-        return value[:7]
+    value = as_date(value)
     return f"{value.year:04d}-{value.month:02d}"
-
-
-def as_date(today):
-    if today is None:
-        return date.today()
-    if isinstance(today, str):
-        return date.fromisoformat(today)
-    return date(today.year, today.month, today.day)
 
 
 def career_years(start, today=None):
     """start부터 기준일(today, 없으면 실제 오늘)까지 만 연수."""
     if start is None:
         return None
-    today = as_date(today)
+    start, today = as_date(start), as_date(today)
     return today.year - start.year - ((today.month, today.day) < (start.month, start.day))
 
 
@@ -138,14 +146,14 @@ def unique(values):
     return list(dict.fromkeys(values))
 
 
-def periods(props):
-    """나눠 참여한 구간. 구간 배열이 없으면 시작, 종료로 한 구간. 날짜가 아예 없으면 []."""
+def spans(props):
+    """나눠 참여한 구간 (시작, 종료) 원래 날짜. 구간 배열이 없으면 시작, 종료로 한 구간. 날짜가 아예 없으면 []."""
     starts, ends = props.get("seg_starts"), props.get("seg_ends")
     if starts is not None and ends is not None:
-        return [{"start": ym(s), "end": ym(e)} for s, e in zip(starts, ends)]
+        return list(zip(starts, ends))
     if props.get("start") is None and props.get("end") is None:
         return []
-    return [{"start": ym(props.get("start")), "end": ym(props.get("end"))}]
+    return [(props.get("start"), props.get("end"))]
 
 
 def ref(code, names):
@@ -161,22 +169,24 @@ def worked(rows, names):
     """참여, 입사 전 이력에 같이 있는 칸. 여러 줄이면 역할, 기술, 구간을 모으고 일수를 더한다."""
     return {"roles": [ref(c, names) for c in unique(c for r in rows for c in r.get("role_ids") or [])],
             "techs": [ref(c, names) for c in unique(c for r in rows for c in r.get("tech_ids") or [])],
-            "periods": sorted((p for r in rows for p in periods(r)), key=lambda p: (p["start"] or "", p["end"] or "")),
+            "periods": [{"start": ym(s), "end": ym(e)}
+                        for s, e in sorted((s for r in rows for s in spans(r)), key=lambda s: (date_key(s[0]), date_key(s[1])))],
             "days": total(rows, "days")}
 
 
 def participated_attrs(rows, names):
     base = worked(rows, names)
-    starts = [ym(r["start"]) for r in rows if r.get("start") is not None]
-    ends = [ym(r["end"]) for r in rows if r.get("end") is not None]
-    return {"roles": base["roles"], "techs": base["techs"], "start": min(starts, default=None), "end": max(ends, default=None),
+    starts = [r["start"] for r in rows if r.get("start") is not None]
+    ends = [r["end"] for r in rows if r.get("end") is not None]
+    return {"roles": base["roles"], "techs": base["techs"],
+            "start": ym(min(starts, key=date_key, default=None)), "end": ym(max(ends, key=date_key, default=None)),
             "periods": base["periods"], "days": base["days"], "duration_months": total(rows, "duration_months"),
             "planned": any(r.get("period_end_type") == "planned" for r in rows)}
 
 
 def pre_hire_attrs(rows, names):
     """도메인은 줄마다 다를 수 있어서 가장 최근 줄 것을 쓴다."""
-    latest = max(rows, key=lambda r: ym(r.get("end")) or "")
+    latest = max(rows, key=lambda r: max((date_key(e) for _, e in spans(r)), default=date.min))
     code = latest.get("domain_id")
     return {**worked(rows, names), "domain": ref(code, names) if code else None}
 

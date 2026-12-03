@@ -26,7 +26,8 @@ def rel(kind, source, target, **props):
     return {"type": kind, "source": source, "target": target, "props": props}
 
 
-@pytest.mark.parametrize("value, got", [(None, None), (date(2021, 2, 3), "2021-02"), ("2021-02-03", "2021-02")])
+@pytest.mark.parametrize("value, got", [(None, None), (date(2021, 2, 3), "2021-02"), ("2021-02-03", "2021-02"),
+                                        ("20240102", "2024-01")])
 def test_ym(value, got):
     assert ym(value) == got
 
@@ -35,6 +36,7 @@ def test_ym(value, got):
     (date(2015, 12, 1), "2026-12-01", 11),
     (date(2015, 12, 2), "2026-12-01", 10),
     (date(2015, 1, 1), date(2026, 12, 1), 11),
+    ("20151202", "2026-12-01", 10),
     (None, "2026-12-01", None),
 ])
 def test_career_years_counts_full_years_to_base_date(start, today, years):
@@ -102,6 +104,19 @@ def test_pre_hire_rows_merge_into_one_edge():
                                "techs": [{"id": "S0002", "name": "Spring"}, {"id": "S0001", "name": "Java"}],
                                "periods": [{"start": "2016-01", "end": "2016-07"}, {"start": "2019-01", "end": "2019-04"}],
                                "days": 300, "domain": {"id": "D0002", "name": "제조"}}
+
+
+def test_same_month_compares_full_dates():
+    """같은 달 안에서도 날짜로 비교한다. 1월 31일에 끝난 줄이 최근이고, 1월 3일에 시작한 구간이 앞."""
+    def row(start, end, domain):
+        return rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], domain_id=domain, days=1,
+                   seg_starts=[start], seg_ends=[end])
+    got = edges([row(date(2016, 1, 20), date(2016, 2, 5), "D0001"), row(date(2016, 1, 3), date(2016, 3, 31), "D0002")],
+                fake_run())[0]["attrs"]
+    assert got["periods"] == [{"start": "2016-01", "end": "2016-03"}, {"start": "2016-01", "end": "2016-02"}]
+    got = edges([row(date(2015, 1, 1), date(2016, 1, 5), "D0001"), row(date(2015, 6, 1), date(2016, 1, 31), "D0002")],
+                fake_run())[0]["attrs"]
+    assert got["domain"] == {"id": "D0002", "name": "제조"}
 
 
 def test_same_relationship_counts_once():
