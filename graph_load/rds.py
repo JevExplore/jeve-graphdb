@@ -4,12 +4,17 @@ RDS는 클러스터 안에서만 접속돼서 읽기 전용 임시 파드로 테
 파일 이름은 TABLES의 키 + .csv. person.csv에는 실명이 있어 레포 밖에 두고 적재가 끝나면 지운다.
 
     pod=pg-read-$(openssl rand -hex 4)   # 가이드 2절대로 띄운 뒤
+    DIR=$(mktemp -d)                      # 매번 빈 새 폴더
     for t in $(python -m graph_load.rds); do
       kubectl -n p2-3 exec "$pod" -- sh -c 'PGOPTIONS="-c default_transaction_read_only=on" \
-        psql -X -q -h "$PGHOST" -d "$PGDATABASE" -U "$PGUSER" -c "\\copy ($1) TO STDOUT WITH (FORMAT csv, HEADER)"' \
-        sh "$(python -m graph_load.rds "$t")" > "$DIR/$t.csv"
+        psql -X -q -v ON_ERROR_STOP=1 -h "$PGHOST" -d "$PGDATABASE" -U "$PGUSER" \
+        -c "\\copy ($1) TO STDOUT WITH (FORMAT csv, HEADER)"' \
+        sh "$(python -m graph_load.rds "$t")" > "$DIR/$t.csv" || { echo "$t 실패"; break; }
     done
     kubectl -n p2-3 delete pod "$pod"
+
+받다가 실패해 비거나 잘린 파일은 read_csv_dir가 헤더, 칸 수를 보고 멈춘다.
+표마다 따로 받아서 받는 사이에 RDS가 바뀌면 표끼리 시점이 어긋날 수 있다. outbox 워커는 RDS를 트랜잭션 하나로 직접 읽을 예정.
 """
 import csv
 import sys
@@ -34,16 +39,27 @@ TABLES = {
 }
 
 
+def columns(sql):
+    """'SELECT a, b FROM t' → ['a', 'b']."""
+    return [c.strip() for c in sql[len("SELECT "):sql.index(" FROM ")].split(",")]
+
+
 def read_csv_dir(folder):
-    """CSV 폴더 → {표 이름: [행 dict]}. 빠진 파일이 있으면 멈춘다."""
+    """CSV 폴더 → {표 이름: [행 dict]}. 파일이 없거나, 헤더가 TABLES의 칸과 다르거나, 칸 수가 안 맞는 줄이 있으면 멈춘다."""
     folder = Path(folder).expanduser()
     missing = [t for t in TABLES if not (folder / f"{t}.csv").exists()]
     if missing:
         raise SystemExit(f"{folder}에 없는 CSV: {', '.join(missing)}")
     out = {}
-    for name in TABLES:
+    for name, sql in TABLES.items():
         with open(folder / f"{name}.csv", encoding="utf-8", newline="") as f:
-            out[name] = list(csv.DictReader(f))
+            reader = csv.DictReader(f, strict=True)
+            if reader.fieldnames != columns(sql):
+                raise SystemExit(f"{name}.csv 헤더가 다름 (받다가 실패했을 수 있음): {reader.fieldnames}")
+            rows = list(reader)
+        if bad := next((i for i, row in enumerate(rows, start=2) if None in row or None in row.values()), None):
+            raise SystemExit(f"{name}.csv {bad}번째 줄 칸 수가 다름")
+        out[name] = rows
     return out
 
 

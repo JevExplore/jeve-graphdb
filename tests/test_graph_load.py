@@ -5,6 +5,7 @@ import pytest
 
 from graph_load import load, rules
 from graph_load.compare import diff, to_file
+from graph_load.rds import TABLES, columns, read_csv_dir
 
 
 def part(pid="V0001-001", person="V0001", project="P0001", start="2024-01-01", end="2024-03-31", pre_hire="f",
@@ -100,6 +101,23 @@ def test_to_file_turns_dates_into_text():
     got = to_file({"nodes": [rules.person({"person_id": "V0001", "person_name": "가", "start_year": "20000403",
                                            "ax_start_year": "2010-01-04"})], "edges": []})
     assert got["nodes"][0]["props"] == {"id": "V0001", "name": "가", "start_year": "2000-04-03", "ax_start_year": "2010-01-04"}
+
+
+def write_csvs(folder, override=None):
+    for name, sql in TABLES.items():
+        text = (override or {}).get(name, ",".join(columns(sql)) + "\n")
+        (folder / f"{name}.csv").write_text(text, encoding="utf-8")
+
+
+def test_read_csv_dir_stops_on_broken_files(tmp_path):
+    write_csvs(tmp_path)
+    assert read_csv_dir(tmp_path)["person"] == []
+    write_csvs(tmp_path, {"person": ""})  # 받다가 실패해 빈 파일
+    with pytest.raises(SystemExit):
+        read_csv_dir(tmp_path)
+    write_csvs(tmp_path, {"domain": "domain_id,name\nD0001\n"})  # 칸이 모자란 줄
+    with pytest.raises(SystemExit):
+        read_csv_dir(tmp_path)
 
 
 class FakeTx:
