@@ -577,6 +577,7 @@ def test_continue_dropped_name_is_not_missing(model):
     ("SKT 프로젝트 한 사람", SKT, "SKT"),
     ("SKT 프로젝트 한 사람", SKT, "SK텔레콤"),
     ("김민수랑 일한 사람", {"type": "worked_with", "person": "김민수"}, "김민수"),
+    ("서연님이랑 일한 사람", {"type": "worked_with", "person": "서연"}, "이서연"),
 ])
 def test_continue_dropped_older_name_is_not_missing(model, question, block, dropped):
     """두 질문 전에 나온 이름도 조건으로 이어 왔으면 일부러 뺀 이름이다."""
