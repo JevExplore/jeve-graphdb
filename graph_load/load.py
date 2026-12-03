@@ -5,7 +5,8 @@
 
 - 대상은 --uri로만 받는다. .env의 NEO4J_URI(평소 검색용 공용 그래프)로 실수로 적재하지 않게
 - 계정은 .env의 NEO4J_USER, NEO4J_PASSWORD
-- 지우는 것은 LABELS + Meta뿐. 팀 실험 그래프(JevLab 등)는 남긴다
+- 지우는 것은 LABELS + Meta뿐. 팀 실험 그래프(JevLab 등)는 남기고, 그 그래프와 이어진 선이 있으면 멈춘다
+- 지우기부터 Meta까지 한 트랜잭션이라 중간에 실패해도 원래 그래프가 남는다
 - 공용 그래프에 다시 적재할 때는 팀에 먼저 알린다
 """
 import argparse
@@ -52,18 +53,30 @@ def summary(graph):
         f"{k} {v}" for k, v in sorted(edges.items()))
 
 
+class Crossing(RuntimeError):
+    """이 그래프 노드와 다른 그래프 노드(팀 실험 그래프 등)를 잇는 선이 있어 지우면 같이 사라진다."""
+
+
 def write(session, graph, info):
-    """지우고 다시 만든다. 노드 → 선 → Meta 순서."""
+    """제약, 색인을 먼저 만들고, 지우기부터 Meta까지는 한 트랜잭션. 중간에 실패하면 원래 그래프가 그대로 남는다."""
     for stmt in SCHEMA:
         session.run(stmt).consume()
-    labels = " OR ".join(f"n:{label}" for label in (*rules.LABELS, "Meta"))
-    session.run(f"MATCH (n) WHERE {labels} CALL (n) {{ DETACH DELETE n }} IN TRANSACTIONS OF 5000 ROWS").consume()
+    session.execute_write(replace, graph, info)
+
+
+def replace(tx, graph, info):
+    managed = [*rules.LABELS, "Meta"]
+    crossing = tx.run("""MATCH (n)--(o) WHERE any(l IN labels(n) WHERE l IN $managed)
+        AND none(l IN labels(o) WHERE l IN $managed) RETURN count(*) AS n""", managed=managed).single()["n"]
+    if crossing:
+        raise Crossing(f"다른 그래프와 이어진 선 {crossing}개. 지우면 같이 사라져서 멈춤")
+    tx.run("MATCH (n) WHERE any(l IN labels(n) WHERE l IN $managed) DETACH DELETE n", managed=managed).consume()
 
     by_label = defaultdict(list)
     for n in graph["nodes"]:
         by_label[n["label"]].append(n["props"])
     for label in rules.LABELS:
-        run_batches(session, f"UNWIND $rows AS r CREATE (n:{label}) SET n = r", by_label[label])
+        run_batches(tx, f"UNWIND $rows AS r CREATE (n:{label}) SET n = r", by_label[label])
 
     label_of = {n["props"]["id"]: n["label"] for n in graph["nodes"]}
     by_type = defaultdict(list)  # 양 끝 라벨을 적어야 id 색인으로 찾는다
@@ -72,17 +85,17 @@ def write(session, graph, info):
             key = (e["type"], label_of[e["source"]], label_of[e["target"]])
             by_type[key].append({"source": e["source"], "target": e["target"], "props": e["props"]})
     for (type_, a, b), rows in by_type.items():
-        run_batches(session, f"""UNWIND $rows AS r
+        run_batches(tx, f"""UNWIND $rows AS r
             MATCH (a:{a} {{id: r.source}}), (b:{b} {{id: r.target}})
             CREATE (a)-[e:{type_}]->(b) SET e = r.props""", rows)
 
-    session.run("CREATE (m:Meta {id: 'graph'}) SET m = $info, m.id = 'graph', m.base_date = date($info.base_date), "
-                "m.loaded_at = datetime()", info=info).consume()
+    tx.run("CREATE (m:Meta {id: 'graph'}) SET m = $info, m.id = 'graph', m.base_date = date($info.base_date), "
+           "m.loaded_at = datetime()", info=info).consume()
 
 
-def run_batches(session, cypher, rows):
+def run_batches(tx, cypher, rows):
     for i in range(0, len(rows), BATCH):
-        session.run(cypher, rows=rows[i:i + BATCH]).consume()
+        tx.run(cypher, rows=rows[i:i + BATCH]).consume()
 
 
 def main():
