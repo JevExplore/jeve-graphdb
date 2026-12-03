@@ -158,7 +158,7 @@ def test_replay_fallback_preserves_zero_row_shape_and_handles_no_answer(replay_e
             "run_checked",
             lambda cypher, params, include_columns=False, r=bad_rows, c=bad_columns: (r, False, c),
         )
-        assert call_result(server.post_replay(count_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+        assert call_result(server.post_replay(count_body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
     # 5. 정상 count 한 줄은 value 모양
     monkeypatch.setattr(
@@ -196,13 +196,13 @@ def test_replay_rejects_unsafe_fallback_cypher_before_neo4j(replay_env, monkeypa
         cypher_params=stored_params(fallback={"reason": "OTHER"}, extra={"v0": ["C0001"]}),
         user_id="u1",
     )
-    assert call_result(server.post_replay(body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 
 def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay_env, monkeypatch):
     redis = replay_env
 
-    # 손상된 메타데이터 (누락, 비객체 block, 문자열 answer_shape, 리스트 client, 잘못된 period/decided) → DB 실행 전 502
+    # 손상된 메타데이터 (누락, 비객체 block, 문자열 answer_shape, 리스트 client, 잘못된 period/decided) → DB 실행 전 409 NOT_REPLAYABLE
     bad_params_list = [
         {},
         {"result": {"blocks": ["not-a-dict"]}, "session": {"question": "q", "decomposed": {}}},
@@ -221,7 +221,7 @@ def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay
     ]
     for bad_params in bad_params_list:
         bad_body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id", cypher_params=bad_params, user_id="u1")
-        assert call_result(server.post_replay(bad_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+        assert call_result(server.post_replay(bad_body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
     # cypher 길이 상한 검증
     with pytest.raises(ValidationError):
@@ -314,3 +314,25 @@ def test_fallback_search_response_round_trips_into_replay(replay_env, monkeypatc
     assert seen[0][0] == cypher
     assert seen[0][1] == {"b1_client_1": ["C0001"], "today": server.base_date()}
     assert server.load(again["session_id"], "u1")["question"] == stored["session"]["question"]
+
+
+def test_replay_splits_not_replayable_from_retryable_failures(replay_env, monkeypatch):
+    """다시 시도해도 같은 실패는 409 NOT_REPLAYABLE, Neo4j 일시 장애는 502 UPSTREAM_FAILED.
+    검증기는 블록 종류까지는 안 보므로, 지금 모르는 블록은 build_cypher(check_block)에서 걸려 409가 된다."""
+    redis = replay_env
+
+    def unexpected_run(*a, **kw):
+        pytest.fail("다시 만들 수 없는 기록이 Neo4j까지 감")
+
+    monkeypatch.setattr(server, "run_cypher", unexpected_run)
+    unknown_block = stored_params()
+    unknown_block["result"]["blocks"] = [{"type": "removed_block_kind", "client": unknown_block["result"]["blocks"][0]["client"]}]
+    body = server.Replay(questions=["q"], cypher="MATCH (p) RETURN p.id AS person_id", cypher_params=unknown_block, user_id="u1")
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+    # fallback 경로에서 Neo4j가 잠깐 안 되면 다시 시도할 수 있으니 502 그대로
+    monkeypatch.setattr(server, "run_checked", lambda *a, **kw: (_ for _ in ()).throw(ServiceUnavailable("down")))
+    fallback_body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                                  cypher_params=stored_params(fallback={"reason": "ORDER"}), user_id="u1")
+    assert call_result(server.post_replay(fallback_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
+    assert redis.data == {}
