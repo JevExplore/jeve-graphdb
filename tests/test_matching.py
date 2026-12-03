@@ -1,7 +1,7 @@
 import pytest
 
 from query_normalization.decompose import clean
-from query_normalization.matching import Unsupported, match, name_value, resolve, term_value
+from query_normalization.matching import Unsupported, indexes, match, name_value, resolve, term_value
 from scripts.eval_decompose import load_cases
 
 pytestmark = pytest.mark.needs_data
@@ -40,6 +40,12 @@ def test_resolve(kind, text, expected):
 def test_role_group(text, codes, method):
     value = term_value("role", text)
     assert (value["codes"], value.get("method")) == (codes, method)
+
+
+@pytest.mark.parametrize("text", ["관리", "관리 역할"])
+def test_role_group_keeps_no_answer(monkeypatch, text):
+    monkeypatch.setitem(indexes("role"), "no_answer", {"관리"})
+    assert term_value("role", text)["codes"] == []
 
 
 def test_eval_terms_resolved():

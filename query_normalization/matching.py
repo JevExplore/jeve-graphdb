@@ -181,7 +181,7 @@ def role_suffix(text):
 def role_group(text):
     """역할 묶음 이름이면 소속 역할 코드 ("관리 역할" → PM, PO, PL, PMO, TL). 사전에 있는 말("자문")은 묶음으로 안 본다."""
     name = GROUP_SUFFIX.sub("", lookup_key(text))
-    return [] if resolve("role", name)[0] else indexes("role")["groups"].get(name, [])
+    return [] if any(resolve("role", name)) else [*indexes("role")["groups"].get(name, [])]
 
 
 def resolve(kind, text):
@@ -208,7 +208,7 @@ def term_value(kind, text):
     code, method = resolve(kind, text)
     if code:
         return {"text": text, "codes": [code], "status": "confirmed", "method": method}
-    if kind == "role" and (codes := role_group(text)):
+    if kind == "role" and not method and (codes := role_group(text)):
         return {"text": text, "codes": codes, "status": "confirmed", "method": "group"}
     return {"text": text, "codes": [], "status": "not_found" if method == "no_answer" else "pending"}
 
