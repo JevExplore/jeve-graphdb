@@ -15,8 +15,8 @@ PROGRAM_ALIAS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
 VERSION = re.compile(r"^(?P<head>.*?\D)\s*v?\d+(?:\.\d+)*[a-z]?$", re.IGNORECASE)
 SPACES = r"\s*"
 LETTER = re.compile(r"[A-Za-z]")
-# 분해가 이름 뒤에 남긴 말. 목록에 이 말로 끝나는 이름은 없다
-SUFFIXES = {"person": re.compile(r"\s*[님씨]$"), **dict.fromkeys(WORKS, re.compile(r"\s*(사업|프로젝트)$"))}
+# 이름에 붙어 오는 말. 원래 글자로 못 찾을 때만 뗀다 ("KEPLA 사업 2차"처럼 가운데 있어도)
+SUFFIXES = {"person": re.compile(r"\s*[님씨]$"), **dict.fromkeys(WORKS, re.compile(r"\s*(사업|프로젝트)(?=\s|$)"))}
 # 찾아볼 목록 순서. 분해의 project 칸은 프로젝트 → 사업, 전 단계 참여 블록은 사업부터 (#70)
 LOOKUP = {"person": ["person"], "client": ["client", "project", "program"],
           "project": ["project", "program", "client"], "program": ["program", "project", "client"]}
@@ -190,18 +190,26 @@ def term_value(kind, text):
 def name_value(kind, text, conditions=None):
     """(칸, 값 객체). 후보가 여럿이면(동명이인) 모두 넣는다.
     고객사·사업·프로젝트는 LOOKUP 순서로 세 목록을 찾아, 찾은 종류의 칸으로 옮긴다 ("SOFA 프로젝트"를 고객사로 분해한 경우).
+    원래 글자로 먼저 찾고, 없으면 붙어 온 말("사업", "프로젝트", "님", "씨")을 떼고 찾는다. 값의 text는 찾은 글자다.
     사업·프로젝트 범위를 좁히는 말(conditions)은 사업·프로젝트 값에만 남긴다."""
-    text = SUFFIXES[kind].sub("", text.strip())
-    for found_kind in LOOKUP[kind]:
-        if codes := find_name(found_kind, text):
-            method = next(iter(codes.values())) if len(codes) == 1 else "all_candidates"
-            value = {"text": text, "codes": sorted(codes), "status": "confirmed", "method": method}
-            break
+    text = text.strip()
+    bare = bare_name(kind, text)
+    hits = ((found_kind, said, codes) for said in dict.fromkeys((text, bare)) for found_kind in LOOKUP[kind]
+            if (codes := find_name(found_kind, said)))
+    if hit := next(hits, None):
+        found_kind, said, codes = hit
+        method = next(iter(codes.values())) if len(codes) == 1 else "all_candidates"
+        value = {"text": said, "codes": sorted(codes), "status": "confirmed", "method": method}
     else:
-        found_kind, value = kind, {"text": text, "codes": [], "status": "not_found"}
+        found_kind, value = kind, {"text": bare, "codes": [], "status": "not_found"}
     if conditions and found_kind in ("program", "project"):
         value["conditions"] = conditions
     return found_kind, value
+
+
+def bare_name(kind, text):
+    """붙어 온 말을 뗀 이름. 떼면 아무것도 안 남으면("프로젝트") 그대로 둔다."""
+    return SUFFIXES[kind].sub("", text).strip() or text
 
 
 def match_names(names):
@@ -248,7 +256,7 @@ def match(result):
         if "person" in block:
             names.append(("person", block.pop("person"), None))
         if project := block.pop("project", None):
-            if not project.get("text", "").strip():
+            if not SUFFIXES["project"].sub("", project.get("text", "")).strip():
                 raise Unsupported("사업이나 프로젝트 이름을 알아보지 못했어요. 이름을 넣어서 다시 물어봐 주세요.")
             kind = "program" if block["type"] == "program_all_stages" else "project"
             names.append((kind, project["text"], project.get("conditions")))
