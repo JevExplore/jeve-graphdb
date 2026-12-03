@@ -99,8 +99,8 @@ def interpret(question, previous, decided, lost, today):
         return decomposed, None, []
     result["names"] = match_names(got["names"]) if result["fallback"] else []
     values = [value for _, value in value_objects([*result["blocks"], *result["names"]])]
-    earlier = earlier_texts(*previous) if previous and got["mode"] == "continue" else []
-    if lost := missing_names(question, values, earlier, decided):
+    earlier = (previous[0], earlier_values(previous[1], decided)) if previous and got["mode"] == "continue" else ()
+    if lost := missing_names(question, values, *earlier):
         raise Missing(lost)
     known = {decision_key(d["field"], d["value"], d.get("clients", ())): d for d in decided}
     used = {}
@@ -175,25 +175,24 @@ def remember(used, key, entry):
         used[key] = None
 
 
-def earlier_texts(question, decomposed):
-    """앞 질문과 앞 검색의 조건 표현. 조건에는 그 전 질문부터 이어 온 것도 있다 ("SKT" → "그중 PM만" → "SKT 말고 KT로")."""
+def earlier_values(decomposed, decided):
+    """앞 검색의 조건 값. 그 전 질문부터 이어 온 것과 Jev로 정한 것도 있다 ("SKT" → "그중 PM만" → "SKT 말고 KT로")."""
     before = match(copy.deepcopy(decomposed))["blocks"] + match_names(decomposed["names"])
-    return [question, *(value["text"] for _, value in value_objects(before))]
+    return [*(value for _, value in value_objects(before)), *(d["value"] for d in decided)]
 
 
-def missing_names(question, values, earlier=(), decided=()):
+def missing_names(question, values, previous_question="", earlier=()):
     """질문에 나온 이름(master, 사전) 중 값 객체 어디에도 없는 표현. 코드가 겹치거나 값 표현 안에 그 이름이 있으면 있는 걸로 본다
     ("KEPLA 4차" 안의 KEPLA). 값 표현 안의 이름도 긴 이름만 보므로 "SKT"가 있다고 KT가 있는 걸로 보지 않는다.
     값 표현 하나에 이름이 둘 이상이면("Java와 Python") 표현으로는 보지 않고 코드로만 본다.
     이어지는 질문에서 앞 질문이나 앞 조건(earlier)에 있던 이름은 안 본다. "SKT 말고 KT로"의 SKT는 일부러 뺀 것이다.
-    코드가 하나인 이름은 앞 질문의 다른 표기도 같은 이름으로 본다 ("SKT" 다음 "SK텔레콤 말고").
-    앞에서 Jev로 정한 값(decided)도 같다 ("유플" 다음 "LG유플러스 말고")."""
+    코드가 하나인 이름은 앞의 다른 표기도 같은 이름으로 본다 ("SKT" 다음 "SK텔레콤 말고", "유플" 다음 "LG유플러스 말고")."""
     codes = {code for value in values for code in value["codes"]}
     present = {lookup_key(text) for value in values if len(inside := mentioned(value["text"])) == 1 for text, _ in inside}
-    earlier = [hit for text in earlier for hit in mentioned(text)]
-    before = {lookup_key(text) for text, _ in earlier}
-    before_codes = {code for _, found in earlier if len(found) == 1 for code in found}
-    before_codes.update(d["value"]["codes"][0] for d in decided if len(d["value"]["codes"]) == 1)
+    hits = [hit for text in [previous_question, *(value["text"] for value in earlier)] for hit in mentioned(text)]
+    before = {lookup_key(text) for text, _ in hits}
+    before_codes = {code for found in [*(found for _, found in hits), *(value["codes"] for value in earlier)]
+                    if len(found) == 1 for code in found}
     return list(dict.fromkeys(text for text, found in mentioned(question)
                               if not found & codes and lookup_key(text) not in present | before
                               and not (len(found) == 1 and found <= before_codes)))
