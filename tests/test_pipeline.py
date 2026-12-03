@@ -226,6 +226,19 @@ def test_continue_mentions_project_judges_again(model, judge):
     pipeline.ask("22년 KEPLA에서 PL만", previous_id=first["session"])
     assert judged
 
+def test_continue_carried_name_reuses_jev_project(model, judge):
+    """이어지는 질문에 넘어온 출발점 이름은 질문에 다시 나오지 않으면 블록처럼 저장한 판정을 쓴다."""
+    (_, outputs), (judged, answers) = model, judge
+    names = [{"field": "project", "text": "KEPLA", "conditions": "22년"}]
+    outputs += [output(fallback={"reason": "PATH"}, names=names),
+                output(fallback={"reason": "PATH"}, names=names, mode="continue")]
+    answers += KEPLA_22_ANSWERS
+    first = pipeline.ask("22년 KEPLA 팀원들이랑 같이 일해 본 사람")
+    judged.clear()
+    second = pipeline.ask("그중에 몇 명이야", previous_id=first["session"])
+    assert judged == []
+    assert second["result"]["names"][0]["codes"] == ["P0768"]
+
 def test_continue_from_session_without_decided(model, judge):
     """판정을 저장하기 전에 만든 세션이면 지금처럼 다시 판정한다."""
     (_, outputs), (judged, answers) = model, judge
