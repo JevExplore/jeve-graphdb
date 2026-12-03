@@ -43,13 +43,27 @@ spec:
             - name: http
               containerPort: 8000
           envFrom:
-            - secretRef: { name: app-secrets }
             - configMapRef: { name: jeve-search-agent-config }
+          # app-secrets는 쓰는 키만 받는다(JWT_SECRET, 로그인용 REDIS_* 제외). 키가 없으면 파드가 안 떠서 배포가 멈춘다
           env:
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: OPENAI_API_KEY }
+            - name: JEV_API_KEY
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: JEV_API_KEY }
+            - name: NEO4J_URI
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_URI }
             - name: NEO4J_USER
               valueFrom:
                 secretKeyRef: { name: app-secrets, key: NEO4J_USERNAME }
-            # app-secrets의 REDIS_*는 로그인용 redis라 쓰지 않고 전용 Redis(agent-redis.yaml)에 붙는다
+            - name: NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_PASSWORD }
+            - name: INTERNAL_API_TOKEN
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: INTERNAL_API_TOKEN }
             - name: REDIS_PASSWORD
               valueFrom:
                 secretKeyRef: { name: jeve-search-agent-redis, key: password }
