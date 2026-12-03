@@ -22,6 +22,8 @@ spec:
         app: jeve-search-agent
     spec:
       serviceAccountName: s3-access
+      # 검색 한 건이 최대 55초(DEADLINE_SECONDS), Spring은 65초까지 기다린다. 롤링 배포 때 진행 중인 검색이 끝날 시간을 준다
+      terminationGracePeriodSeconds: 70
       # 데이터 파일은 이미지에 넣지 않고 뜰 때마다 S3에서 받는다. 앱이 읽는 파일이 하나라도 없거나 비면 여기서 멈춘다
       initContainers:
         - name: fetch-data
@@ -52,6 +54,10 @@ spec:
           args:
             - |
               : "${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN이 비어 있음}"
+              # 데이터 파일을 앱 로더로 한 번 읽어 본다. JSON이 깨졌거나 필요한 칸이 없으면 트래픽 받기 전에 여기서 멈춘다
+              python -c 'from query_normalization.matching import MASTER_FIELDS, indexes, name_index
+              from query_normalization.projects import masters
+              [indexes(kind) for kind in MASTER_FIELDS]; name_index(); masters()'
               exec uvicorn agent.server:app --host 0.0.0.0 --port 8000
           ports:
             - name: http
