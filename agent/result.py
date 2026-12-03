@@ -1,10 +1,15 @@
 """ready 응답에 붙는 context, people, evidence (#77). 칸 뜻은 jeve-server docs/search-agent-api.md 2절."""
+from neo4j.exceptions import ClientError
+
+from cypher_conversion.build import months
 from cypher_conversion.evidence import empty, graph
 from cypher_conversion.graph_format import as_date, nodes, ym
 from cypher_conversion.run import run_cypher
 from query_normalization.matching import value_objects
+from text2cypher.answer import query_failure
 
 TRUNCATED = "결과가 많아 관계 그래프는 일부만 보여 드려요."
+TIMED_OUT = "관계 그래프를 불러오는 데 시간이 너무 오래 걸려 사람만 보여 드려요."
 
 # 프로젝트가 하나뿐인 사업은 단계가 없는 것으로 본다
 PROGRAM_WORK = """MATCH (p:Person)-[r:PARTICIPATED_IN]->(:Project)-[s:IN_PROGRAM]->(g:Program {id: $program}) WHERE p.id IN $ids
@@ -15,9 +20,20 @@ RETURN p.id AS id, COLLECT { MATCH (o:Role) WHERE o.id IN r.role_ids RETURN o.na
 def details(result, ids, today):
     """(context, people, evidence, 안내). ids는 답에 나온 사람. 사람이 없는 답이면 people과 evidence는 비어 있다."""
     found = context(result, today)
-    evidence = graph(result, ids, today) if ids else empty()
-    notes = [TRUNCATED] if evidence.pop("truncated") else []
+    evidence, notes = related(result, ids, today) if ids else (empty(), [])
+    del evidence["truncated"]
     return {"context": found, "people": people(ids, evidence, found["program"]), "evidence": evidence}, notes
+
+
+def related(result, ids, today):
+    """(근거 그래프, 안내). 시간이 초과되면 검색 결과까지 버리지 않게 사람 노드만 준다."""
+    try:
+        found = graph(result, ids, today)
+        return found, [TRUNCATED] if found["truncated"] else []
+    except ClientError as e:
+        if query_failure(e) != "timeout":
+            raise
+    return {**empty(), "nodes": nodes(ids, today), "paths": {i: [] for i in ids}}, [TIMED_OUT]
 
 
 def context(result, today):
@@ -26,7 +42,7 @@ def context(result, today):
     codes = {field: only({c for kind, v in value_objects(blocks) if kind == field for c in v["codes"]})
              for field in ("program", "client")}
     names = {n["id"]: n["name"] for n in nodes(filter(None, codes.values()), today)}
-    return {**{field: {"code": code, "name": names[code]} if code else None for field, code in codes.items()},
+    return {**{field: {"code": code, "name": names[code]} if code in names else None for field, code in codes.items()},
             "criteria": "collab" if together else "program" if any(b.get("program") for b in blocks) else None,
             "period": period(blocks, today)}
 
@@ -46,7 +62,8 @@ def period(blocks, today):
     if asked["kind"] == "current":
         start = today
     elif asked["kind"] == "recent_years":
-        start = f"{int(today[:4]) - asked['value']}{today[4:7]}-01"
+        year, month = divmod(int(today[:4]) * 12 + int(today[5:7]) - 1 - months(asked["value"]), 12)
+        start = f"{year}-{month + 1:02}-01"
     return {"from": ym(start), "to": ym(end or max(start, today))} if start else None
 
 
