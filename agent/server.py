@@ -21,10 +21,13 @@ from fastapi.responses import JSONResponse
 from neo4j.exceptions import DriverError, Neo4jError
 from pydantic import BaseModel
 
-from cypher_conversion.run import run, run_cypher
+from agent.result import details
+from cypher_conversion.build import build_cypher
+from cypher_conversion.run import run_cypher
 from query_normalization import pipeline
 from query_normalization.data import ROOT
 from text2cypher.answer import answer
+from text2cypher.prompt import build_input
 from text2cypher.result import SHOW_ROWS
 
 DEADLINE_SECONDS = 55
@@ -129,11 +132,15 @@ def shown(got, sessions):
             sessions.pop(sid)
             return {"status": "end", "guide": found["message"], "not_found": []}
         searched = {k: found[k] for k in ("shape", "columns", "rows", "total")}
+        cypher, params, ids = found["cypher"], build_input(result, today)[1], []
     else:
-        rows = run(result, today)
+        cypher, params = build_cypher(result, today)
+        rows = run_cypher(cypher, params)
         searched = {"shape": result["answer_shape"], "rows": rows[:SHOW_ROWS], "total": len(rows)}
-    return {"status": "ready", "session_id": sid, "notes": got["notes"], **searched, "rows": plain(searched["rows"])}
-
+        ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
+    added, notes = details(result, ids, today)
+    return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes, **searched, "rows": plain(searched["rows"]),
+            **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid]}}
 
 
 def base_date():
