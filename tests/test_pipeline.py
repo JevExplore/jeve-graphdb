@@ -8,6 +8,7 @@ pytestmark = pytest.mark.needs_data
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}
 MONGO = {**SKT, "tech": {"match": "all", "texts": ["몽고"]}}
+NONE = {"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97}}
 SHARED = {"type": "top_n", "n": 3, "by": "shared_project_count"}
 INVALID = {**SKT, "min_proficiency": "상"}  # 참여 블록에는 숙련도 칸이 없다
 
@@ -331,8 +332,9 @@ def test_either_names_moving_out_ends(model):
     assert len(calls) == 1
 
 
-def test_unknown_names_end_together(model):
+def test_unknown_names_end_together(model, judge):
     _, outputs = model
+    judge[1].append(NONE)
     outputs.append(output({"type": "worked_with", "person": "이서현"},
                           {"type": "participation", "client": {"match": "any", "texts": ["LG전자"]}}))
     before = set(pipeline.SESSIONS)
@@ -390,7 +392,7 @@ def test_names_and_jev_failures_end_together(model, judge):
     (calls, outputs), (judged, answers) = model, judge
     outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["LG전자"]},
                            "tech": {"match": "all", "texts": ["몽고"]}}))
-    answers.append({"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97}})
+    answers += [NONE, NONE]
     got = pipeline.ask("LG전자 프로젝트에서 몽고 쓴 사람")
     assert len(calls) == 1 and len(judged) == 1
     assert [(f["field"], f["text"]) for f in got["not_found"]] == [("client", "LG전자"), ("tech", "몽고")]
@@ -521,8 +523,23 @@ def test_fallback_repeated_name_judged_apart(model, judge):
     assert answers == []
 
 
-def test_fallback_name_not_found_ends(model):
+def test_jev_client_is_noted(model, judge):
+    """사전에 없는 고객사는 블록과 names 모두 Jev로 정하고 어느 회사로 찾았는지 알린다."""
+    (_, outputs), (_, answers) = model, judge
+    typo = {"choice": "C0001 SK텔레콤", "probabilities": {"C0001 SK텔레콤": 0.99}}
+    block = {"type": "participation", "client": {"match": "any", "texts": ["SK텔래콤"]}}
+    outputs.append(output(block, fallback={"reason": "PATH"}, names=[{"field": "client", "text": "SK텔래콤"}]))
+    answers += [typo, typo]
+    got = pipeline.ask("SK텔래콤 프로젝트 했던 사람들이랑 일해 본 사람")
+    value = {"text": "SK텔래콤", "codes": ["C0001"], "status": "confirmed", "method": "jev"}
+    assert got["result"]["blocks"][0]["client"]["values"] == [value]
+    assert got["result"]["names"] == [{"field": "client", **value}]
+    assert got["notes"] == ["'SK텔래콤'에 맞는 고객사를 찾았어요: SK텔레콤"]
+
+
+def test_fallback_name_not_found_ends(model, judge):
     _, outputs = model
+    judge[1].append(NONE)
     outputs.append(output(fallback={"reason": "PATH"}, names=[{"field": "client", "text": "LG전자"}]))
     got = pipeline.ask("LG전자 프로젝트 했던 사람들이랑 일해 본 사람")
     assert got["status"] == "end" and [(f["field"], f["text"]) for f in got["not_found"]] == [("client", "LG전자")]

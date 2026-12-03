@@ -216,6 +216,7 @@ def term_value(kind, text):
 def name_value(kind, text, conditions=None):
     """(칸, 값 객체). 후보가 여럿이면(동명이인) 모두 넣는다.
     고객사·사업·프로젝트는 LOOKUP 순서로 세 목록을 찾아, 찾은 종류의 칸으로 옮긴다 ("SOFA 프로젝트"를 고객사로 분해한 경우).
+    어디에도 없는 고객사는 Jev 판정(pending)으로 넘긴다.
     원래 글자로 먼저 찾고, 없으면 끝에 붙어 온 말("사업", "프로젝트", "님", "씨")을 하나씩 떼며 찾는다.
     사람은 그래도 전체 이름이 없으면 호칭을 뗀 글자로 끝나는 이름을 찾는다.
     그래도 없으면 그 글자들에서 가운데 낀 띄어 쓴 말("KEPLA 사업 2차"의 사업)까지 떼고 찾는다.
@@ -237,7 +238,7 @@ def name_value(kind, text, conditions=None):
         method = next(iter(codes.values())) if len(codes) == 1 else "all_candidates"
         value = {"text": surface, "codes": sorted(codes), "status": "confirmed", "method": method}
     else:
-        found_kind, value = kind, {"text": said[-1], "codes": [], "status": "not_found"}
+        found_kind, value = kind, {"text": said[-1], "codes": [], "status": "pending" if kind == "client" else "not_found"}
     if conditions and found_kind in ("program", "project"):
         value["conditions"] = conditions
     return found_kind, value

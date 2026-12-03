@@ -39,8 +39,17 @@ SPEC = {
         "산업 분야가 아니거나 위 목록에 없는 분야",
         "여러 도메인 중 어느 것인지 표현만으로 정할 수 없음",
     ),
+    "client": (
+        "검색 질문 속 고객사 표현 「{}」는 어느 회사인가? ",
+        "오타, 띄어쓰기, 한글·영문 표기, 줄임말 차이는 무시한다. 같은 그룹의 계열사나 자회사는 다른 회사다. "
+        "목록의 회사 이름 뒤에 다른 사업 이름이 더 붙어 있으면 그 회사의 자회사이므로 목록에 없는 회사로 본다. "
+        "그룹 이름만 적었으면 하나로 정하지 않는다.",
+        "위 목록에 없는 회사(목록에 있는 회사의 자회사 포함)이거나 회사 이름이 아님",
+        "여러 회사 중 어느 것인지 표현만으로 정할 수 없음",
+    ),
 }
-DESCRIBE = {"tech": lambda e: e["category"], "role": lambda e: f"{e['full_name']}, {e['ko_name']}", "domain": lambda e: None}
+DESCRIBE = {"tech": lambda e: e["category"], "role": lambda e: f"{e['full_name']}, {e['ko_name']}", "domain": lambda e: None,
+            "client": lambda e: ", ".join(dict.fromkeys(filter(None, [e["display_name"], e["abbr"]])))}
 
 
 class NoRedirect(HTTPRedirectHandler):

@@ -71,7 +71,7 @@ def test_eval_terms_resolved():
 def test_name_value(kind, text, expected):
     found, value = name_value(kind, text)
     assert (found, value["codes"], value.get("method")) == expected
-    assert value["status"] == ("confirmed" if expected[1] else "not_found")
+    assert value["status"] == ("confirmed" if expected[1] else "pending" if kind == "client" else "not_found")
 
 
 def test_match():
@@ -81,7 +81,7 @@ def test_match():
                           "role": {"match": "any", "texts": ["PM"]}}]}
     block = match(result)["blocks"][0]
     assert [(v["text"], v["codes"], v["status"]) for v in block["client"]["values"]] == [
-        ("SKT", ["C0001"], "confirmed"), ("LG전자", [], "not_found")]
+        ("SKT", ["C0001"], "confirmed"), ("LG전자", [], "pending")]
     assert [(v["text"], v["codes"], v["status"]) for v in block["tech"]["values"]] == [
         ("k8s", ["S0116"], "confirmed"), ("몽고", [], "pending")]
     assert block["role"] == {"match": "any", "values": [
