@@ -209,6 +209,9 @@ def test_co_participants_with_segment_dates_only():
     got = edges([rel("PARTICIPATED_IN", "V0001", "P0001", role_ids=[], tech_ids=[],
                      seg_starts=[date(2021, 2, 1)], seg_ends=[date(2021, 6, 30)])], fake_run(co={("V0001", "P0001"): 2}))
     assert got[0]["attrs"]["co_participant_count"] == 2
+    got = edges([rel("PARTICIPATED_IN", "V0001", "P0001", role_ids=[], tech_ids=[],
+                     start=date(2024, 1, 1), seg_ends=[date(2024, 3, 1)])], fake_run(co={("V0001", "P0001"): 4}))
+    assert got[0]["attrs"]["co_participant_count"] == 4  # 줄 시작일만 있고 구간은 종료일뿐이어도 센다
 
 
 def test_edge_without_end_codes_is_error():

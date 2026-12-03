@@ -278,7 +278,8 @@ def add_co_participants(formatted, groups, run):
     시작일이 없는 참여는 겹침을 알 수 없어 None. 시작일은 periods와 같은 기준(구간 시작일 포함)으로 본다.
     모든 참여 선을 쿼리 한 번으로 센다."""
     dated = [(s, t) for (s, kind, t), rows in groups.items()
-             if kind == "PARTICIPATED_IN" and any(start is not None for r in rows for start, _ in spans(r))]
+             if kind == "PARTICIPATED_IN"
+             and any(r.get("start") is not None or any(start is not None for start, _ in spans(r)) for r in rows)]
     counts = {(r["person"], r["project"]): r["n"] for r in run(CO_PARTICIPANTS, {"pairs": [list(p) for p in dated]})} if dated else {}
     dated = set(dated)
     for e in formatted:
