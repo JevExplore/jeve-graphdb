@@ -61,6 +61,12 @@ GOOD = {
     "문자열 안의 // 와 /* 는 주석이 아님": (
         "MATCH (c:Client) WHERE c.homepage = 'http://x.com/*a' OR c.name = \"a//b\" RETURN c.id AS id",
         {}),
+    "백틱 별칭과 속성 이름은 허용": (
+        "MATCH (`p`:Person) RETURN `p`.name AS `이름`, `p`.`apoc` AS x",
+        {}),
+    "문자열 안의 apoc 문구는 허용": (
+        "MATCH (s:Skill) WHERE s.name = 'apoc.cypher.runFirstColumnSingle()' RETURN s.id AS id",
+        {}),
 }
 
 BAD = {
@@ -78,6 +84,13 @@ BAD = {
     "프로시저 호출": ("CALL db.labels() YIELD label RETURN label", {}),
     "줄바꿈 뒤 프로시저 호출": ("CALL\n    db.labels() YIELD label RETURN label", {}),
     "apoc 호출": ("CALL apoc.periodic.iterate('MATCH (n) RETURN n', 'DETACH DELETE n', {})", {}),
+    "RETURN apoc 함수 호출": ("RETURN apoc.cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS x", {}),
+    "백틱 apoc 네임스페이스 우회": ("RETURN `apoc`.cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS x", {}),
+    "백틱 전체 이름 apoc 우회": ("RETURN `apoc.cypher.runFirstColumnSingle`('MATCH (n) RETURN n', {}) AS x", {}),
+    "백틱과 주석 사이 apoc 우회": ("RETURN `apoc` /* c */ .cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS x", {}),
+    "백틱 db 네임스페이스 우회": ("RETURN `db`.labels() AS x", {}),
+    "백틱 dbms 네임스페이스 우회": ("RETURN `dbms`.info() AS x", {}),
+    "백틱 gds 네임스페이스 우회": ("RETURN `gds`.version() AS x", {}),
     "관리 명령": ("SHOW USERS", {}),
     "다른 DB로 바꾸기": ("USE system MATCH (n) RETURN n", {}),
     "트랜잭션 나눠 실행": ("MATCH (p:Person) CALL (p) { RETURN p.id AS x } IN TRANSACTIONS RETURN x", {}),

@@ -210,3 +210,19 @@ def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay
 
     monkeypatch.delenv("REDIS_URL")
     assert call_result(server.post_replay(valid_body, x_internal_token=None)) == (500, {"error": "CONFIG_MISSING"})
+
+
+def test_replay_block_query_returns_none_total_when_count_times_out(replay_env, monkeypatch):
+    monkeypatch.setattr(server, "run_checked", lambda *a, **kw: ([{"person_id": "V0067", "person_name": "김민수"}], True))
+    monkeypatch.setattr(server, "count_total", lambda *a, **kw: None)
+    body = server.Replay(
+        questions=["q"],
+        cypher="MATCH (p:Person) RETURN p.id AS person_id",
+        cypher_params=stored_params(),
+        user_id="u1",
+    )
+    status, data = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200
+    assert data["status"] == "ready"
+    assert data["total"] is None
+    assert data["rows"] == [{"person_id": "V0067", "person_name": "김민수"}]

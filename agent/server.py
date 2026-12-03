@@ -314,8 +314,6 @@ def replayed(body):
             deadline = monotonic() + BLOCK_TIMEOUT_SECONDS
             rows, cut = run_checked(cypher, rebuilt_params, max_rows=SHOW_ROWS, timeout=BLOCK_TIMEOUT_SECONDS)
             total = count_total(cypher, rebuilt_params, deadline - monotonic()) if cut else len(rows)
-            if cut and total is None:
-                raise Rejected("UPSTREAM_FAILED")
             shape = result.get("answer_shape") or {"type": "find"}
             searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": total}
             ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]

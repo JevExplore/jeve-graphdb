@@ -37,7 +37,7 @@ CODE = re.compile(r"[A-Z]\d{4}", re.IGNORECASE)  # 앞뒤 공백은 떼고 본�
 
 # 문자열, 백틱 이름, 주석. 이 안의 단어는 키워드 검사에서 뺀다 (예: 'SET'이라는 값, `delete` 이름).
 # 한 정규식으로 왼쪽부터 읽어 먼저 시작한 쪽을 따른다. 따로 지우면 'http://x' 안의 //를 주석으로 보고 뒤를 날린다
-TOKEN = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`|//[^\n]*|/\*.*?\*/""", re.DOTALL)
+TOKEN = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`]|``)*`|//[^\n]*|/\*.*?\*/""", re.DOTALL)
 
 
 class CypherRejected(ValueError):
@@ -58,6 +58,19 @@ def split_tokens(cypher):
     return TOKEN.sub(blank, cypher), values
 
 
+def _unquoted_namespaces(cypher):
+    """문자열·주석은 비우고 백틱 식별자만 벗겨 `apoc`.x 같은 네임스페이스 호출 우회를 검사한다."""
+    def replace(m):
+        token = m[0]
+        if token[0] in "'\"":
+            return "''"
+        if token[0] == "`":
+            return token[1:-1].replace("``", "`")
+        return " "
+
+    return TOKEN.sub(replace, cypher)
+
+
 def check_cypher(cypher, params):
     """실행해도 되는 쿼리인지 검사한다. 안 되면 CypherRejected."""
     if not isinstance(cypher, str) or not cypher.strip():
@@ -73,7 +86,7 @@ def check_cypher(cypher, params):
         raise CypherRejected(f"서버 관리용 명령: {m[1].upper()}")
     if PROCEDURE.search(text):
         raise CypherRejected("프로시저 호출은 허용하지 않는다")
-    if NAMESPACE_CALL.search(text):
+    if NAMESPACE_CALL.search(text) or NAMESPACE_CALL.search(_unquoted_namespaces(cypher)):
         raise CypherRejected("확장 함수 호출은 허용하지 않는다")
     if IN_TRANSACTIONS.search(text):
         raise CypherRejected("CALL { } IN TRANSACTIONS는 허용하지 않는다")
