@@ -149,3 +149,15 @@ def test_worked_with_paths_use_formatted_edge_ids(run_cypher):
     got = graph(CASES["함께 일함"], ids)
     worked = [i for found in got["paths"].values() for i in found if "-WORKED_WITH-" in i]
     assert worked and all(i.split("-WORKED_WITH-")[0] < i.split("-WORKED_WITH-")[1] for i in worked)
+
+
+def test_one_base_date_per_call(run_cypher, monkeypatch):
+    """today를 안 넘겨도 기간 조건과 경력 연수가 같은 날을 본다 (호출 중에 날짜가 바뀌어도)."""
+    from cypher_conversion import evidence
+    seen = []
+    real = evidence.evidence_queries
+    monkeypatch.setattr(evidence, "evidence_queries", lambda q, i, today=None: seen.append(today) or real(q, i, today))
+    monkeypatch.setattr(evidence, "subgraph", lambda rels, ids, today=None, run=None: seen.append(today) or
+                        {"nodes": [], "edges": []})
+    graph(query(part(client=any_of(v(SKT)), period={"kind": "recent_years", "value": 3})), ["V0001"])
+    assert len(seen) == 2 and seen[0] is not None and seen[0] == seen[1]
