@@ -161,8 +161,15 @@ def test_uneven_or_empty_segment_arrays(props, got):
 
 def test_unknown_edge_props_are_not_looked_up():
     """처음 보는 선 종류의 속성은 이름 조회에 안 넣어서, 숫자 코드가 섞여도 전체가 실패하지 않는다."""
+    lookup, asked = fake_run(), []
+
+    def run(cypher, params):
+        asked.extend(params["ids"])
+        return lookup(cypher, params)
+
     got = edges([rel("SOMETHING_NEW", "P0001", "X0001", project_ids=[101]),
-                 rel("PARTICIPATED_IN", "V0001", "P0001", role_ids=["R0001"], tech_ids=[])], fake_run())
+                 rel("PARTICIPATED_IN", "V0001", "P0001", role_ids=["R0001"], tech_ids=[])], run)
+    assert asked == ["R0001"]
     assert got[0]["attrs"] == {} and got[1]["attrs"]["roles"] == [{"id": "R0001", "name": "PM"}]
 
 
