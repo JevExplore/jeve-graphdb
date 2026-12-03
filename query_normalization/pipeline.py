@@ -80,6 +80,7 @@ def interpret(question, previous, decided, lost):
     """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, Jev로 정한 값). 끝까지 못 찾은 값은 not_found로 남긴다.
     기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다.
     decided는 이전 세션에서 Jev로 정한 값이다. 이어지는 질문에서 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다.
+    이어지는 질문에 그 표현이 다시 나오면 다시 판정한다. "그중 CDC는 변경 데이터 캡처로"처럼 뜻을 고쳐 묻는 경우다.
     fallback 질문의 names(질문에 나온 이름)도 블록 값처럼 코드를 찾는다. lost는 앞 분해에서 빠진 이름이다."""
     got, _ = decompose(question, previous, missing=lost)
     if got["mode"] != "continue":
@@ -106,9 +107,10 @@ def interpret(question, previous, decided, lost):
     for kind, value in value_objects(result["blocks"]):
         if value["status"] != "pending":
             continue
-        if hit := known.get(decision_key(kind, value)):
+        key = decision_key(kind, value)
+        if (hit := known.get(key)) and not spans(question, value["text"]):
             value.update(codes=hit["value"]["codes"], status="confirmed", method="jev")
-            used[decision_key(kind, value)] = hit
+            remember(used, key, hit)
         else:
             pending.append((kind, value))
     if pending:
@@ -117,12 +119,12 @@ def interpret(question, previous, decided, lost):
         for qid, (kind, value) in zip(questions, pending):
             if code := jev.decided(kind, answers.get(qid, {})):
                 value.update(codes=[code], status="confirmed", method="jev")
-                used[decision_key(kind, value)] = {"field": kind, "to": kind, "value": copy.deepcopy(value)}
+                remember(used, decision_key(kind, value), {"field": kind, "to": kind, "value": copy.deepcopy(value)})
             else:
                 value["status"] = "not_found"
     resolve_projects(question, result, known, used)
     result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
-    return decomposed, result, list(used.values())
+    return decomposed, result, [entry for entry in used.values() if entry]
 
 
 def resolve_projects(question, result, known, used):
@@ -142,17 +144,26 @@ def resolve_projects(question, result, known, used):
             continue
         clients = projects.block_clients(block)
         key = decision_key(field, value, clients)
-        if hit := known.get(key):
+        if (hit := known.get(key)) and not spans(question, value["text"]):
             del block[field]
             block[hit["to"]] = {**hit["value"], "text": value["text"]}
-            used[key] = hit
+            remember(used, key, hit)
         else:
             projects.resolve(question, block)
             to, after = projects.target(block)
             if after is not value and after["status"] == "confirmed":
-                used[key] = {"field": field, "to": to, "value": copy.deepcopy(after), "clients": clients}
+                remember(used, key, {"field": field, "to": to, "value": copy.deepcopy(after), "clients": clients})
         if not named:
             settled[same].append(projects.target(block))
+
+
+def remember(used, key, entry):
+    """판정을 세션에 남길 값으로 모은다. 한 질문에서 같은 키에 다른 코드가 나오면 그 키는 남기지 않는다.
+    남기면 이어지는 질문에서 두 값이 한 코드로 합쳐져 앞 검색과 조건이 달라진다. 다음 질문에서 다시 판정한다."""
+    if key not in used:
+        used[key] = entry
+    elif used[key] and (used[key]["to"], used[key]["value"]["codes"]) != (entry["to"], entry["value"]["codes"]):
+        used[key] = None
 
 
 def missing_names(question, values, previous_question=None):

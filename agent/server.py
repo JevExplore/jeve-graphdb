@@ -11,6 +11,7 @@ import json
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from functools import cache
 
 import openai
@@ -22,11 +23,13 @@ from neo4j.exceptions import DriverError, Neo4jError
 from pydantic import BaseModel, Field
 
 from agent import graph
-from cypher_conversion.evidence import graph as evidence_graph
+from agent.result import details, related
+from cypher_conversion.build import build_cypher
 from cypher_conversion.run import run, run_cypher
 from query_normalization import pipeline
 from query_normalization.data import ROOT
 from text2cypher.answer import answer
+from text2cypher.prompt import build_input
 from text2cypher.result import SHOW_ROWS
 
 DEADLINE_SECONDS = 55
@@ -57,11 +60,11 @@ class Question(BaseModel):
 
 
 class GraphQuery(BaseModel):
-    session_id: str
-    question: str
-    result_people: list[str] = Field(default_factory=list)
-    excluded: list[str] = Field(default_factory=list)
-    user_id: str
+    session_id: str = Field(max_length=128)
+    question: str = Field(max_length=500)
+    result_people: list[str] = Field(default_factory=list, max_length=500)
+    excluded: list[str] = Field(default_factory=list, max_length=500)
+    user_id: str = Field(max_length=128)
 
 
 class Rejected(Exception):
@@ -125,26 +128,24 @@ def post_graph_query(body: GraphQuery, x_internal_token: str | None = Header(Non
         prior = load(body.session_id, body.user_id)
         if not prior or "question" not in prior:
             raise Rejected("SESSION_NOT_FOUND")
-        got = graph.query_graph(
+        return graph.query_graph(
             body.session_id,
             body.question,
             prior,
             body.result_people,
             body.excluded,
-            today=base_date(),
+            today=base_date() or date.today().isoformat(),
             ask=pipeline.ask,
             run_query=run,
             fallback_answer=answer,
-            build_evidence=evidence_graph,
+            build_evidence=related,
         )
-        return got, prior
 
-    result = dispatch(work, x_internal_token, required=REQUIRED)
-    if isinstance(result, JSONResponse):
-        return result
-    got, prior = result
+    got = dispatch(work, x_internal_token, required=REQUIRED)
+    if isinstance(got, JSONResponse):
+        return got
     try:
-        save({body.session_id: prior}, (), body.user_id)
+        touch(body.session_id)
     except UPSTREAM as e:
         log.warning("외부 호출 실패: %s", type(e).__name__)
         return error("UPSTREAM_FAILED")
@@ -218,18 +219,22 @@ def shown(got, sessions):
         return {"status": "end", "guide": got["message"], "not_found": got.get("not_found", [])}
     sid = got["session"]
     result = got["result"]
-    today = base_date()
+    today = base_date() or date.today().isoformat()
     if result["fallback"]:
         found = answer(result, today)
         if found["status"] != "ok":
             sessions.pop(sid)
             return {"status": "end", "guide": found["message"], "not_found": []}
         searched = {k: found[k] for k in ("shape", "columns", "rows", "total")}
+        cypher, params, ids = found["cypher"], build_input(result, today)[1], []
     else:
-        rows = run(result, today)
+        cypher, params = build_cypher(result, today)
+        rows = run_cypher(cypher, params)
         searched = {"shape": result["answer_shape"], "rows": rows[:SHOW_ROWS], "total": len(rows)}
-    return {"status": "ready", "session_id": sid, "notes": got["notes"], **searched, "rows": plain(searched["rows"])}
-
+        ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
+    added, notes = details(result, ids, today)
+    return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes, **searched, "rows": plain(searched["rows"]),
+            **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid]}}
 
 
 def base_date():
@@ -274,3 +279,9 @@ def save(sessions, gone, user_id):
         for sid in gone:
             tx.delete(SESSION_KEY.format(sid))
         tx.execute()
+
+
+def touch(sid):
+    """기존 세션 내용은 건드리지 않고 TTL만 연장한다. 이미 만료·삭제된 세션은 되살리지 않는다."""
+    ttl = int(os.getenv("ASK_SESSION_TTL_SECONDS", "1800"))
+    store().expire(SESSION_KEY.format(sid), ttl)

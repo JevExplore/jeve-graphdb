@@ -13,8 +13,8 @@ from contextlib import contextmanager
 
 from neo4j import READ_ACCESS
 
+from agent.result import related as related_evidence
 from cypher_conversion import evidence as evidence_mod
-from cypher_conversion.build import check_query
 from cypher_conversion.graph_format import (
     KIND_OF,
     as_date,
@@ -43,6 +43,17 @@ LABEL_OF = {
     "skill": "Skill",
 }
 
+EDGE_TYPES = (
+    "PARTICIPATED_IN",
+    "PRE_HIRE_SERVED",
+    "IN_PROGRAM",
+    "FOR_CLIENT",
+    "IN_DOMAIN",
+    "HAS_SKILL",
+    "WORKED_WITH",
+)
+EDGE_PATTERN = "|".join(EDGE_TYPES)
+
 ROLE_SKILL_NAMES = """MATCH (n:Role) WHERE n.id IN $ids RETURN n.id AS id, n.name AS name
 UNION ALL
 MATCH (n:Skill) WHERE n.id IN $ids RETURN n.id AS id, n.name AS name"""
@@ -67,8 +78,11 @@ RETURN c.id AS client_code, coalesce(c.official_name, c.name) AS client_name, pr
 RESULT_SCOPE_CUES = (
     "이 중",
     "이중",
+    "이들 중",
+    "이들중",
     "결과 중",
     "결과중",
+    "결과에서",
     "그중",
     "그 중",
     "이 사람",
@@ -76,6 +90,8 @@ RESULT_SCOPE_CUES = (
     "이분",
     "이 분들",
     "이분들",
+    "해당 인원",
+    "위 사람",
     "현재 결과",
     "위 결과",
     "목록 중",
@@ -85,7 +101,19 @@ RESULT_SCOPE_CUES = (
     "여기서",
 )
 
-REPLACE_SCOPE_CUES = ("말고", "대신", "바꿔")
+GLOBAL_SCOPE_CUES = (
+    "전체에서",
+    "전체 중",
+    "전체중",
+    "회사 전체",
+    "사람 말고",
+    "사람들 말고",
+    "인원 말고",
+    "결과 말고",
+    "결과 대신",
+)
+
+NO_PEOPLE_NOTE = "그래프에서 인물을 찾을 수 있는 질문으로 다시 물어봐 주세요."
 
 
 class NotFound(Exception):
@@ -127,7 +155,7 @@ def neighbors(node_id, limit=DEFAULT_LIMIT, today=None, run=None):
             raise NotFound(node_id)
 
         rows = tx_run(
-            f"""MATCH (n:{label} {{id: $id}})-[]-(m)
+            f"""MATCH (n:{label} {{id: $id}})-[:{EDGE_PATTERN}]-(m)
 WHERE m.id IS NOT NULL AND m.id <> n.id
   AND (m:Person OR m:Project OR m:Program OR m:Client OR m:Domain OR m:Skill)
 WITH DISTINCT m
@@ -151,7 +179,7 @@ RETURN m.id AS id,
 
         rels = (
             tx_run(
-                f"""MATCH (n:{label} {{id: $id}})-[r]-(m)
+                f"""MATCH (n:{label} {{id: $id}})-[r:{EDGE_PATTERN}]-(m)
 WHERE m.id IN $kept_ids
 RETURN type(r) AS type, startNode(r).id AS source, endNode(r).id AS target,
        properties(r) AS props, elementId(r) AS element_id""",
@@ -170,18 +198,26 @@ def has_result_cue(question):
     return any(cue in text for cue in RESULT_SCOPE_CUES)
 
 
-def has_replace_cue(question):
+def has_global_cue(question):
     text = question or ""
-    return any(cue in text for cue in REPLACE_SCOPE_CUES)
+    return any(cue in text for cue in GLOBAL_SCOPE_CUES)
 
 
 def decide_scope(question, mode):
     """질문 표현과 분해 mode를 보고 결과 안 좁히기(result) / 전체(all)를 정한다."""
+    if has_global_cue(question):
+        return "all"
     if has_result_cue(question):
         return "result"
-    if mode == "continue" and not has_replace_cue(question):
+    if mode == "continue":
         return "result"
     return "all"
+
+
+def narrowed(result, people, negate=False):
+    """조회 전에 사람 코드 블록을 붙여 top_n·fallback에서도 결과 인물/숨김 필터가 먼저 적용되게 한다."""
+    person = {"status": "confirmed", "codes": sorted(people)}
+    return {**result, "blocks": [*result["blocks"], {"type": "person", "negate": negate, "person": person}]}
 
 
 def extract_people(rows):
@@ -261,16 +297,10 @@ def build_label(name, pid, edge_ids, nodes_by_id, edges_by_id):
     return f"{display} — {' · '.join(parts[:2])}"
 
 
-def fallback_evidence(result, matched_ids, today, build_evidence, run=None):
-    """fallback 질의의 근거 그래프. 블록이 유효하면 근거 경로를 쓰고, 아니면 인물 노드만 돌려준다."""
+def fallback_evidence(matched_ids, today, run=None):
+    """fallback 질의는 사람 노드만 근거 그래프로 돌려준다."""
     if not matched_ids:
         return evidence_mod.empty()
-    if result.get("blocks") and (result.get("answer_shape") or {}).get("type") not in evidence_mod.NUMBER_SHAPES:
-        try:
-            check_query(result)
-            return build_evidence(result, matched_ids, today)
-        except ValueError:
-            pass
     with read_tx(run) as tx_run:
         found = format_nodes(matched_ids, today=today, run=tx_run)
     return {"nodes": found, "edges": [], "paths": {pid: [] for pid in matched_ids}, "truncated": False}
@@ -286,7 +316,7 @@ def query_graph(
     ask=pipeline.ask,
     run_query=run_blocks,
     fallback_answer=run_fallback,
-    build_evidence=evidence_mod.graph,
+    build_evidence=related_evidence,
     run=None,
 ):
     """결과 그래프 위에서 관계를 다시 묻는다 (명세 5절).
@@ -301,8 +331,9 @@ def query_graph(
     got = ask(question, session_id, scratch)
     if got["status"] == "end":
         notes = [got["message"]] if got.get("message") else []
+        scope = "all" if has_global_cue(question) else ("result" if has_result_cue(question) else "all")
         return {
-            "scope": "result" if has_result_cue(question) else "all",
+            "scope": scope,
             "notes": notes,
             "items": [],
             "evidence": {"nodes": [], "edges": []},
@@ -314,7 +345,6 @@ def query_graph(
     excluded_set = set(excluded or ())
     result_set = set(result_people or ()) - excluded_set
 
-    query_for_evidence = result
     is_count = not result.get("fallback") and (result.get("answer_shape") or {}).get("type") == "count"
 
     if scope == "result" and not result_set:
@@ -322,26 +352,41 @@ def query_graph(
             notes.append("조건에 맞는 인원은 0명이에요.")
         return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
 
+    # 조회 전에 사람 블록으로 좁혀 top_n·fallback(100건 절단)에서도 결과 인물/숨김 필터가 먼저 적용되게 한다
+    if scope == "result":
+        query_for_search = narrowed(result, result_set)
+    elif excluded_set:
+        query_for_search = narrowed(result, excluded_set, negate=True)
+    else:
+        query_for_search = result
+
+    query_for_evidence = query_for_search
+
     if result.get("fallback"):
-        found = fallback_answer(result, today)
+        found = fallback_answer(query_for_search, today)
         if found["status"] != "ok":
             if found.get("message"):
                 notes.append(found["message"])
             return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
-        people = extract_people(found.get("rows") or [])
+        found_rows = found.get("rows") or []
+        people = extract_people(found_rows)
+        if not people and (found_rows or (found.get("shape") or {}).get("type") == "value"):
+            notes.append(NO_PEOPLE_NOTE)
+            return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
     else:
         shape_type = (result.get("answer_shape") or {}).get("type")
         if is_count:
-            query_for_evidence = {**result, "answer_shape": {"type": "find"}}
+            query_for_evidence = {**query_for_search, "answer_shape": {"type": "find"}}
             rows = run_query(query_for_evidence, today)
             people = extract_people(rows)
         elif shape_type in evidence_mod.NUMBER_SHAPES:
-            notes.append("그래프에서 인물을 찾을 수 있는 질문으로 다시 물어봐 주세요.")
+            notes.append(NO_PEOPLE_NOTE)
             return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
         else:
-            rows = run_query(result, today)
+            rows = run_query(query_for_search, today)
             people = extract_people(rows)
 
+    # LLM(fallback)이 조건 블록을 빠뜨릴 수 있으므로 조회 후에도 한 번 더 거른다
     filtered = [
         (pid, pname)
         for pid, pname in people
@@ -354,15 +399,14 @@ def query_graph(
     matched_ids = [pid for pid, _ in shown]
 
     if not matched_ids:
-        ev = evidence_mod.empty()
+        ev, more = evidence_mod.empty(), []
     elif result.get("fallback"):
-        ev = fallback_evidence(result, matched_ids, today, build_evidence, run=run)
+        ev, more = fallback_evidence(matched_ids, today, run=run), []
     else:
-        ev = build_evidence(query_for_evidence, matched_ids, today)
+        ev, more = build_evidence(query_for_evidence, matched_ids, today)
+    notes.extend(more)
 
     ev = strip_excluded(ev, excluded_set)
-    if ev.get("truncated"):
-        notes.append(f"근거 그래프가 커서 상위 {evidence_mod.MAX_NODES}개 노드만 표시했어요.")
 
     nodes_by_id = {n["id"]: n for n in ev["nodes"]}
     edges_by_id = {e["id"]: e for e in ev["edges"]}
@@ -423,17 +467,19 @@ def extract_period(rows):
 
 
 def history_sort_key(entry):
-    """이력 최근 순: 진행 중(시작일 내림차순) → 종료일 내림차순 → 기간 없음 뒤로 → 코드 오름차순."""
+    """이력 최근 순: 진행 중(시작일 내림차순) → 종료일 내림차순 → 기간 없음 뒤로 → 코드·이름 오름차순."""
     earliest, latest, ongoing = entry["sort_dates"]
-    code = entry["item"]["code"]
+    item = entry["item"]
+    client_code = (entry.get("client") or {}).get("code") or ""
+    tie = (0 if entry["in_house"] else 1, item["code"] or "", client_code, item["name"] or "", item["role"] or "")
     if ongoing and earliest is not None:
-        return (0, -earliest.toordinal(), 0, code)
+        return (0, -earliest.toordinal(), 0, tie)
     if latest is not None:
         start_ord = -earliest.toordinal() if earliest is not None else 0
-        return (1, -latest.toordinal(), start_ord, code)
+        return (1, -latest.toordinal(), start_ord, tie)
     if earliest is not None:
-        return (1, -earliest.toordinal(), 0, code)
-    return (2, 0, 0, code)
+        return (1, -earliest.toordinal(), 0, tie)
+    return (2, 0, 0, tie)
 
 
 def format_period(earliest, latest):
@@ -448,6 +494,7 @@ def person_projects(person_id, program_code=None, run=None):
     """인물 상세 모달용 프로젝트 이력 조회 (명세 6절).
 
     사번·팀·직무·등급·입사일 등 인사 정보는 포함하지 않는다.
+    입사 전 이력은 사내 프로젝트 코드와 겹치지 않도록 code=None, in_house=False로 내려준다.
     없는 인물이면 NotFound를 올린다.
     """
     if not str(person_id).startswith("V"):
@@ -500,6 +547,7 @@ def person_projects(person_id, program_code=None, run=None):
             "sort_dates": (earliest, latest, ongoing),
             "item": {
                 "code": code,
+                "in_house": True,
                 "name": head["name"],
                 "phase": format_phase(program.get("order")) if program else None,
                 "period": format_period(earliest, latest),
@@ -522,7 +570,8 @@ def person_projects(person_id, program_code=None, run=None):
             "client": {"code": client_code, "name": client_name},
             "sort_dates": (earliest, latest, ongoing),
             "item": {
-                "code": client_code,
+                "code": None,
+                "in_house": False,
                 "name": f"{client_name} (입사 전)" if client_name else "입사 전 이력",
                 "phase": None,
                 "period": format_period(earliest, latest),

@@ -5,10 +5,11 @@ import time
 
 import pytest
 from fastapi.responses import JSONResponse
-from neo4j.exceptions import ServiceUnavailable
+from neo4j.exceptions import ClientError, ServiceUnavailable
 from neo4j.time import Date
+from pydantic import ValidationError
 
-from agent import graph, server
+from agent import graph, result as result_mod, server
 from tests.test_agent import FakeRedis, SKT, TTL, output
 
 
@@ -29,12 +30,14 @@ def env(monkeypatch):
 
 # ---------------------------------------------------------------- 1. GET /graph/nodes/{id}/neighbors
 
-def fake_neighbor_run(exists=True, neighbor_rows=(), rel_rows=(), node_rows_by_label=None, names=None, co_counts=None):
+def fake_neighbor_run(exists=True, neighbor_rows=(), rel_rows=(), node_rows_by_label=None, names=None, co_counts=None, seen=None):
     node_rows_by_label = node_rows_by_label or {}
     names = names or {}
     co_counts = co_counts or {}
 
     def run(cypher, params):
+        if seen is not None:
+            seen.append(cypher)
         if "RETURN n.id AS id LIMIT 1" in cypher:
             return [{"id": params["id"]}] if exists else []
         if "AS ref_end" in cypher:
@@ -57,7 +60,7 @@ def fake_neighbor_run(exists=True, neighbor_rows=(), rel_rows=(), node_rows_by_l
 
 
 def test_neighbors_sort_truncate_and_undirected():
-    """기준월 내림차순 → 같은 월이면 id 오름차순 → 기준월 없음 뒤로(id 오름차순) 자르고 WORKED_WITH 방향 정규화."""
+    """기준월 내림차순 → 같은 월이면 id 오름차순 → 기준월 없음 뒤로(id 오름차순) 자르고 7종 관계·WORKED_WITH 정규화."""
     neighbor_rows = [
         {"id": "S0010", "ref_end": None},
         {"id": "C0002", "ref_end": None},
@@ -90,12 +93,14 @@ def test_neighbors_sort_truncate_and_undirected():
              "client": [], "domain": [], "program": [], "headcount": 3},
         ],
     }
+    seen = []
     run = fake_neighbor_run(
         neighbor_rows=neighbor_rows,
         rel_rows=rel_rows,
         node_rows_by_label=node_rows,
         names={"R0001": "PM", "S0010": "React", "P0001": "프로젝트1"},
         co_counts={("V0067", "P0001"): 3},
+        seen=seen,
     )
 
     got = graph.neighbors("V0067", limit=2, today="2026-12-01", run=run)
@@ -107,6 +112,11 @@ def test_neighbors_sort_truncate_and_undirected():
     assert (worked["id"], worked["source"], worked["target"]) == ("V0001-WORKED_WITH-V0067", "V0001", "V0067")
     joined = next(e for e in got["edges"] if e["type"] == "PARTICIPATED_IN")
     assert joined["attrs"]["co_participant_count"] == 3
+    # 이웃 탐색·선 조회 쿼리 모두 7종 관계 타입을 명시적으로 제한
+    neighbor_cypher = next(c for c in seen if "AS ref_end" in c)
+    rel_cypher = next(c for c in seen if "elementId(r) AS element_id" in c)
+    assert f"[:{graph.EDGE_PATTERN}]" in neighbor_cypher
+    assert f"[r:{graph.EDGE_PATTERN}]" in rel_cypher
 
 
 def test_neighbors_undated_tiebreaker_and_empty_neighbors():
@@ -182,9 +192,10 @@ def seed_session(redis, sid="s-1", user="u1", q="SKT 프로젝트 한 사람"):
     )
 
 
-def test_graph_query_result_scope_and_session_preserved(env, monkeypatch):
+def test_graph_query_result_scope_and_session_touched_not_overwritten(env, monkeypatch):
     redis = env
     seed_session(redis, "s-1", "u1")
+    redis.ttl[server.SESSION_KEY.format("s-1")] = 60
 
     def fake_ask(q, prev, sessions):
         assert prev == "s-1"
@@ -202,13 +213,19 @@ def test_graph_query_result_scope_and_session_preserved(env, monkeypatch):
             },
         }
 
+    captured = []
+
+    def fake_run(result, today):
+        captured.append(result)
+        return [
+            {"person_id": "V0071", "person_name": "이성진"},
+            {"person_id": "V0090", "person_name": "숨김인물"},
+            {"person_id": "V0999", "person_name": "결과밖인물"},
+        ]
+
     monkeypatch.setattr(server.pipeline, "ask", fake_ask)
-    monkeypatch.setattr(server, "run", lambda result, today: [
-        {"person_id": "V0071", "person_name": "이성진"},
-        {"person_id": "V0090", "person_name": "숨김인물"},
-        {"person_id": "V0999", "person_name": "결과밖인물"},
-    ])
-    monkeypatch.setattr(server, "evidence_graph", lambda result, ids, today: {
+    monkeypatch.setattr(server, "run", fake_run)
+    monkeypatch.setattr(server, "related", lambda result, ids, today: ({
         "nodes": [
             {"id": "V0071", "kind": "person", "name": "이성진", "attrs": {}},
             {"id": "S0120", "kind": "skill", "name": "React", "attrs": {}},
@@ -218,7 +235,7 @@ def test_graph_query_result_scope_and_session_preserved(env, monkeypatch):
         ],
         "paths": {"V0071": ["V0071-HAS_SKILL-S0120"]},
         "truncated": False,
-    })
+    }, []))
 
     body = server.GraphQuery(
         session_id="s-1",
@@ -238,9 +255,96 @@ def test_graph_query_result_scope_and_session_preserved(env, monkeypatch):
         "edge_ids": ["V0071-HAS_SKILL-S0120"],
     }]
     assert [n["id"] for n in got["evidence"]["nodes"]] == ["V0071", "S0120"]
-    # 원래 세션의 질문·분해 결과는 덮어쓰지 않고 유지되며 새 임시 세션도 저장하지 않음
+    # 조회 전 person 블록으로 result_people - excluded가 주입됨
+    assert captured[0]["blocks"][-1] == {
+        "type": "person",
+        "negate": False,
+        "person": {"status": "confirmed", "codes": ["V0067", "V0071"]},
+    }
+    # 원래 세션 내용 유지, EXPIRE로 TTL 연장, 새 임시 세션 미저장
     assert set(redis.data) == {server.SESSION_KEY.format("s-1")}
     assert redis.session("s-1")["question"] == "SKT 프로젝트 한 사람"
+    assert redis.ttl[server.SESSION_KEY.format("s-1")] == TTL
+
+
+def test_graph_query_touch_does_not_resurrect_expired_session(env, monkeypatch):
+    """요청 실행 중 만료·삭제된 세션은 EXPIRE만 호출하므로 되살아나지 않는다."""
+    redis = env
+    seed_session(redis, "s-1", "u1")
+
+    def expire_mid_flight(q, prev, sessions):
+        redis.delete(server.SESSION_KEY.format("s-1"))
+        return {"status": "end", "message": "없음"}
+
+    monkeypatch.setattr(server.pipeline, "ask", expire_mid_flight)
+    body = server.GraphQuery(session_id="s-1", question="이 중 React", user_id="u1")
+    status, _ = call_result(server.post_graph_query(body, x_internal_token=None))
+    assert status == 200
+    assert server.SESSION_KEY.format("s-1") not in redis.data
+
+
+def test_graph_query_narrows_before_top_n_and_fallback():
+    """top_n과 fallback 모두 조회 전에 사람 블록(result_set / negate excluded)을 붙여 먼저 좁힌다."""
+    prior = {"question": "Java 경험자", "decomposed": output(SKT)}
+    seen_queries = []
+
+    def fake_ask_top_n(q, prev, sessions):
+        return {
+            "status": "ready", "session": "tmp", "notes": [],
+            "result": {
+                "mode": "continue",
+                "blocks": [{"type": "participation"}],
+                "answer_shape": {"type": "top_n", "n": 3, "by": "days"},
+                "fallback": None,
+            },
+        }
+
+    def fake_run(q, today):
+        seen_queries.append(q)
+        # 마지막 person 블록이 붙어 있어야 상위 3명이 결과 인물 안에서 뽑힘
+        allowed = set(q["blocks"][-1]["person"]["codes"])
+        assert allowed == {"V0010", "V0011", "V0012"}
+        return [{"person_id": pid, "person_name": f"이름{pid}"} for pid in sorted(allowed)]
+
+    got = graph.query_graph(
+        "s-1", "이 중 Java 제일 오래 쓴 3명", prior,
+        result_people=["V0010", "V0011", "V0012", "V0099"], excluded=["V0099"],
+        today="2026-12-01",
+        ask=fake_ask_top_n,
+        run_query=fake_run,
+        build_evidence=lambda q, ids, today: ({
+            "nodes": [{"id": pid, "kind": "person", "name": f"이름{pid}", "attrs": {}} for pid in ids],
+            "edges": [], "paths": {pid: [] for pid in ids}, "truncated": False,
+        }, []),
+    )
+    assert [i["person_id"] for i in got["items"]] == ["V0010", "V0011", "V0012"]
+    # blocks[0] 측정 대상 블록은 유지되고 person 블록이 뒤에 붙음
+    assert seen_queries[0]["blocks"][0]["type"] == "participation"
+    assert seen_queries[0]["blocks"][-1] == {
+        "type": "person", "negate": False, "person": {"status": "confirmed", "codes": ["V0010", "V0011", "V0012"]},
+    }
+
+    # fallback + scope="all" + excluded → negate=True person 블록 주입
+    seen_fb = []
+    fb_got = graph.query_graph(
+        "s-1", "가장 최근 투입된 사람", prior,
+        result_people=["V0010"], excluded=["V0090"],
+        today="2026-12-01",
+        ask=lambda *_: {
+            "status": "ready", "session": "tmp", "notes": [],
+            "result": {"mode": "new", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}},
+        },
+        fallback_answer=lambda q, today: seen_fb.append(q) or {
+            "status": "ok", "shape": {"type": "table", "kind": "person"},
+            "rows": [{"person_id": "V0010", "person_name": "김민수"}],
+        },
+        run=lambda c, p: [{"id": "V0010", "name": "김민수", "start": None, "hire": None,
+                           "project_count": 1, "colleague_count": 0, "top_skills": []}],
+    )
+    assert seen_fb[0]["blocks"][-1] == {
+        "type": "person", "negate": True, "person": {"status": "confirmed", "codes": ["V0090"]},
+    }
+    assert [i["person_id"] for i in fb_got["items"]] == ["V0010"]
 
 
 def test_graph_query_all_scope_excludes_hidden_from_items_and_evidence():
@@ -256,7 +360,7 @@ def test_graph_query_all_scope_excludes_hidden_from_items_and_evidence():
 
     def fake_ev(result, ids, today):
         assert ids == ["V0071", "V0200"]
-        return {
+        return ({
             "nodes": [
                 {"id": "V0071", "kind": "person", "name": "이성진", "attrs": {}},
                 {"id": "V0200", "kind": "person", "name": "박지성", "attrs": {}},
@@ -273,7 +377,7 @@ def test_graph_query_all_scope_excludes_hidden_from_items_and_evidence():
                 "V0200": ["V0067-WORKED_WITH-V0200"],
             },
             "truncated": True,
-        }
+        }, [result_mod.TRUNCATED])
 
     got = graph.query_graph(
         "s-1",
@@ -297,10 +401,37 @@ def test_graph_query_all_scope_excludes_hidden_from_items_and_evidence():
     assert got["items"][0]["edge_ids"] == ["V0067-WORKED_WITH-V0071"]
     assert "V0090" not in {n["id"] for n in got["evidence"]["nodes"]}
     assert all("V0090" not in (e["source"], e["target"]) for e in got["evidence"]["edges"])
-    assert any("500" in note for note in got["notes"])
+    assert result_mod.TRUNCATED in got["notes"]
 
 
-def test_graph_query_end_and_count_and_fallback():
+def test_graph_query_evidence_timeout_falls_back_to_person_nodes(monkeypatch):
+    """근거 그래프가 시간 초과되면 502 대신 사람 노드와 TIMED_OUT 안내를 돌려준다."""
+    prior = {"question": "SKT 프로젝트 한 사람", "decomposed": output(SKT)}
+
+    def slow_graph(*_):
+        err = ClientError("timeout")
+        err._neo4j_code = "Neo.ClientError.Transaction.TransactionTimedOut"
+        raise err
+
+    monkeypatch.setattr(result_mod, "graph", slow_graph)
+    monkeypatch.setattr(result_mod, "nodes", lambda ids, today: [
+        {"id": i, "kind": "person", "name": "이성진", "attrs": {}} for i in ids
+    ])
+
+    got = graph.query_graph(
+        "s-1", "이 중 React 써 본 사람", prior, result_people=["V0071"], today="2026-12-01",
+        ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
+                        "result": {"mode": "continue", "blocks": [], "answer_shape": {"type": "find"}, "fallback": None}},
+        run_query=lambda *_: [{"person_id": "V0071", "person_name": "이성진"}],
+        build_evidence=result_mod.related,
+    )
+    assert [i["person_id"] for i in got["items"]] == ["V0071"]
+    assert [n["id"] for n in got["evidence"]["nodes"]] == ["V0071"]
+    assert got["evidence"]["edges"] == []
+    assert result_mod.TIMED_OUT in got["notes"]
+
+
+def test_graph_query_end_count_and_fallback_non_person():
     prior = {"question": "SKT 프로젝트 한 사람", "decomposed": output(SKT)}
 
     end_got = graph.query_graph(
@@ -315,8 +446,8 @@ def test_graph_query_end_and_count_and_fallback():
         ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
                         "result": {"mode": "continue", "blocks": [], "answer_shape": {"type": "count"}, "fallback": None}},
         run_query=lambda q, _: [{"person_id": "V0071", "person_name": "이성진"}] if q["answer_shape"]["type"] == "find" else [],
-        build_evidence=lambda q, ids, _: {"nodes": [{"id": "V0071", "kind": "person", "name": "이성진", "attrs": {}}],
-                                          "edges": [], "paths": {"V0071": []}, "truncated": False},
+        build_evidence=lambda q, ids, _: ({"nodes": [{"id": "V0071", "kind": "person", "name": "이성진", "attrs": {}}],
+                                           "edges": [], "paths": {"V0071": []}, "truncated": False}, []),
     )
     assert [i["person_id"] for i in count_got["items"]] == ["V0071"]
     assert any("1명" in n for n in count_got["notes"])
@@ -330,8 +461,17 @@ def test_graph_query_end_and_count_and_fallback():
     )
     assert fb_empty["items"] == [] and fb_empty["notes"] == ["결과가 없어요."]
 
+    # fallback ok지만 인물 없는 결과(value / 비인물 table) → 안내 note 추가
+    fb_value = graph.query_graph(
+        "s-1", "평균 경력", prior, result_people=["V0071"],
+        ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
+                        "result": {"mode": "new", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "AGG"}}},
+        fallback_answer=lambda *_: {"status": "ok", "shape": {"type": "value"}, "rows": [{"value": 5.2}]},
+    )
+    assert fb_value["items"] == [] and fb_value["notes"] == [graph.NO_PEOPLE_NOTE]
 
-def test_graph_query_session_not_found_and_deadline(env, monkeypatch):
+
+def test_graph_query_session_not_found_deadline_and_bounds(env, monkeypatch):
     redis = env
     seed_session(redis, "s-1", "u1")
 
@@ -344,21 +484,33 @@ def test_graph_query_session_not_found_and_deadline(env, monkeypatch):
     legacy_body = server.GraphQuery(session_id="legacy", question="이 중 React", user_id="u1")
     assert call_result(server.post_graph_query(legacy_body, x_internal_token=None)) == (404, {"error": "SESSION_NOT_FOUND"})
 
-    # 제한 시간 초과 시 502, 세션 저장 호출 안 됨
-    saved = []
-    monkeypatch.setattr(server, "save", lambda *a: saved.append(a))
+    # 입력 상한 검증 (question > 500자, result_people > 500개)
+    with pytest.raises(ValidationError):
+        server.GraphQuery(session_id="s-1", question="a" * 501, user_id="u1")
+    with pytest.raises(ValidationError):
+        server.GraphQuery(session_id="s-1", question="q", result_people=[f"V{i:04d}" for i in range(501)], user_id="u1")
+
+    # 제한 시간 초과 시 502, touch 미호출
+    touched = []
+    monkeypatch.setattr(server, "touch", lambda sid: touched.append(sid))
     monkeypatch.setattr(server, "DEADLINE_SECONDS", 0.05)
     monkeypatch.setattr(server.pipeline, "ask", lambda *a: time.sleep(0.25) or {"status": "end", "message": "x"})
     body = server.GraphQuery(session_id="s-1", question="이 중 React", user_id="u1")
     assert call_result(server.post_graph_query(body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
     time.sleep(0.3)
-    assert saved == []
+    assert touched == []
 
 
 def test_decide_scope_rules():
     assert graph.decide_scope("이 중 React를 써 본 사람", "new") == "result"
+    assert graph.decide_scope("이들 중 AWS 경험자", "new") == "result"
+    assert graph.decide_scope("결과에서 PM만", "new") == "result"
     assert graph.decide_scope("React도 해 본 사람", "continue") == "result"
-    assert graph.decide_scope("SKT 말고 KT 한 사람", "continue") == "all"
+    # 기술 조건만 바꾸는 이어 묻기는 결과 안 유지
+    assert graph.decide_scope("React 말고 Vue 써 본 사람", "continue") == "result"
+    # 범위를 전체로 넓히는 표현은 all
+    assert graph.decide_scope("이 사람들 말고 다른 사람", "continue") == "all"
+    assert graph.decide_scope("전체에서 React 써 본 사람", "continue") == "all"
     assert graph.decide_scope("SOFA를 함께 한 사람", "new") == "all"
 
 
@@ -384,7 +536,7 @@ def fake_person_run(exists=True, skills=(), in_house=(), pre_hire=(), names=None
 
 
 def test_person_projects_full_history_program_and_pre_hire():
-    """진행 중 → 종료일 최근 순 → 기간 없음 순 정렬, 중복 고객사 제거, 사업 필터, 입사 전 이력, 인사 정보 제외."""
+    """진행 중 → 종료일 최근 순 → 기간 없음 순 정렬, 중복 고객사 제거, 사업 필터, 입사 전 code=None·in_house=False."""
     run = fake_person_run(
         skills=["프로젝트 계획 수립", "Java", "Oracle"],
         in_house=[
@@ -419,10 +571,16 @@ def test_person_projects_full_history_program_and_pre_hire():
             },
         ],
         pre_hire=[
+            # 같은 고객사 C0045에 입사 전 이력 2건 → 둘 다 code=None, in_house=False로 구분되며 충돌 없음
             {
                 "client_code": "C0045", "client_name": "삼성전자",
                 "props": {"start": Date(2019, 1, 1), "end": Date(2020, 12, 31),
                           "role_ids": ["R0002"], "tech_ids": ["S0001"]},
+            },
+            {
+                "client_code": "C0045", "client_name": "삼성전자",
+                "props": {"start": Date(2017, 1, 1), "end": Date(2018, 6, 30),
+                          "role_ids": ["R0001"], "tech_ids": ["S0002"]},
             },
         ],
         names={"R0001": "PM", "R0002": "PL", "R0003": "PMO", "S0001": "Java", "S0002": "Oracle"},
@@ -432,8 +590,14 @@ def test_person_projects_full_history_program_and_pre_hire():
     assert got["person_id"] == "V0067"
     assert got["reason"] is None
     assert got["skills"] == ["프로젝트 계획 수립", "Java", "Oracle"]
-    # 최근 순: P0900(진행 중) → P0768(2023-03) → C0045(입사 전 2020-12) → P1007(기간 없음)
-    assert [h["code"] for h in got["history"]] == ["P0900", "P0768", "C0045", "P1007"]
+    # 최근 순: P0900(진행 중) → P0768(2023-03) → 삼성 입사전(2020-12) → 삼성 입사전(2018-06) → P1007(기간 없음)
+    assert [(h["code"], h["in_house"]) for h in got["history"]] == [
+        ("P0900", True),
+        ("P0768", True),
+        (None, False),
+        (None, False),
+        ("P1007", True),
+    ]
     assert [p["code"] for p in got["program_projects"]] == ["P0900", "P0768"]
     assert got["clients"] == [
         {"code": "C0002", "name": "SK하이닉스"},
@@ -443,6 +607,7 @@ def test_person_projects_full_history_program_and_pre_hire():
     p0768 = got["history"][1]
     assert p0768 == {
         "code": "P0768",
+        "in_house": True,
         "name": "KEPLA 1차",
         "phase": "1차",
         "period": {"from": "2022-01", "to": "2023-03"},
@@ -452,7 +617,8 @@ def test_person_projects_full_history_program_and_pre_hire():
     }
     assert got["history"][0]["period"] == {"from": "2025-06", "to": None}
     assert got["history"][2]["name"] == "삼성전자 (입사 전)" and got["history"][2]["phase"] is None
-    assert got["history"][3]["period"] is None
+    assert got["history"][2]["code"] is None and got["history"][2]["in_house"] is False
+    assert got["history"][4]["period"] is None
     for hr_field in ("employeeNo", "employee_no", "team", "job", "grade", "joined", "joinType", "certificates"):
         assert hr_field not in got
 

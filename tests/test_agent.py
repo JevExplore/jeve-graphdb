@@ -6,10 +6,10 @@ import time
 
 import pytest
 from fastapi.responses import JSONResponse
-from neo4j.exceptions import ServiceUnavailable
+from neo4j.exceptions import ClientError, ServiceUnavailable
 from neo4j.time import Date
 
-from agent import server
+from agent import result, server
 from query_normalization import pipeline
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}
@@ -33,6 +33,12 @@ class FakeRedis:
     def delete(self, key):
         self.data.pop(key, None)
 
+    def expire(self, key, ex):
+        if key not in self.data:
+            return False
+        self.ttl[key] = ex
+        return True
+
     def pipeline(self):
         return self
 
@@ -50,17 +56,26 @@ class FakeRedis:
         return raw and json.loads(raw)
 
 
+def evidence(ids, edges=(), truncated=False):
+    """사람 노드와 선. 선은 모두 source인 사람의 근거다."""
+    attrs = {"career_years": 10, "project_count": 3, "colleague_count": 5, "top_skills": [{"id": "S0001", "name": "Java"}]}
+    return {"nodes": [{"id": i, "kind": "person", "name": "이름", "attrs": attrs} for i in ids], "edges": list(edges),
+            "paths": {i: [e["id"] for e in edges if e["source"] == i] for i in ids}, "truncated": truncated}
+
+
 @pytest.fixture
 def agent(monkeypatch):
-    """Redis, 질문 분해, 그래프 기준일, Neo4j 검색, Text2Cypher를 정해 둔 값으로 바꾼다."""
+    """Redis, 질문 분해, 그래프 기준일, Neo4j 검색, 근거 그래프를 정해 둔 값으로 바꾼다."""
     redis, outputs, rows = FakeRedis(), [], []
     for key in server.REQUIRED:
         monkeypatch.setenv(key, os.environ.get(key) or "test")
     monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
     monkeypatch.setattr(server, "store", lambda: redis)
     monkeypatch.setattr(pipeline, "decompose", lambda *_, **__: (copy.deepcopy(outputs.pop(0)), None))
-    monkeypatch.setattr(server, "run_cypher", lambda *_: [{"day": Date(2026, 12, 1)}])
-    monkeypatch.setattr(server, "run", lambda result, today: rows)
+    monkeypatch.setattr(server, "base_date", lambda: "2026-12-01")
+    monkeypatch.setattr(server, "run_cypher", lambda *_: rows)
+    monkeypatch.setattr(result, "nodes", lambda ids, today: [{"id": i, "name": "이름"} for i in ids])
+    monkeypatch.setattr(result, "graph", lambda query, ids, today: evidence(ids))
     return redis, outputs, rows
 
 
@@ -78,26 +93,131 @@ def question(text, previous=None, user="u1", token=None):
 def test_ready_cuts_rows_and_saves_session(agent):
     redis, outputs, rows = agent
     outputs.append(output(SKT))
-    rows += [{"id": f"V{i:04}", "name": "이름"} for i in range(120)]
+    rows += [{"person_id": f"V{i:04}", "person_name": "이름"} for i in range(120)]
     status, got = question("SKT 프로젝트 한 사람")
     assert status == 200 and got["status"] == "ready"
     assert (len(got["rows"]), got["total"], got["shape"]) == (100, 120, {"type": "find"})
+    assert [p["person_id"] for p in got["people"]] == [r["person_id"] for r in got["rows"]]
     assert "result" not in got and redis.session(got["session_id"])["user_id"] == "u1"
     assert redis.ttl[server.SESSION_KEY.format(got["session_id"])] == TTL
 
 
-
 def test_searches_use_graph_base_date(agent, monkeypatch):
     """블록 검색과 Text2Cypher 모두 그래프의 데이터 기준일로 기간을 계산한다. 다시 적재하면 다음 요청부터 바뀐다."""
-    _, outputs, rows = agent
+    _, outputs, _ = agent
     outputs += [output(SKT), output(SKT, fallback={"reason": "ORDER"})]
-    dates, days = iter([Date(2026, 12, 1), Date(2026, 12, 2)]), []
-    monkeypatch.setattr(server, "run_cypher", lambda *_: [{"day": next(dates)}])
-    monkeypatch.setattr(server, "run", lambda result, today: days.append(today) or rows)
+    dates, days = iter(["2026-12-01", "2026-12-02"]), []
+    monkeypatch.setattr(server, "base_date", lambda: next(dates))
+    monkeypatch.setattr(server, "build_cypher", lambda result, today: days.append(today) or ("", {}))
     monkeypatch.setattr(server, "answer", lambda result, today: days.append(today) or {"status": "empty", "message": "없음"})
     question("SKT 프로젝트 한 사람")
     question("SKT 프로젝트 가장 최근에 한 사람")
     assert days == ["2026-12-01", "2026-12-02"]
+
+
+def test_ready_has_cypher(agent):
+    """다시 열 때 쓸 쿼리. 값은 파라미터로, 세션과 조건 블록도 같이 넘긴다."""
+    redis, outputs, _ = agent
+    outputs.append(output(SKT))
+    got = question("SKT 프로젝트 한 사람")[1]
+    params = got["cypher_params"]
+    assert "$v0" in got["cypher"] and params["v0"] == params["result"]["blocks"][0]["client"]["values"][0]["codes"]
+    assert {**params["session"], "user_id": "u1"} == redis.session(got["session_id"])
+
+
+def test_truncated_evidence_adds_note(agent, monkeypatch):
+    _, outputs, rows = agent
+    outputs.append(output(SKT))
+    rows.append({"person_id": "V0001", "person_name": "이름"})
+    monkeypatch.setattr(result, "graph", lambda query, ids, today: evidence(ids, truncated=True))
+    got = question("SKT 프로젝트 한 사람")[1]
+    assert got["notes"][-1] == result.TRUNCATED and "truncated" not in got["evidence"]
+
+
+def test_evidence_timeout_keeps_result(agent, monkeypatch):
+    """근거 그래프만 시간이 초과되면 검색 결과와 세션은 살린다. 다른 오류는 그대로 낸다."""
+    redis, outputs, rows = agent
+    rows.append({"person_id": "V0001", "person_name": "이름"})
+
+    def fail(code):
+        error = ClientError("오류")
+        error._neo4j_code = code
+        monkeypatch.setattr(result, "graph", lambda *_: (_ for _ in ()).throw(error))
+        outputs.append(output(SKT))
+        return question("SKT 프로젝트 한 사람")
+
+    monkeypatch.setattr(result, "nodes", lambda ids, today: [n for i in ids for n in evidence([i])["nodes"]])
+    status, got = fail("Neo.ClientError.Transaction.TransactionTimedOut")
+    assert status == 200 and got["people"][0]["person_id"] == "V0001" and redis.session(got["session_id"])
+    assert got["evidence"]["edges"] == [] and got["notes"][-1] == result.TIMED_OUT
+    assert fail("Neo.ClientError.Security.Unauthorized")[0] == 502
+
+
+def test_context_without_graph_node(agent, monkeypatch):
+    monkeypatch.setattr(result, "nodes", lambda ids, today: [])
+    assert result.context({"blocks": [block(client=clients("C0001"))]}, "2026-12-01")["client"] is None
+
+
+def value(*codes):
+    return {"text": "이름", "codes": list(codes), "status": "confirmed"}
+
+
+def block(kind="participation", negate=False, **fields):
+    return {"type": kind, "negate": negate, **fields}
+
+
+def clients(*codes):
+    return {"match": "any", "values": [value(c) for c in codes]}
+
+
+@pytest.mark.parametrize("blocks, expected", [
+    ([block(program=value("B0001"), client=clients("C0001"))],
+     {"program": {"code": "B0001", "name": "이름"}, "client": {"code": "C0001", "name": "이름"}, "criteria": "program"}),
+    ([block(client=clients("C0001", "C0002"))], {}),  # 둘 중 하나만 제목에 쓰면 틀린다
+    ([block(client=clients("C0001"), negate=True), block("worked_with", negate=True, person=value("V0001"))], {}),
+    ([block("worked_with", person=value("V0001"))], {"criteria": "collab"}),
+    ([block("worked_with", person=value("V0001")), block(program=value("B0001"))],
+     {"program": {"code": "B0001", "name": "이름"}, "criteria": "collab"}),
+    ([block("program_all_stages", program=value("B0001"))], {"program": {"code": "B0001", "name": "이름"}, "criteria": "program"}),
+    ([block("hire_period", period={"kind": "recent_years", "value": 3})], {}),
+])
+def test_context(agent, blocks, expected):
+    none = dict.fromkeys(("program", "client", "criteria", "period"))
+    assert result.context({"blocks": blocks}, "2026-12-01") == {**none, **expected}
+
+
+@pytest.mark.parametrize("asked, expected", [
+    ({"kind": "recent_years", "value": 3}, {"from": "2023-12", "to": "2026-12"}),
+    ({"kind": "recent_years", "value": 1.5}, {"from": "2025-06", "to": "2026-12"}),
+    ({"kind": "current"}, {"from": "2026-12", "to": "2026-12"}),
+    ({"kind": "range", "from": "2022-01-01", "to": "2023-06-30"}, {"from": "2022-01", "to": "2023-06"}),
+    ({"kind": "range", "from": "2022-01-01"}, {"from": "2022-01", "to": "2026-12"}),
+    ({"kind": "range", "from": "2027-01-01"}, {"from": "2027-01", "to": "2027-01"}),
+    ({"kind": "range", "to": "2023-06-30"}, None),
+])
+def test_period(asked, expected):
+    assert result.period([block(period=asked)], "2026-12-01") == expected
+
+
+def test_people_roles(monkeypatch):
+    """사업을 물었으면 그 사업의 역할과 단계, 아니면 근거 이력의 역할."""
+    edges = [{"id": f"V0001-PARTICIPATED_IN-P000{i}", "source": "V0001", "attrs": {"roles": [{"id": "R0001", "name": "PM"}]}}
+             for i in (1, 2)]
+    found = evidence(["V0002", "V0001"], edges)
+    assert [(p["person_id"], p["roles"], p["phases"]) for p in result.people(["V0002", "V0001"], found, None)] == [
+        ("V0002", [], []), ("V0001", ["PM"], [])]
+    monkeypatch.setattr(result, "run_cypher", lambda *_: [{"id": "V0001", "roles": ["PL"], "phase": 1},
+                                                          {"id": "V0001", "roles": ["PL", "PM"], "phase": 2}])
+    assert result.people(["V0001"], found, {"code": "B0001"}) == [{
+        "person_id": "V0001", "name": "이름", "years": 10, "roles": ["PL", "PM"], "phases": ["1차", "2차"],
+        "skills": ["Java"], "project_count": 3, "colleague_count": 5}]
+
+
+def test_people_skips_missing_node():
+    """검색한 뒤 그래프를 다시 적재해 사람 노드가 사라져도 나머지 카드는 준다."""
+    found = evidence(["V0001", "V0002"])
+    del found["nodes"][0]
+    assert [p["person_id"] for p in result.people(["V0001", "V0002"], found, None)] == ["V0002"]
 
 
 @pytest.mark.parametrize("found, day", [([{"day": Date(2026, 12, 1)}], "2026-12-01"), ([{"day": None}], None), ([], None)])
@@ -105,6 +225,7 @@ def test_base_date(monkeypatch, found, day):
     """Meta가 없거나 기준일이 비면 None이라 실제 오늘로 계산한다."""
     monkeypatch.setattr(server, "run_cypher", lambda *_: found)
     assert server.base_date() == day
+
 
 def test_previous_session(agent):
     redis, outputs, _ = agent
@@ -141,21 +262,23 @@ def test_fallback_rows_become_plain(agent, monkeypatch):
     _, outputs, _ = agent
     outputs.append(output(SKT, fallback={"reason": "ORDER"}))
     found = {"status": "ok", "shape": {"type": "table", "kind": "person"}, "columns": ["person_id", "person_name", "start"],
-             "rows": [{"person_id": "V0001", "person_name": "이름", "start": Date(2024, 3, 1)}], "total": 1}
+             "rows": [{"person_id": "V0001", "person_name": "이름", "start": Date(2024, 3, 1)}], "total": 1, "cypher": "MATCH"}
     monkeypatch.setattr(server, "answer", lambda result, today: found)
     got = question("SKT 프로젝트 가장 최근에 한 사람")[1]
     assert got["rows"] == [{"person_id": "V0001", "person_name": "이름", "start": "2024-03-01"}]
     assert got["columns"] == found["columns"] and got["total"] == 1
+    assert got["people"] == [] and got["evidence"] == {"nodes": [], "edges": [], "paths": {}}
+    assert got["cypher"] == "MATCH" and got["cypher_params"]["today"] == "2026-12-01" and "b1_client_1" in got["cypher_params"]
 
 
 def test_upstream_failure_keeps_nothing(agent, monkeypatch):
     redis, outputs, _ = agent
     outputs.append(output(SKT))
 
-    def down(result, today):
+    def down(cypher, params):
         raise ServiceUnavailable("Neo4j 꺼짐")
 
-    monkeypatch.setattr(server, "run", down)
+    monkeypatch.setattr(server, "run_cypher", down)
     assert question("SKT 프로젝트 한 사람") == (502, {"error": "UPSTREAM_FAILED"})
     assert redis.data == {}
 
@@ -164,7 +287,7 @@ def test_deadline(agent, monkeypatch):
     redis, outputs, rows = agent
     outputs.append(output(SKT))
     monkeypatch.setattr(server, "DEADLINE_SECONDS", 0.05)
-    monkeypatch.setattr(server, "run", lambda result, today: time.sleep(0.3) or rows)
+    monkeypatch.setattr(server, "run_cypher", lambda *_: time.sleep(0.3) or rows)
     assert question("SKT 프로젝트 한 사람") == (502, {"error": "UPSTREAM_FAILED"})
     time.sleep(0.4)
     assert redis.data == {}
