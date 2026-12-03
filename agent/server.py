@@ -16,11 +16,13 @@ from functools import cache
 import openai
 import redis
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header
+from fastapi import FastAPI, Header, Query
 from fastapi.responses import JSONResponse
 from neo4j.exceptions import DriverError, Neo4jError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from agent import graph
+from cypher_conversion.evidence import graph as evidence_graph
 from cypher_conversion.run import run, run_cypher
 from query_normalization import pipeline
 from query_normalization.data import ROOT
@@ -29,7 +31,15 @@ from text2cypher.result import SHOW_ROWS
 
 DEADLINE_SECONDS = 55
 REQUIRED = ("DATA_DIR", "OPENAI_API_KEY", "JEV_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
-STATUS = {"INVALID_PREVIOUS": 400, "UNAUTHORIZED": 401, "UPSTREAM_FAILED": 502, "CONFIG_MISSING": 500}
+GRAPH_REQUIRED = ("NEO4J_URI", "NEO4J_PASSWORD")
+STATUS = {
+    "INVALID_PREVIOUS": 400,
+    "UNAUTHORIZED": 401,
+    "SESSION_NOT_FOUND": 404,
+    "NOT_FOUND": 404,
+    "UPSTREAM_FAILED": 502,
+    "CONFIG_MISSING": 500,
+}
 # 외부 호출 실패와 시간 초과(TimeoutError는 OSError). Jev는 HTTP 오류를 RuntimeError로 올린다
 UPSTREAM = (openai.APIError, Neo4jError, DriverError, redis.RedisError, OSError, RuntimeError)
 SESSION_KEY = "ask:session:{}"
@@ -43,6 +53,14 @@ app = FastAPI()
 class Question(BaseModel):
     question: str
     previous_session_id: str | None = None
+    user_id: str
+
+
+class GraphQuery(BaseModel):
+    session_id: str
+    question: str
+    result_people: list[str] = Field(default_factory=list)
+    excluded: list[str] = Field(default_factory=list)
     user_id: str
 
 
@@ -86,24 +104,102 @@ def post_question(body: Question, x_internal_token: str | None = Header(None)):
     return handle(prepare, body.user_id, x_internal_token)
 
 
-def handle(prepare, user_id, token):
-    """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다."""
+@app.get("/graph/nodes/{node_id}/neighbors")
+def get_neighbors(
+    node_id: str,
+    user_id: str,
+    limit: int = Query(graph.DEFAULT_LIMIT, ge=1, le=graph.MAX_LIMIT),
+    x_internal_token: str | None = Header(None),
+):
+    def work():
+        if node_id[:1] not in graph.KIND_OF:
+            raise graph.NotFound(node_id)
+        return graph.neighbors(node_id, limit=limit, today=base_date())
+
+    return dispatch(work, x_internal_token, required=GRAPH_REQUIRED)
+
+
+@app.post("/graph/query")
+def post_graph_query(body: GraphQuery, x_internal_token: str | None = Header(None)):
+    def work():
+        prior = load(body.session_id, body.user_id)
+        if not prior or "question" not in prior:
+            raise Rejected("SESSION_NOT_FOUND")
+        got = graph.query_graph(
+            body.session_id,
+            body.question,
+            prior,
+            body.result_people,
+            body.excluded,
+            today=base_date(),
+            ask=pipeline.ask,
+            run_query=run,
+            fallback_answer=answer,
+            build_evidence=evidence_graph,
+        )
+        return got, prior
+
+    result = dispatch(work, x_internal_token, required=REQUIRED)
+    if isinstance(result, JSONResponse):
+        return result
+    got, prior = result
+    try:
+        save({body.session_id: prior}, (), body.user_id)
+    except UPSTREAM as e:
+        log.warning("외부 호출 실패: %s", type(e).__name__)
+        return error("UPSTREAM_FAILED")
+    return got
+
+
+@app.get("/graph/people/{person_id}/projects")
+def get_person_projects(
+    person_id: str,
+    user_id: str,
+    session_id: str | None = None,
+    program_code: str | None = None,
+    x_internal_token: str | None = Header(None),
+):
+    required = (*GRAPH_REQUIRED, "REDIS_URL") if session_id is not None else GRAPH_REQUIRED
+
+    def work():
+        if session_id is not None and not load(session_id, user_id):
+            raise Rejected("SESSION_NOT_FOUND")
+        return graph.person_projects(person_id, program_code=program_code)
+
+    return dispatch(work, x_internal_token, required=required)
+
+
+def dispatch(work, token, required=REQUIRED):
+    """내부 토큰·설정 확인 후 제한 시간 안에 work를 실행한다."""
     if not authorized(token):
         return error("UNAUTHORIZED")
-    if missing := [k for k in REQUIRED if not os.getenv(k)]:
+    if missing := [k for k in required if not os.getenv(k)]:
         log.error("설정 없음: %s", ", ".join(missing))
         return error("CONFIG_MISSING")
+    try:
+        return executor.submit(work).result(timeout=DEADLINE_SECONDS)
+    except Rejected as e:
+        return error(str(e))
+    except graph.NotFound:
+        return error("NOT_FOUND")
+    except UPSTREAM as e:
+        log.warning("외부 호출 실패: %s", type(e).__name__)
+        return error("UPSTREAM_FAILED")
 
+
+def handle(prepare, user_id, token):
+    """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다."""
     def work():
         call, sessions = prepare()
         loaded = set(sessions)
         return shown(call(sessions), sessions), sessions, loaded
 
+    result = dispatch(work, token, required=REQUIRED)
+    if isinstance(result, JSONResponse):
+        return result
+    body, sessions, loaded = result
     try:
-        body, sessions, loaded = executor.submit(work).result(timeout=DEADLINE_SECONDS)
         save(sessions, loaded - sessions.keys(), user_id)
-    except Rejected as e:
-        return error(str(e))
     except UPSTREAM as e:
         log.warning("외부 호출 실패: %s", type(e).__name__)
         return error("UPSTREAM_FAILED")

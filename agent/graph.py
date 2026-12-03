@@ -1,0 +1,559 @@
+"""그래프 조회 API 로직 (#107, #77).
+
+검색 에이전트의 그래프 3종 엔드포인트가 쓰는 Neo4j 조회·포맷·질의 처리를 모아 둔다.
+- neighbors: 노드 1단계 이웃 조회 (GET /graph/nodes/{node_id}/neighbors)
+- query_graph: 결과 그래프 위 관계 질의 (POST /graph/query)
+- person_projects: 인물 상세 모달용 프로젝트 이력 (GET /graph/people/{person_id}/projects)
+
+모든 Neo4j 조회는 읽기 전용(READ_ACCESS) 트랜잭션으로 실행한다.
+run을 주입하면 Neo4j 드라이버 없이 단위 테스트할 수 있다.
+"""
+import copy
+from contextlib import contextmanager
+
+from neo4j import READ_ACCESS
+
+from cypher_conversion import evidence as evidence_mod
+from cypher_conversion.build import check_query
+from cypher_conversion.graph_format import (
+    KIND_OF,
+    as_date,
+    first,
+    nodes as format_nodes,
+    spans,
+    subgraph,
+    unique,
+    ym,
+)
+from cypher_conversion.run import driver, run as run_blocks
+from query_normalization import pipeline
+from text2cypher.answer import answer as run_fallback
+from text2cypher.result import SHOW_ROWS
+
+TIMEOUT_SECONDS = 10
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 200
+
+LABEL_OF = {
+    "person": "Person",
+    "project": "Project",
+    "program": "Program",
+    "client": "Client",
+    "domain": "Domain",
+    "skill": "Skill",
+}
+
+ROLE_SKILL_NAMES = """MATCH (n:Role) WHERE n.id IN $ids RETURN n.id AS id, n.name AS name
+UNION ALL
+MATCH (n:Skill) WHERE n.id IN $ids RETURN n.id AS id, n.name AS name"""
+
+PERSON_EXISTS = "MATCH (p:Person {id: $id}) RETURN p.id AS id LIMIT 1"
+
+PERSON_SKILLS = """MATCH (p:Person {id: $id})-[h:HAS_SKILL]->(s:Skill)
+WITH s, max(h.proficiency_rank) AS rank, max(h.project_count) AS used
+RETURN s.name AS name
+ORDER BY coalesce(rank, 0) DESC, coalesce(used, -1) DESC, s.id"""
+
+PERSON_IN_HOUSE = """MATCH (p:Person {id: $id})-[r:PARTICIPATED_IN]->(j:Project)
+RETURN j.id AS code, j.name AS name, properties(r) AS props,
+       COLLECT { MATCH (j)-[ip:IN_PROGRAM]->(g:Program)
+                 RETURN {id: g.id, order: ip.order} ORDER BY g.id LIMIT 1 } AS program,
+       COLLECT { MATCH (j)-[:FOR_CLIENT]->(c:Client)
+                 RETURN {code: c.id, name: coalesce(c.official_name, c.name)} ORDER BY c.id LIMIT 1 } AS client"""
+
+PERSON_PRE_HIRE = """MATCH (p:Person {id: $id})-[r:PRE_HIRE_SERVED]->(c:Client)
+RETURN c.id AS client_code, coalesce(c.official_name, c.name) AS client_name, properties(r) AS props"""
+
+RESULT_SCOPE_CUES = (
+    "이 중",
+    "이중",
+    "결과 중",
+    "결과중",
+    "그중",
+    "그 중",
+    "이 사람",
+    "이 인원",
+    "이분",
+    "이 분들",
+    "이분들",
+    "현재 결과",
+    "위 결과",
+    "목록 중",
+    "목록중",
+    "여기 중",
+    "여기에서",
+    "여기서",
+)
+
+REPLACE_SCOPE_CUES = ("말고", "대신", "바꿔")
+
+
+class NotFound(Exception):
+    """요청한 노드 또는 인물이 그래프에 없다."""
+
+
+@contextmanager
+def read_tx(run=None):
+    """읽기 전용 트랜잭션 하나에서 여러 쿼리를 실행한다. run이 주어지면 그대로 돌려준다."""
+    if run is not None:
+        yield run
+        return
+    with driver().session(default_access_mode=READ_ACCESS) as session:
+        with session.begin_transaction(timeout=TIMEOUT_SECONDS) as tx:
+            yield lambda cypher, params: tx.run(cypher, params).data()
+
+
+def neighbor_sort_key(row):
+    """이웃 정렬 기준 (명세 4절): 기준월 내림차순 → 기준월 없음 뒤로 → id 오름차순."""
+    ref = ym(row.get("ref_end"))
+    if ref is None:
+        return (1, 0, 0, row["id"])
+    return (0, -int(ref[:4]), -int(ref[5:7]), row["id"])
+
+
+def neighbors(node_id, limit=DEFAULT_LIMIT, today=None, run=None):
+    """노드 1단계 이웃 조회 (명세 4절).
+
+    펼친 노드 자신도 nodes에 포함하고, total은 펼친 노드를 뺀 전체 이웃 수다.
+    그래프에 없거나 지원하지 않는 코드(역할 R 등)면 NotFound를 올린다.
+    """
+    kind = KIND_OF.get(str(node_id)[:1])
+    if not kind:
+        raise NotFound(node_id)
+    label = LABEL_OF[kind]
+
+    with read_tx(run) as tx_run:
+        if not tx_run(f"MATCH (n:{label} {{id: $id}}) RETURN n.id AS id LIMIT 1", {"id": node_id}):
+            raise NotFound(node_id)
+
+        rows = tx_run(
+            f"""MATCH (n:{label} {{id: $id}})-[]-(m)
+WHERE m.id IS NOT NULL AND m.id <> n.id
+  AND (m:Person OR m:Project OR m:Program OR m:Client OR m:Domain OR m:Skill)
+WITH DISTINCT m
+OPTIONAL MATCH (m)-[:PARTICIPATED_IN]->(pj:Project) WHERE m:Person AND pj.end IS NOT NULL
+WITH m, max(pj.end) AS person_end
+OPTIONAL MATCH (gj:Project)-[:IN_PROGRAM]->(m) WHERE m:Program AND gj.end IS NOT NULL
+WITH m, person_end, max(gj.end) AS program_end
+RETURN m.id AS id,
+  CASE
+    WHEN m:Project THEN m.end
+    WHEN m:Program THEN program_end
+    WHEN m:Person THEN person_end
+    ELSE null
+  END AS ref_end""",
+            {"id": node_id},
+        )
+
+        ordered = sorted(rows, key=neighbor_sort_key)
+        total = len(ordered)
+        kept_ids = [r["id"] for r in ordered[:limit]]
+
+        rels = (
+            tx_run(
+                f"""MATCH (n:{label} {{id: $id}})-[r]-(m)
+WHERE m.id IN $kept_ids
+RETURN type(r) AS type, startNode(r).id AS source, endNode(r).id AS target,
+       properties(r) AS props, elementId(r) AS element_id""",
+                {"id": node_id, "kept_ids": kept_ids},
+            )
+            if kept_ids
+            else []
+        )
+        got = subgraph(rels, [node_id, *kept_ids], today=today, run=tx_run)
+
+    return {"nodes": got["nodes"], "edges": got["edges"], "total": total, "truncated": total > limit}
+
+
+def has_result_cue(question):
+    text = question or ""
+    return any(cue in text for cue in RESULT_SCOPE_CUES)
+
+
+def has_replace_cue(question):
+    text = question or ""
+    return any(cue in text for cue in REPLACE_SCOPE_CUES)
+
+
+def decide_scope(question, mode):
+    """질문 표현과 분해 mode를 보고 결과 안 좁히기(result) / 전체(all)를 정한다."""
+    if has_result_cue(question):
+        return "result"
+    if mode == "continue" and not has_replace_cue(question):
+        return "result"
+    return "all"
+
+
+def extract_people(rows):
+    """조회 결과 행에서 중복 없이 (person_id, person_name) 목록을 뽑는다."""
+    found = {}
+    for row in rows:
+        pid = row.get("person_id") or row.get("id")
+        if not pid or not str(pid).startswith("V"):
+            continue
+        if pid not in found:
+            found[pid] = row.get("person_name") or row.get("name")
+    return list(found.items())
+
+
+def strip_excluded(ev, excluded_set):
+    """근거 그래프에서 excluded 인물을 노드·선·경로에서 모두 뺀다."""
+    if not excluded_set:
+        return ev
+    kept_nodes = [n for n in ev["nodes"] if n["id"] not in excluded_set]
+    kept_node_ids = {n["id"] for n in kept_nodes}
+    kept_edges = [e for e in ev["edges"] if e["source"] in kept_node_ids and e["target"] in kept_node_ids]
+    kept_edge_ids = {e["id"] for e in kept_edges}
+    kept_paths = {
+        pid: [eid for eid in eids if eid in kept_edge_ids]
+        for pid, eids in ev.get("paths", {}).items()
+        if pid not in excluded_set
+    }
+    return {"nodes": kept_nodes, "edges": kept_edges, "paths": kept_paths, "truncated": ev.get("truncated", False)}
+
+
+def with_particle(text):
+    """끝 글자 받침에 따라 '과'/'와'를 붙인다."""
+    if text and "\uac00" <= text[-1] <= "\ud7a3":
+        return f"{text}{'과' if (ord(text[-1]) - 0xAC00) % 28 else '와'}"
+    return f"{text}와"
+
+
+def build_label(name, pid, edge_ids, nodes_by_id, edges_by_id):
+    """항목 한 줄 요약 (예: '이성진 — React 보유'). 추가 LLM 호출 없이 근거 선으로 만든다."""
+    display = name or (nodes_by_id.get(pid) or {}).get("name") or pid
+    skills, colleagues, projects, pre_clients = [], [], [], []
+    for eid in edge_ids:
+        edge = edges_by_id.get(eid)
+        if not edge:
+            continue
+        etype = edge["type"]
+        if etype == "HAS_SKILL" and edge["source"] == pid:
+            target = (nodes_by_id.get(edge["target"]) or {}).get("name")
+            if target:
+                skills.append(target)
+        elif etype == "WORKED_WITH":
+            other_id = edge["target"] if edge["source"] == pid else edge["source"]
+            other = (nodes_by_id.get(other_id) or {}).get("name")
+            if other:
+                colleagues.append(other)
+        elif etype == "PARTICIPATED_IN" and edge["source"] == pid:
+            target = (nodes_by_id.get(edge["target"]) or {}).get("name")
+            if target:
+                projects.append(target)
+        elif etype == "PRE_HIRE_SERVED" and edge["source"] == pid:
+            target = (nodes_by_id.get(edge["target"]) or {}).get("name")
+            if target:
+                pre_clients.append(target)
+
+    parts = []
+    if skills:
+        parts.append(f"{', '.join(unique(skills)[:2])} 보유")
+    if colleagues:
+        names = ", ".join(unique(colleagues)[:2])
+        parts.append(f"{with_particle(names)} 협업")
+    if projects:
+        parts.append(f"{', '.join(unique(projects)[:2])} 참여")
+    if pre_clients:
+        parts.append(f"{', '.join(unique(pre_clients)[:2])} 입사 전 참여")
+    if not parts:
+        return display
+    return f"{display} — {' · '.join(parts[:2])}"
+
+
+def fallback_evidence(result, matched_ids, today, build_evidence, run=None):
+    """fallback 질의의 근거 그래프. 블록이 유효하면 근거 경로를 쓰고, 아니면 인물 노드만 돌려준다."""
+    if not matched_ids:
+        return evidence_mod.empty()
+    if result.get("blocks") and (result.get("answer_shape") or {}).get("type") not in evidence_mod.NUMBER_SHAPES:
+        try:
+            check_query(result)
+            return build_evidence(result, matched_ids, today)
+        except ValueError:
+            pass
+    with read_tx(run) as tx_run:
+        found = format_nodes(matched_ids, today=today, run=tx_run)
+    return {"nodes": found, "edges": [], "paths": {pid: [] for pid in matched_ids}, "truncated": False}
+
+
+def query_graph(
+    session_id,
+    question,
+    prior,
+    result_people=(),
+    excluded=(),
+    today=None,
+    ask=pipeline.ask,
+    run_query=run_blocks,
+    fallback_answer=run_fallback,
+    build_evidence=evidence_mod.graph,
+    run=None,
+):
+    """결과 그래프 위에서 관계를 다시 묻는다 (명세 5절).
+
+    원래 세션(prior)은 복사본으로 넘겨 덮어쓰지 않는다.
+    excluded 인물은 scope와 무관하게 items와 evidence 모두에서 뺀다.
+    """
+    if not (question or "").strip():
+        return {"scope": "all", "notes": ["질문을 입력해 주세요."], "items": [], "evidence": {"nodes": [], "edges": []}}
+
+    scratch = {session_id: copy.deepcopy(prior)}
+    got = ask(question, session_id, scratch)
+    if got["status"] == "end":
+        notes = [got["message"]] if got.get("message") else []
+        return {
+            "scope": "result" if has_result_cue(question) else "all",
+            "notes": notes,
+            "items": [],
+            "evidence": {"nodes": [], "edges": []},
+        }
+
+    result = got["result"]
+    notes = list(got.get("notes") or [])
+    scope = decide_scope(question, result.get("mode"))
+    excluded_set = set(excluded or ())
+    result_set = set(result_people or ()) - excluded_set
+
+    query_for_evidence = result
+    is_count = not result.get("fallback") and (result.get("answer_shape") or {}).get("type") == "count"
+
+    if scope == "result" and not result_set:
+        if is_count:
+            notes.append("조건에 맞는 인원은 0명이에요.")
+        return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
+
+    if result.get("fallback"):
+        found = fallback_answer(result, today)
+        if found["status"] != "ok":
+            if found.get("message"):
+                notes.append(found["message"])
+            return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
+        people = extract_people(found.get("rows") or [])
+    else:
+        shape_type = (result.get("answer_shape") or {}).get("type")
+        if is_count:
+            query_for_evidence = {**result, "answer_shape": {"type": "find"}}
+            rows = run_query(query_for_evidence, today)
+            people = extract_people(rows)
+        elif shape_type in evidence_mod.NUMBER_SHAPES:
+            notes.append("그래프에서 인물을 찾을 수 있는 질문으로 다시 물어봐 주세요.")
+            return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
+        else:
+            rows = run_query(result, today)
+            people = extract_people(rows)
+
+    filtered = [
+        (pid, pname)
+        for pid, pname in people
+        if pid not in excluded_set and (scope != "result" or pid in result_set)
+    ]
+    if is_count:
+        notes.append(f"조건에 맞는 인원은 {len(filtered)}명이에요.")
+
+    shown = filtered[:SHOW_ROWS]
+    matched_ids = [pid for pid, _ in shown]
+
+    if not matched_ids:
+        ev = evidence_mod.empty()
+    elif result.get("fallback"):
+        ev = fallback_evidence(result, matched_ids, today, build_evidence, run=run)
+    else:
+        ev = build_evidence(query_for_evidence, matched_ids, today)
+
+    ev = strip_excluded(ev, excluded_set)
+    if ev.get("truncated"):
+        notes.append(f"근거 그래프가 커서 상위 {evidence_mod.MAX_NODES}개 노드만 표시했어요.")
+
+    nodes_by_id = {n["id"]: n for n in ev["nodes"]}
+    edges_by_id = {e["id"]: e for e in ev["edges"]}
+    paths = ev.get("paths") or {}
+
+    items = [
+        {
+            "person_id": pid,
+            "label": build_label(pname, pid, paths.get(pid, []), nodes_by_id, edges_by_id),
+            "in_result": pid in result_set,
+            "edge_ids": paths.get(pid, []),
+        }
+        for pid, pname in shown
+    ]
+    return {
+        "scope": scope,
+        "notes": notes,
+        "items": items,
+        "evidence": {"nodes": ev["nodes"], "edges": ev["edges"]},
+    }
+
+
+def format_phase(order):
+    if order is None:
+        return None
+    if isinstance(order, int):
+        return f"{order}차"
+    text = str(order).strip()
+    if not text:
+        return None
+    return f"{text}차" if text.isdigit() else text
+
+
+def extract_period(rows):
+    """이력 줄 목록에서 (시작일, 종료일, 진행중 여부)를 계산한다."""
+    starts, ends = [], []
+    ongoing = False
+    for row in rows:
+        segs = spans(row)
+        if segs:
+            for s, e in segs:
+                if s is not None:
+                    starts.append(as_date(s))
+                if e is not None:
+                    ends.append(as_date(e))
+                if s is not None and e is None:
+                    ongoing = True
+        else:
+            if row.get("start") is not None:
+                starts.append(as_date(row["start"]))
+            if row.get("end") is not None:
+                ends.append(as_date(row["end"]))
+            if row.get("start") is not None and row.get("end") is None:
+                ongoing = True
+    earliest = min(starts, default=None)
+    latest = None if ongoing else max(ends, default=None)
+    return earliest, latest, ongoing
+
+
+def history_sort_key(entry):
+    """이력 최근 순: 진행 중(시작일 내림차순) → 종료일 내림차순 → 기간 없음 뒤로 → 코드 오름차순."""
+    earliest, latest, ongoing = entry["sort_dates"]
+    code = entry["item"]["code"]
+    if ongoing and earliest is not None:
+        return (0, -earliest.toordinal(), 0, code)
+    if latest is not None:
+        start_ord = -earliest.toordinal() if earliest is not None else 0
+        return (1, -latest.toordinal(), start_ord, code)
+    if earliest is not None:
+        return (1, -earliest.toordinal(), 0, code)
+    return (2, 0, 0, code)
+
+
+def format_period(earliest, latest):
+    from_ym = ym(earliest)
+    to_ym = ym(latest)
+    if from_ym is None and to_ym is None:
+        return None
+    return {"from": from_ym, "to": to_ym}
+
+
+def person_projects(person_id, program_code=None, run=None):
+    """인물 상세 모달용 프로젝트 이력 조회 (명세 6절).
+
+    사번·팀·직무·등급·입사일 등 인사 정보는 포함하지 않는다.
+    없는 인물이면 NotFound를 올린다.
+    """
+    if not str(person_id).startswith("V"):
+        raise NotFound(person_id)
+
+    with read_tx(run) as tx_run:
+        if not tx_run(PERSON_EXISTS, {"id": person_id}):
+            raise NotFound(person_id)
+
+        skill_rows = tx_run(PERSON_SKILLS, {"id": person_id})
+        in_house_rows = tx_run(PERSON_IN_HOUSE, {"id": person_id})
+        pre_hire_rows = tx_run(PERSON_PRE_HIRE, {"id": person_id})
+
+        # 같은 프로젝트에 여러 참여 줄이 있으면 프로젝트 단위로 합친다
+        grouped = {}
+        for row in in_house_rows:
+            grouped.setdefault(row["code"], []).append(row)
+
+        code_ids = set()
+        for rows in grouped.values():
+            for row in rows:
+                props = row.get("props") or {}
+                code_ids.update(props.get("role_ids") or [])
+                code_ids.update(props.get("tech_ids") or [])
+        for row in pre_hire_rows:
+            props = row.get("props") or {}
+            code_ids.update(props.get("role_ids") or [])
+            code_ids.update(props.get("tech_ids") or [])
+
+        names = (
+            {r["id"]: r["name"] for r in tx_run(ROLE_SKILL_NAMES, {"ids": sorted(code_ids)})}
+            if code_ids
+            else {}
+        )
+
+    entries = []
+    for code, rows in grouped.items():
+        head = rows[0]
+        prop_rows = [r.get("props") or {} for r in rows]
+        program = first(head.get("program") or [])
+        client = first(head.get("client") or [])
+        role_ids = unique(c for p in prop_rows for c in p.get("role_ids") or [])
+        tech_ids = unique(c for p in prop_rows for c in p.get("tech_ids") or [])
+        earliest, latest, ongoing = extract_period(prop_rows)
+        source_name = next((p.get("source_name") for p in prop_rows if p.get("source_name")), None)
+        entries.append({
+            "in_house": True,
+            "program_id": program["id"] if program else None,
+            "client": client,
+            "sort_dates": (earliest, latest, ongoing),
+            "item": {
+                "code": code,
+                "name": head["name"],
+                "phase": format_phase(program.get("order")) if program else None,
+                "period": format_period(earliest, latest),
+                "role": ", ".join(names[c] for c in role_ids if names.get(c)),
+                "skills": [names[c] for c in tech_ids if names.get(c)],
+                "source_name": source_name,
+            },
+        })
+
+    for row in pre_hire_rows:
+        props = row.get("props") or {}
+        client_code = row["client_code"]
+        client_name = row.get("client_name")
+        role_ids = unique(props.get("role_ids") or [])
+        tech_ids = unique(props.get("tech_ids") or [])
+        earliest, latest, ongoing = extract_period([props])
+        entries.append({
+            "in_house": False,
+            "program_id": None,
+            "client": {"code": client_code, "name": client_name},
+            "sort_dates": (earliest, latest, ongoing),
+            "item": {
+                "code": client_code,
+                "name": f"{client_name} (입사 전)" if client_name else "입사 전 이력",
+                "phase": None,
+                "period": format_period(earliest, latest),
+                "role": ", ".join(names[c] for c in role_ids if names.get(c)),
+                "skills": [names[c] for c in tech_ids if names.get(c)],
+                "source_name": props.get("source_name"),
+            },
+        })
+
+    entries.sort(key=history_sort_key)
+
+    clients, seen_clients = [], set()
+    for entry in entries:
+        client = entry["client"]
+        if client and client.get("code") and client["code"] not in seen_clients:
+            seen_clients.add(client["code"])
+            clients.append({"code": client["code"], "name": client["name"]})
+
+    program_projects = (
+        [entry["item"] for entry in entries if entry["in_house"] and entry["program_id"] == program_code]
+        if program_code
+        else []
+    )
+    history = [entry["item"] for entry in entries]
+    skills = unique(r["name"] for r in skill_rows if r.get("name"))
+
+    return {
+        "person_id": person_id,
+        "clients": clients,
+        "skills": skills,
+        "reason": None,
+        "program_projects": program_projects,
+        "history": history,
+    }
