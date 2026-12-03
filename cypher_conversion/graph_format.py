@@ -30,8 +30,6 @@ RETURN n.id AS id, n.name AS name, n.start_year AS start, n.ax_start_year AS hir
        COUNT {{ MATCH (n)-[:PARTICIPATED_IN]->(j:Project) RETURN DISTINCT j }}
        + COUNT {{ MATCH (n)-[:PRE_HIRE_SERVED]->(:Client) }} AS project_count,
        COUNT {{ MATCH (n)-[:WORKED_WITH]-(o:Person) RETURN DISTINCT o }} AS colleague_count,
-       COUNT {{ MATCH (n)-[:PARTICIPATED_IN]->(:Project)<-[:PARTICIPATED_IN]-(o:Person) WHERE o <> n RETURN DISTINCT o }}
-       AS co_participant_count,
        COLLECT {{ MATCH (n)-[h:HAS_SKILL]->(s:Skill)
                  WITH s, max(h.proficiency_rank) AS rank, max(h.project_count) AS used
                  RETURN {{id: s.id, name: s.name}} ORDER BY coalesce(rank, 0) DESC, coalesce(used, -1) DESC, s.id
@@ -50,6 +48,11 @@ RETURN n.id AS id, coalesce(n.official_name, n.name) AS name, n.abbr AS abbr, {D
 }
 
 # 선 속성의 코드 → 이름. 라벨마다 따로 찾아야 id 인덱스를 탄다
+# 참여 선마다 그 프로젝트에서 기간이 겹치게 같이 일한 사람 수. WORKED_WITH의 project_ids가 기간 겹친 프로젝트다
+CO_PARTICIPANTS = """UNWIND $pairs AS pair
+MATCH (p:Person {id: pair[0]})-[w:WORKED_WITH]-(o:Person) WHERE pair[1] IN w.project_ids
+RETURN pair[0] AS person, pair[1] AS project, count(DISTINCT o) AS n"""
+
 NAMES = "\nUNION ALL\n".join(f"MATCH (n:{label}) WHERE n.id IN $ids RETURN n.id AS id, n.name AS name"
                              for label in ("Role", "Skill", "Domain", "Project"))
 
@@ -92,11 +95,10 @@ def first(values):
 
 
 def person_attrs(row, today):
-    """colleague_count는 같이 일해 본 사람(WORKED_WITH, 같은 프로젝트에서 기간 겹침),
-    co_participant_count는 기간과 상관없이 같은 사내 프로젝트에 참여한 사람."""
+    """colleague_count는 같이 일해 본 사람 수 (WORKED_WITH, 같은 프로젝트에서 기간이 겹친 사람)."""
     return {"start_ym": ym(row["start"]), "hire_ym": ym(row["hire"]), "career_years": career_years(row["start"], today),
             "project_count": row["project_count"], "colleague_count": row["colleague_count"],
-            "co_participant_count": row["co_participant_count"], "top_skills": row["top_skills"]}
+            "top_skills": row["top_skills"]}
 
 
 def project_attrs(row, today):
@@ -264,9 +266,24 @@ def edges(rels, run=run_cypher):
     # 이름은 attrs를 만드는 선 종류만 찾는다. 처음 보는 종류의 속성(숫자 코드 등)은 보지 않는다
     codes = referenced(p for (_, kind, _), rows in groups.items() if kind in EDGE_ATTRS for p in rows)
     names = {r["id"]: r["name"] for r in run(NAMES, {"ids": list(codes)})} if codes else {}
-    return [{"id": f"{source}-{kind}-{target}", "type": kind, "source": source, "target": target,
-             "attrs": EDGE_ATTRS[kind](rows, names) if kind in EDGE_ATTRS else {}}
-            for (source, kind, target), rows in groups.items()]
+    out = [{"id": f"{source}-{kind}-{target}", "type": kind, "source": source, "target": target,
+            "attrs": EDGE_ATTRS[kind](rows, names) if kind in EDGE_ATTRS else {}}
+           for (source, kind, target), rows in groups.items()]
+    add_co_participants(out, groups, run)
+    return out
+
+
+def add_co_participants(formatted, groups, run):
+    """참여 선 attrs에 co_participant_count: 그 프로젝트에서 이 사람과 기간이 겹치게 일한 사람 수.
+    시작일이 없는 참여는 겹침을 알 수 없어 None. 모든 참여 선을 쿼리 한 번으로 센다."""
+    dated = [(s, t) for (s, kind, t), rows in groups.items()
+             if kind == "PARTICIPATED_IN" and any(r.get("start") is not None for r in rows)]
+    counts = {(r["person"], r["project"]): r["n"] for r in run(CO_PARTICIPANTS, {"pairs": [list(p) for p in dated]})} if dated else {}
+    dated = set(dated)
+    for e in formatted:
+        if e["type"] == "PARTICIPATED_IN":
+            pair = (e["source"], e["target"])
+            e["attrs"]["co_participant_count"] = counts.get(pair, 0) if pair in dated else None
 
 
 def subgraph(rels, ids=(), today=None, run=run_cypher):

@@ -10,11 +10,13 @@ NAMES = {"R0001": "PM", "R0003": "PL", "S0001": "Java", "S0002": "Spring", "D000
          "P0001": "프로젝트1", "P0002": "프로젝트2"}
 
 
-def fake_run(rows_by_label=None, calls=None):
-    """노드 쿼리는 라벨로, 이름 쿼리는 NAMES로 답한다."""
+def fake_run(rows_by_label=None, calls=None, co=None):
+    """노드 쿼리는 라벨로, 이름 쿼리는 NAMES로, 같은 기간 참여자 수는 co({(사람, 프로젝트): 수})로 답한다."""
     def run(cypher, params):
         if calls is not None:
             calls.append(cypher)
+        if cypher == graph_format.CO_PARTICIPANTS:
+            return [{"person": a, "project": b, "n": (co or {})[a, b]} for a, b in params["pairs"] if (a, b) in (co or {})]
         if cypher == graph_format.NAMES:
             return [{"id": c, "name": NAMES[c]} for c in params["ids"] if c in NAMES]
         label = cypher.split("MATCH (n:", 1)[1].split(")", 1)[0]
@@ -54,14 +56,14 @@ def test_nodes_keep_order_and_drop_unknown_codes():
 
 def test_person_and_project_attrs():
     person = {"id": "V0001", "name": "이름", "start": date(2015, 3, 2), "hire": date(2019, 1, 7), "project_count": 2,
-              "colleague_count": 3, "co_participant_count": 5, "top_skills": [{"id": "S0001", "name": "Java"}]}
+              "colleague_count": 3, "top_skills": [{"id": "S0001", "name": "Java"}]}
     project = {"id": "P0001", "name": "프로젝트1", "start": date(2022, 1, 1), "end": date(2022, 12, 31),
                "client": [{"id": "C0001", "name": "SK텔레콤"}], "domain": [{"id": "D0001", "name": "통신"}],
                "program": [{"id": "B0001", "name": "사업", "phase": 2}], "headcount": 5}
     loose = {**project, "id": "P0002", "program": []}
     got = nodes(["V0001", "P0001", "P0002"], "2026-12-01", fake_run({"Person": [person], "Project": [project, loose]}))
     assert got[0]["attrs"] == {"start_ym": "2015-03", "hire_ym": "2019-01", "career_years": 11, "project_count": 2,
-                               "colleague_count": 3, "co_participant_count": 5, "top_skills": [{"id": "S0001", "name": "Java"}]}
+                               "colleague_count": 3, "top_skills": [{"id": "S0001", "name": "Java"}]}
     assert got[1]["attrs"] == {"start": "2022-01", "end": "2022-12", "client": {"id": "C0001", "name": "SK텔레콤"},
                                "domain": {"id": "D0001", "name": "통신"}, "program": {"id": "B0001", "name": "사업"},
                                "phase": 2, "headcount": 5}
@@ -72,12 +74,12 @@ def test_participation_with_segments():
     got = edges([rel("PARTICIPATED_IN", "V0001", "P0001", role_ids=["R0001"], tech_ids=["S0001"],
                      start=date(2021, 2, 1), end=date(2022, 3, 31), days=424, period_end_type="recorded",
                      seg_starts=[date(2021, 2, 1), date(2022, 1, 1)], seg_ends=[date(2021, 12, 31), date(2022, 3, 31)])],
-                fake_run())
+                fake_run(co={("V0001", "P0001"): 3}))
     assert got == [{"id": "V0001-PARTICIPATED_IN-P0001", "type": "PARTICIPATED_IN", "source": "V0001", "target": "P0001",
                     "attrs": {"roles": [{"id": "R0001", "name": "PM"}], "techs": [{"id": "S0001", "name": "Java"}],
                               "start": "2021-02", "end": "2022-03",
                               "periods": [{"start": "2021-02", "end": "2021-12"}, {"start": "2022-01", "end": "2022-03"}],
-                              "days": 424, "duration_months": None, "planned": False}}]
+                              "days": 424, "duration_months": None, "planned": False, "co_participant_count": 3}}]
 
 
 @pytest.mark.parametrize("props, periods", [
@@ -90,6 +92,7 @@ def test_participation_without_segments(props, periods):
                   fake_run())[0]["attrs"]
     assert attrs["periods"] == periods and attrs["planned"] is True
     assert attrs["duration_months"] == props.get("duration_months")
+    assert attrs["co_participant_count"] == (None if "start" not in props else 0)
 
 
 def test_pre_hire_rows_merge_into_one_edge():
@@ -192,7 +195,7 @@ def test_unknown_edge_props_are_not_looked_up():
     lookup, asked = fake_run(), []
 
     def run(cypher, params):
-        asked.extend(params["ids"])
+        asked.extend(params.get("ids", []))
         return lookup(cypher, params)
 
     got = edges([rel("SOMETHING_NEW", "P0001", "X0001", project_ids=[101]),
@@ -239,8 +242,7 @@ def test_subgraph_keeps_edges_with_both_ends():
 # ---------------------------------------------------------------- Neo4j에서 실행
 
 ATTR_KEYS = {
-    "person": {"start_ym", "hire_ym", "career_years", "project_count", "colleague_count", "co_participant_count",
-               "top_skills"},
+    "person": {"start_ym", "hire_ym", "career_years", "project_count", "colleague_count", "top_skills"},
     "project": {"start", "end", "client", "domain", "program", "phase", "headcount"},
     "program": {"type", "client", "phase_count", "start", "end"},
     "client": {"display_name", "abbr", "domain"},
@@ -307,8 +309,12 @@ def test_project_count_includes_pre_hire_on_graph(run_cypher):
     assert nodes([row["id"]])[0]["attrs"]["project_count"] == row["in_house"] + row["pre"]
 
 
-def test_colleagues_are_within_co_participants_on_graph(run_cypher):
-    """같이 일해 본 사람(WORKED_WITH)은 같은 프로젝트 참여자 안에 든다. 기간이 안 겹친 참여자만큼 co_participant_count가 크다."""
-    ids = [r["id"] for r in run_cypher("MATCH (p:Person) RETURN p.id AS id ORDER BY id LIMIT 20", {})]
-    for n in nodes(ids):
-        assert n["attrs"]["colleague_count"] <= n["attrs"]["co_participant_count"]
+def test_co_participants_on_graph(run_cypher):
+    """참여 선 co_participant_count = 그 프로젝트에서 기간이 겹친 다른 참여자 수. 날짜 없는 참여는 None."""
+    rows = run_cypher("""MATCH (p:Person)-[r:PARTICIPATED_IN]->(j:Project) WITH p, r, j ORDER BY p.id, j.id LIMIT 40
+        RETURN {type: type(r), source: p.id, target: j.id, props: properties(r), element_id: elementId(r)} AS e,
+               CASE WHEN r.start IS NULL THEN null ELSE COUNT { MATCH (j)<-[r2:PARTICIPATED_IN]-(o:Person)
+                    WHERE o <> p AND r2.start IS NOT NULL AND r.start <= coalesce(r2.end, date($day))
+                      AND r2.start <= coalesce(r.end, date($day)) RETURN DISTINCT o } END AS expected""", {"day": "2026-12-01"})
+    got = {e["id"]: e["attrs"]["co_participant_count"] for e in edges([r["e"] for r in rows])}
+    assert got == {f"{r['e']['source']}-PARTICIPATED_IN-{r['e']['target']}": r["expected"] for r in rows}
