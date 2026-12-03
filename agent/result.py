@@ -22,12 +22,12 @@ def details(result, ids, today):
 
 def context(result, today):
     blocks = [b for b in result["blocks"] if not b.get("negate")]
-    types = {b["type"] for b in blocks}
+    together = any(b["type"] == "worked_with" for b in blocks)
     codes = {field: only({c for kind, v in value_objects(blocks) if kind == field for c in v["codes"]})
              for field in ("program", "client")}
     names = {n["id"]: n["name"] for n in nodes(filter(None, codes.values()), today)}
     return {**{field: {"code": code, "name": names[code]} if code else None for field, code in codes.items()},
-            "criteria": "collab" if "worked_with" in types else "program" if "program_all_stages" in types else None,
+            "criteria": "collab" if together else "program" if any(b.get("program") for b in blocks) else None,
             "period": period(blocks, today)}
 
 

@@ -142,10 +142,12 @@ def clients(*codes):
 
 @pytest.mark.parametrize("blocks, expected", [
     ([block(program=value("B0001"), client=clients("C0001"))],
-     {"program": {"code": "B0001", "name": "이름"}, "client": {"code": "C0001", "name": "이름"}}),
+     {"program": {"code": "B0001", "name": "이름"}, "client": {"code": "C0001", "name": "이름"}, "criteria": "program"}),
     ([block(client=clients("C0001", "C0002"))], {}),  # 둘 중 하나만 제목에 쓰면 틀린다
     ([block(client=clients("C0001"), negate=True), block("worked_with", negate=True, person=value("V0001"))], {}),
     ([block("worked_with", person=value("V0001"))], {"criteria": "collab"}),
+    ([block("worked_with", person=value("V0001")), block(program=value("B0001"))],
+     {"program": {"code": "B0001", "name": "이름"}, "criteria": "collab"}),
     ([block("program_all_stages", program=value("B0001"))], {"program": {"code": "B0001", "name": "이름"}, "criteria": "program"}),
     ([block("hire_period", period={"kind": "recent_years", "value": 3})], {}),
 ])
