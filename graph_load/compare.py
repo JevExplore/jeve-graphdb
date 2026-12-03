@@ -5,11 +5,14 @@
 
 적재 코드의 --dry-run --out도 같은 모양 파일을 만들어서 DB 없이 비교할 수 있다.
 비교에서 빼는 것: Meta 노드(적재할 때마다 바뀜), 코드 목록 안의 순서(예전 적재본은 원천 순서, 새 적재는 코드 순).
+사람 노드는 실명이 있어 다른 칸 이름과 개수만 보여 준다.
 """
 import json
 import sys
 from collections import Counter
 from datetime import date
+
+from graph_load.rules import LABELS
 
 # 순서 없이 비교하는 칸. seg_role_ids, seg_tech_ids는 구간마다 "R0003,R0013" 글자라 글자 안 순서만 무시한다
 SET_PROPS = {"role_ids", "tech_ids"}
@@ -17,11 +20,11 @@ JOINED_PROPS = {"seg_role_ids", "seg_tech_ids"}
 
 
 def plain(value):
-    """비교, 저장용 값. 날짜는 'YYYY-MM-DD' 글자."""
+    """비교, 저장용 값. 날짜는 {"$date": "YYYY-MM-DD"}로 글자와 구분한다 (날짜가 글자로 들어간 그래프를 잡으려고)."""
     if isinstance(value, list):
         return [plain(v) for v in value]
     if isinstance(value, date) or hasattr(value, "iso_format"):
-        return str(value)
+        return {"$date": str(value)}
     return value
 
 
@@ -33,10 +36,14 @@ def to_file(graph):
 
 
 def dump():
-    """.env 그래프 → 파일 모양. 읽기 전용."""
+    """.env 그래프 → 파일 모양. 읽기 전용. 이 그래프 라벨만 (팀 실험 그래프 등은 뺌)."""
     from cypher_conversion.run import run_cypher
-    nodes = run_cypher("MATCH (n) WHERE NOT n:Meta RETURN labels(n)[0] AS label, properties(n) AS props", {})
-    edges = run_cypher("MATCH (a)-[r]->(b) RETURN type(r) AS type, a.id AS source, b.id AS target, properties(r) AS props", {})
+    mine = "any(l IN labels({}) WHERE l IN $labels)"
+    params = {"labels": list(LABELS)}
+    nodes = run_cypher(f"MATCH (n) WHERE {mine.format('n')} "
+                       "RETURN [l IN labels(n) WHERE l IN $labels][0] AS label, properties(n) AS props", params)
+    edges = run_cypher(f"MATCH (a)-[r]->(b) WHERE {mine.format('a')} AND {mine.format('b')} "
+                       "RETURN type(r) AS type, a.id AS source, b.id AS target, properties(r) AS props", params)
     return to_file({"nodes": nodes, "edges": edges})
 
 
@@ -50,25 +57,37 @@ def norm(key, value):
 
 def zipped(props):
     """WORKED_WITH의 project_ids, starts, ends는 같은 자리끼리 짝이라 짝을 지어 프로젝트 순으로 맞춘다."""
-    rows = sorted(zip(props["project_ids"], props["starts"], props["ends"]))
+    arrays = [props.get(k) or [] for k in ("project_ids", "starts", "ends")]
+    if len({len(a) for a in arrays}) > 1:
+        return {**props, "$배열 길이": [len(a) for a in arrays]}  # 짝이 안 맞으면 그대로 두고 다름으로 보이게
+    rows = sorted(zip(*arrays), key=lambda r: r[0])
     return {**props, **dict(zip(("project_ids", "starts", "ends"), map(list, zip(*rows))))} if rows else props
 
 
 def keyed(graph):
-    """노드는 (라벨, id), 참여 선은 participation_id, 나머지 선은 (종류, 양 끝)로 묶는다."""
-    nodes = {(n["label"], n["props"]["id"]): n["props"] for n in graph["nodes"] if n["label"] != "Meta"}
-    edges = {}
+    """노드는 (라벨, id), 참여 선은 participation_id, 나머지 선은 (종류, 양 끝)로 묶는다.
+    → (노드, 선, 키가 겹친 노드·선 수)."""
+    nodes, edges, dups = {}, {}, Counter()
+    for n in graph["nodes"]:
+        if n["label"] != "Meta":
+            key = (n["label"], n["props"]["id"])
+            dups[key] += key in nodes
+            nodes[key] = n["props"]
     for e in graph["edges"]:
         key = (e["type"], e["source"], e["target"], e["props"].get("participation_id"))
         props = zipped(e["props"]) if e["type"] == "WORKED_WITH" else e["props"]
+        dups[key] += key in edges
         edges[key] = {k: norm(k, v) for k, v in props.items()}
-    return nodes, edges
+    return nodes, edges, +dups
 
 
 def diff(a, b, show=5):
     """두 파일 모양 그래프의 차이 → 안내 줄 목록. 같으면 빈 목록."""
-    lines = []
-    for what, left, right in zip(("노드", "선"), keyed(a), keyed(b)):
+    *sides_a, dups_a = keyed(a)
+    *sides_b, dups_b = keyed(b)
+    lines = [f"왼쪽 중복 {k} {n}개" for k, n in sorted(dups_a.items())[:show]]
+    lines += [f"오른쪽 중복 {k} {n}개" for k, n in sorted(dups_b.items())[:show]]
+    for what, left, right in zip(("노드", "선"), sides_a, sides_b):
         count_a, count_b = Counter(k[0] for k in left), Counter(k[0] for k in right)
         for k in sorted(set(count_a) | set(count_b)):
             if count_a[k] != count_b[k]:
@@ -81,8 +100,10 @@ def diff(a, b, show=5):
             for prop in left[k].keys() | right[k].keys():
                 if left[k].get(prop) != right[k].get(prop):
                     changed[(k[0], prop)] += 1
-                    if changed[(k[0], prop)] <= 2:
+                    if changed[(k[0], prop)] <= 2 and k[0] != "Person":
                         lines.append(f"{what} {k} {prop}: {left[k].get(prop)!r} / {right[k].get(prop)!r}")
+                    elif changed[(k[0], prop)] <= 2:
+                        lines.append(f"{what} {k} {prop} 다름")
         lines += [f"{what} {kind_} {prop}: {n}개 다름" for (kind_, prop), n in sorted(changed.items())]
     return lines
 
