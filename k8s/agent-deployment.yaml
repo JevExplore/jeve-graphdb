@@ -22,13 +22,20 @@ spec:
         app: jeve-search-agent
     spec:
       serviceAccountName: s3-access
-      # 데이터 파일은 이미지에 넣지 않고 뜰 때마다 S3에서 받는다. 폴더가 비면(S3에 없는 경로면) 여기서 멈춘다
+      # 데이터 파일은 이미지에 넣지 않고 뜰 때마다 S3에서 받는다. 앱이 읽는 파일이 하나라도 없거나 비면 여기서 멈춘다
       initContainers:
         - name: fetch-data
           image: amazon/aws-cli:2.22.0
-          command: ["sh", "-c"]
+          command: ["sh", "-ec"]
           args:
-            - for d in n_master nor_dict; do aws s3 sync "s3://${S3_BUCKET}/n_data/$d" "/data/$d" --only-show-errors && [ -n "$(ls "/data/$d")" ] || { echo "s3 n_data/$d 없음"; exit 1; }; done
+            - |
+              for d in n_master nor_dict; do
+                aws s3 sync "s3://${S3_BUCKET}/n_data/$d" "/data/$d" --only-show-errors
+              done
+              for f in n_master/client n_master/domain n_master/program n_master/project_master n_master/role n_master/tech \
+                       nor_dict/client nor_dict/role nor_dict/tech; do
+                [ -s "/data/$f.json" ] || { echo "s3 n_data/$f.json 없음"; exit 1; }
+              done
           envFrom:
             - configMapRef: { name: s3-config }
           volumeMounts:
