@@ -186,7 +186,7 @@ def missing_names(question, values, previous_question=None, decided=()):
     earlier = mentioned(previous_question or "")
     before = {lookup_key(text) for text, _ in earlier}
     before_codes = {code for _, found in earlier if len(found) == 1 for code in found}
-    before_codes.update(code for d in decided for code in d["value"]["codes"])
+    before_codes.update(d["value"]["codes"][0] for d in decided if len(d["value"]["codes"]) == 1)
     return list(dict.fromkeys(text for text, found in mentioned(question)
                               if not found & codes and lookup_key(text) not in present | before
                               and not (len(found) == 1 and found <= before_codes)))

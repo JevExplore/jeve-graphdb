@@ -593,6 +593,18 @@ def test_continue_dropped_jev_name_is_not_missing(model, judge):
     assert len(calls) == 2
 
 
+def test_continue_narrowed_project_is_missing(model, judge):
+    """앞에서 여러 프로젝트로 정한 사업을 하나로 좁혔는데 분해에 없으면 빠진 조건이다."""
+    (calls, outputs), (_, answers) = model, judge
+    outputs += [output(KEPLA_22), *[output(KEPLA_22, mode="continue")] * 2]
+    answers += [{"noul": 0.1}, {"noul": 0.9}, {"noul": 0.9}, {"noul": 0.1}, {"noul": 0.1}]
+    first = pipeline.ask("22년 KEPLA 참여자")
+    assert len(first["result"]["blocks"][0]["project"]["codes"]) == 2
+    question = "그중 SK하이닉스 KEPLA 수요 공급 계획 고도화 1차만"
+    assert pipeline.ask(question, previous_id=first["session"])["status"] == "end"
+    assert len(calls) == 3
+
+
 def test_two_names_in_one_value_checked_by_code(model):
     """값 하나에 기술 둘이 섞여 오면("Java와 Python") 표현으로 넘기지 않고 다시 나눈다."""
     calls, outputs = model
