@@ -79,7 +79,10 @@ def ago(years, params):
 
 
 def period_conditions(period, params):
-    """이력 선 r의 기간이 주어진 기간과 하루라도 겹치는지 (2026-11-16 결정)."""
+    """이력 선 r의 기간이 주어진 기간과 하루라도 겹치는지 (2026-11-16 결정).
+    current는 기준일에 진행 중인 줄: 시작일 ≤ 기준일 < 종료일 (#99). planned 표시가 아니라 날짜로 본다."""
+    if period["kind"] == "current":
+        return [HAS_START, f"r.start <= {TODAY}", f"r.end > {TODAY}"]
     if period["kind"] == "recent_years":
         return [HAS_DATE, f"{END} >= {ago(period['value'], params)}"]
     out = []
@@ -301,7 +304,7 @@ ONE_VALUE = {"project", "program", "person"}           # 값 객체 하나
 VALUE_LIST = {"client", "domain", "role", "tech"}      # {"match", "values"}
 NUMBERS = {"min_count", "min_years", "max_years", "min_project_count", "max_project_count", "min_shared_projects"}
 CHOICES = {"min_proficiency": set(PROFICIENCY_RANK), "max_proficiency": set(PROFICIENCY_RANK), "basis": set(HIRE_BASIS)}
-PERIOD_KINDS = {"recent_years", "range"}
+PERIOD_KINDS = {"recent_years", "range", "current"}
 # 연수가 너무 크면 Neo4j duration 범위를 넘어 실행 중에 오류가 난다. top_n.n은 그대로 LIMIT이 된다
 YEARS = {"min_years", "max_years"}
 MAX_YEARS = 100

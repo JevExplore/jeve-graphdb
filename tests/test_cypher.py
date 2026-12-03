@@ -113,6 +113,9 @@ CASES = {
     "블록 없음 (전원)": query(shape="count"),
     "입사 1.5년 이상 (소수 연수)": query(block("hire_period", min_years=1.5), shape="count"),
     "최근 0.5년 참여": query(part(client=any_of(v(SKT)), period={"kind": "recent_years", "value": 0.5}), shape="count"),
+    "진행 중 참여자": query(part(period={"kind": "current"}), shape="count"),
+    "진행 중 + 역할": query(part(role=any_of(v(PM)), period={"kind": "current"})),
+    "진행 중 프로젝트 수 (입사 전 이력은 진행 중이 없음)": query(part(period={"kind": "current"}, min_count=1), shape="count"),
     "평균 참여 기간": query(part(client=any_of(v(SKT))), shape="aggregate", func="avg", field="days"),
     "참여 기간 합": query(block("has_skill", tech=any_of(v(K8S))), shape="aggregate", func="sum", field="days"),
 }
@@ -305,6 +308,12 @@ def test_same_bounds_allowed(q):
     build_cypher(q)
 
 
+def test_current_is_on_the_base_date():
+    """진행 중: 시작일 ≤ 기준일 < 종료일. 기준일은 $today라 그래프 Meta.base_date를 넘기면 그 날 기준이다."""
+    cypher, params = build_cypher(CASES["진행 중 참여자"], today=AS_OF)
+    assert "r.start <= date($today)" in cypher and "r.end > date($today)" in cypher and params["today"] == AS_OF
+
+
 def test_fallback_rejected():
     with pytest.raises(ValueError):
         build_cypher({**CASES["고객사"], "fallback": {"reason": "PATH"}})
@@ -458,3 +467,12 @@ def test_top_n_tie_without_latest_goes_last(run_cypher):
                      f"RETURN person_id AS id ORDER BY {build.TOP_ORDER}", {"rows": rows})
     expected = sorted(rows, key=lambda x: (-x["value"], -(x["latest"].toordinal() if x["latest"] else 0), x["id"]))
     assert [r["id"] for r in got] == [r["id"] for r in expected] == ["V2", "V1", "V3", "V4", "V0"]
+
+
+
+def test_current_matches_dates_on_graph(run_cypher):
+    """진행 중 참여자 수가 기준일에 걸친 사내 참여가 있는 사람 수와 같다 (n_data 없이 그래프만으로 확인)."""
+    got = run_cypher(*build_cypher(CASES["진행 중 참여자"], today=AS_OF))
+    people = run_cypher("MATCH (p:Person)-[r:PARTICIPATED_IN]->() WHERE r.start <= date($day) < r.end "
+                        "RETURN count(DISTINCT p) AS n", {"day": AS_OF})[0]["n"]
+    assert got == [{"count": people}]
