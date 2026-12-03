@@ -11,6 +11,7 @@ import json
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from functools import cache
 
 import openai
@@ -125,7 +126,7 @@ def shown(got, sessions):
         return {"status": "end", "guide": got["message"], "not_found": got.get("not_found", [])}
     sid = got["session"]
     result = got["result"]
-    today = base_date()
+    today = base_date() or date.today().isoformat()
     if result["fallback"]:
         found = answer(result, today)
         if found["status"] != "ok":

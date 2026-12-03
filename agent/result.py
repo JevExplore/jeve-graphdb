@@ -78,7 +78,7 @@ def people(ids, evidence, program):
         for row in run_cypher(PROGRAM_WORK, {"ids": ids, "program": program["code"]}):
             roles[row["id"]] += row["roles"]
             phases[row["id"]] += [f"{row['phase']}차"] if row["phase"] else []
-    return [person(persons[i], roles[i], phases[i]) for i in ids]
+    return [person(persons[i], roles[i], phases[i]) for i in ids if i in persons]
 
 
 def person(node, roles, phases):

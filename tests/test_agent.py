@@ -207,6 +207,13 @@ def test_people_roles(monkeypatch):
         "skills": ["Java"], "project_count": 3, "colleague_count": 5}]
 
 
+def test_people_skips_missing_node():
+    """검색한 뒤 그래프를 다시 적재해 사람 노드가 사라져도 나머지 카드는 준다."""
+    found = evidence(["V0001", "V0002"])
+    del found["nodes"][0]
+    assert [p["person_id"] for p in result.people(["V0001", "V0002"], found, None)] == ["V0002"]
+
+
 @pytest.mark.parametrize("found, day", [([{"day": Date(2026, 12, 1)}], "2026-12-01"), ([{"day": None}], None), ([], None)])
 def test_base_date(monkeypatch, found, day):
     """Meta가 없거나 기준일이 비면 None이라 실제 오늘로 계산한다."""
