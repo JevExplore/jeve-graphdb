@@ -32,9 +32,24 @@ class Person(BaseModel):
     colleague_count: int
 
 
+class Node(BaseModel):
+    id: str
+    kind: str
+    name: str
+    attrs: dict
+
+
+class Edge(BaseModel):
+    id: str
+    type: str
+    source: str
+    target: str
+    attrs: dict
+
+
 class Evidence(BaseModel):
-    nodes: list[dict]
-    edges: list[dict]
+    nodes: list[Node]
+    edges: list[Edge]
     paths: dict[str, list[str]]
 
 
@@ -43,7 +58,7 @@ class Ready(BaseModel):
     session_id: str
     notes: list[str]
     shape: dict
-    columns: list[str] = Field([], description="Text2Cypher로 찾은 답에만 있다")
+    columns: list[str] = Field(default_factory=list, description="Text2Cypher로 찾은 답에만 있다")
     rows: list[dict]
     total: int | None
     context: Context
