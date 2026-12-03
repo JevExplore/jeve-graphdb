@@ -117,8 +117,9 @@ def in_house_conditions(block, params):
 
 
 def pre_hire_conditions(block, params):
-    """(p)-[r:PRE_HIRE_SERVED]->(c:Client) 한 줄에 대한 조건. 사내 프로젝트, 사업 조건이 있으면 맞을 수 없다."""
-    if block.get("project") or block.get("program"):
+    """(p)-[r:PRE_HIRE_SERVED]->(c:Client) 한 줄에 대한 조건. 사내 프로젝트, 사업 조건이 있으면 맞을 수 없다.
+    진행 중(current)도 사내 참여만 보므로 입사 전 이력은 세지 않는다 (#99)."""
+    if block.get("project") or block.get("program") or (block.get("period") or {}).get("kind") == "current":
         return None
     out = []
     if block.get("client"):

@@ -318,6 +318,14 @@ def test_current_is_on_the_base_date():
     assert params["today"] == AS_OF
 
 
+def test_current_does_not_count_pre_hire():
+    """진행 중은 사내 참여만. 프로젝트 수, 기간을 셀 때도 입사 전 이력 줄을 넣지 않는다."""
+    for shape_fields in ({"shape": "count"}, {"shape": "top_n", "n": 3, "by": "project_count"}):
+        for extra in ({"min_count": 2}, {"min_years": 1}):
+            cypher, _ = build_cypher(query(part(period={"kind": "current"}, **extra), **shape_fields), today=AS_OF)
+            assert "PRE_HIRE_SERVED" not in cypher
+
+
 def test_fallback_rejected():
     with pytest.raises(ValueError):
         build_cypher({**CASES["고객사"], "fallback": {"reason": "PATH"}})

@@ -98,6 +98,8 @@ def period_ok(period, row):
 def row_ok(block, row):
     if row["pre_hire"] and (block.get("project") or block.get("program")):
         return False
+    if row["pre_hire"] and (block.get("period") or {}).get("kind") == "current":  # 진행 중은 사내 참여만
+        return False
     checks = [
         ("project", lambda f: row["project"] in f["codes"]),
         ("program", lambda f: bool(row["programs"] & set(f["codes"]))),
