@@ -54,14 +54,14 @@ def test_nodes_keep_order_and_drop_unknown_codes():
 
 def test_person_and_project_attrs():
     person = {"id": "V0001", "name": "이름", "start": date(2015, 3, 2), "hire": date(2019, 1, 7), "project_count": 2,
-              "colleague_count": 3, "top_skills": [{"id": "S0001", "name": "Java"}]}
+              "colleague_count": 3, "co_participant_count": 5, "top_skills": [{"id": "S0001", "name": "Java"}]}
     project = {"id": "P0001", "name": "프로젝트1", "start": date(2022, 1, 1), "end": date(2022, 12, 31),
                "client": [{"id": "C0001", "name": "SK텔레콤"}], "domain": [{"id": "D0001", "name": "통신"}],
                "program": [{"id": "B0001", "name": "사업", "phase": 2}], "headcount": 5}
     loose = {**project, "id": "P0002", "program": []}
     got = nodes(["V0001", "P0001", "P0002"], "2026-12-01", fake_run({"Person": [person], "Project": [project, loose]}))
     assert got[0]["attrs"] == {"start_ym": "2015-03", "hire_ym": "2019-01", "career_years": 11, "project_count": 2,
-                               "colleague_count": 3, "top_skills": [{"id": "S0001", "name": "Java"}]}
+                               "colleague_count": 3, "co_participant_count": 5, "top_skills": [{"id": "S0001", "name": "Java"}]}
     assert got[1]["attrs"] == {"start": "2022-01", "end": "2022-12", "client": {"id": "C0001", "name": "SK텔레콤"},
                                "domain": {"id": "D0001", "name": "통신"}, "program": {"id": "B0001", "name": "사업"},
                                "phase": 2, "headcount": 5}
@@ -239,7 +239,8 @@ def test_subgraph_keeps_edges_with_both_ends():
 # ---------------------------------------------------------------- Neo4j에서 실행
 
 ATTR_KEYS = {
-    "person": {"start_ym", "hire_ym", "career_years", "project_count", "colleague_count", "top_skills"},
+    "person": {"start_ym", "hire_ym", "career_years", "project_count", "colleague_count", "co_participant_count",
+               "top_skills"},
     "project": {"start", "end", "client", "domain", "program", "phase", "headcount"},
     "program": {"type", "client", "phase_count", "start", "end"},
     "client": {"display_name", "abbr", "domain"},
@@ -304,3 +305,10 @@ def test_project_count_includes_pre_hire_on_graph(run_cypher):
                         RETURN p.id AS id, COUNT { MATCH (p)-[:PARTICIPATED_IN]->(j:Project) RETURN DISTINCT j } AS in_house,
                                COUNT { (p)-[:PRE_HIRE_SERVED]->() } AS pre""", {})[0]
     assert nodes([row["id"]])[0]["attrs"]["project_count"] == row["in_house"] + row["pre"]
+
+
+def test_colleagues_are_within_co_participants_on_graph(run_cypher):
+    """같이 일해 본 사람(WORKED_WITH)은 같은 프로젝트 참여자 안에 든다. 기간이 안 겹친 참여자만큼 co_participant_count가 크다."""
+    ids = [r["id"] for r in run_cypher("MATCH (p:Person) RETURN p.id AS id ORDER BY id LIMIT 20", {})]
+    for n in nodes(ids):
+        assert n["attrs"]["colleague_count"] <= n["attrs"]["co_participant_count"]

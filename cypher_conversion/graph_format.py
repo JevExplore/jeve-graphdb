@@ -30,6 +30,8 @@ RETURN n.id AS id, n.name AS name, n.start_year AS start, n.ax_start_year AS hir
        COUNT {{ MATCH (n)-[:PARTICIPATED_IN]->(j:Project) RETURN DISTINCT j }}
        + COUNT {{ MATCH (n)-[:PRE_HIRE_SERVED]->(:Client) }} AS project_count,
        COUNT {{ MATCH (n)-[:WORKED_WITH]-(o:Person) RETURN DISTINCT o }} AS colleague_count,
+       COUNT {{ MATCH (n)-[:PARTICIPATED_IN]->(:Project)<-[:PARTICIPATED_IN]-(o:Person) WHERE o <> n RETURN DISTINCT o }}
+       AS co_participant_count,
        COLLECT {{ MATCH (n)-[h:HAS_SKILL]->(s:Skill)
                  WITH s, max(h.proficiency_rank) AS rank, max(h.project_count) AS used
                  RETURN {{id: s.id, name: s.name}} ORDER BY coalesce(rank, 0) DESC, coalesce(used, -1) DESC, s.id
@@ -90,9 +92,11 @@ def first(values):
 
 
 def person_attrs(row, today):
+    """colleague_count는 같이 일해 본 사람(WORKED_WITH, 같은 프로젝트에서 기간 겹침),
+    co_participant_count는 기간과 상관없이 같은 사내 프로젝트에 참여한 사람."""
     return {"start_ym": ym(row["start"]), "hire_ym": ym(row["hire"]), "career_years": career_years(row["start"], today),
             "project_count": row["project_count"], "colleague_count": row["colleague_count"],
-            "top_skills": row["top_skills"]}
+            "co_participant_count": row["co_participant_count"], "top_skills": row["top_skills"]}
 
 
 def project_attrs(row, today):
