@@ -79,7 +79,11 @@ def ago(years, params):
 
 
 def period_conditions(period, params):
-    """이력 선 r의 기간이 주어진 기간과 하루라도 겹치는지 (2026-11-16 결정)."""
+    """이력 선 r의 기간이 주어진 기간과 하루라도 겹치는지 (2026-11-16 결정).
+    current는 기준일에 진행 중인 줄: 시작일 ≤ 기준일 < 종료일 (#99). planned 표시가 아니라 날짜로 본다.
+    종료일이 없는 줄은 위 규칙대로 진행 중으로 본다."""
+    if period["kind"] == "current":
+        return [HAS_START, f"r.start <= {TODAY}", f"(r.end IS NULL OR r.end > {TODAY})"]
     if period["kind"] == "recent_years":
         return [HAS_DATE, f"{END} >= {ago(period['value'], params)}"]
     out = []
@@ -113,8 +117,9 @@ def in_house_conditions(block, params):
 
 
 def pre_hire_conditions(block, params):
-    """(p)-[r:PRE_HIRE_SERVED]->(c:Client) 한 줄에 대한 조건. 사내 프로젝트, 사업 조건이 있으면 맞을 수 없다."""
-    if block.get("project") or block.get("program"):
+    """(p)-[r:PRE_HIRE_SERVED]->(c:Client) 한 줄에 대한 조건. 사내 프로젝트, 사업 조건이 있으면 맞을 수 없다.
+    진행 중(current)도 사내 참여만 보므로 입사 전 이력은 세지 않는다 (#99)."""
+    if block.get("project") or block.get("program") or (block.get("period") or {}).get("kind") == "current":
         return None
     out = []
     if block.get("client"):
@@ -301,7 +306,8 @@ ONE_VALUE = {"project", "program", "person"}           # 값 객체 하나
 VALUE_LIST = {"client", "domain", "role", "tech"}      # {"match", "values"}
 NUMBERS = {"min_count", "min_years", "max_years", "min_project_count", "max_project_count", "min_shared_projects"}
 CHOICES = {"min_proficiency": set(PROFICIENCY_RANK), "max_proficiency": set(PROFICIENCY_RANK), "basis": set(HIRE_BASIS)}
-PERIOD_KINDS = {"recent_years", "range"}
+PERIOD_KINDS = {"recent_years", "range", "current"}
+CURRENT_BLOCKS = {"participation"}  # 진행 중은 사내 참여만. 입사 전 이력, 입사 시기에는 필요 없다 (#88)
 # 연수가 너무 크면 Neo4j duration 범위를 넘어 실행 중에 오류가 난다. top_n.n은 그대로 LIMIT이 된다
 YEARS = {"min_years", "max_years"}
 MAX_YEARS = 100
@@ -337,6 +343,8 @@ def check_value(name, value):
 def check_period(period):
     if not isinstance(period, dict) or not one_of(period.get("kind"), PERIOD_KINDS):
         raise ValueError(f"기간 kind는 {sorted(PERIOD_KINDS)} 중 하나여야 한다: {period!r}")
+    if period["kind"] == "current" and set(period) != {"kind"}:
+        raise ValueError(f"current 기간은 kind 말고 다른 칸이 없어야 한다: {period!r}")
     if period["kind"] == "recent_years" and not (is_number(period.get("value")) and 0 < period["value"] <= MAX_YEARS):
         raise ValueError(f"recent_years의 value는 0보다 크고 {MAX_YEARS} 이하인 수여야 한다: {period!r}")
     for key in ("from", "to"):
@@ -384,6 +392,8 @@ def check_block(block):
                 raise ValueError(f"{name}은 {sorted(CHOICES[name])} 중 하나여야 한다: {field!r}")
         elif name == "period":
             check_period(field)
+            if field["kind"] == "current" and kind not in CURRENT_BLOCKS:
+                raise ValueError(f"current 기간은 {sorted(CURRENT_BLOCKS)} 블록에서만 쓴다: {kind}")
     check_ranges(block)
 
 

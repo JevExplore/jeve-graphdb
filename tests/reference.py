@@ -85,6 +85,8 @@ def spans(rows):
 
 
 def period_ok(period, row):
+    if period["kind"] == "current":  # 기준일에 진행 중: 시작일 ≤ 기준일 < 종료일. 종료일이 없으면 진행 중
+        return row["start"] is not None and row["start"] <= today() and (row["end"] is None or today() < row["end"])
     if row["start"] is None and row["end"] is None and (period["kind"] == "recent_years" or period.get("from")):
         return False  # 개월 수만 있는 이력은 날짜 조건에 맞지 않는다
     if period["kind"] == "recent_years":
@@ -95,6 +97,8 @@ def period_ok(period, row):
 
 def row_ok(block, row):
     if row["pre_hire"] and (block.get("project") or block.get("program")):
+        return False
+    if row["pre_hire"] and (block.get("period") or {}).get("kind") == "current":  # 진행 중은 사내 참여만
         return False
     checks = [
         ("project", lambda f: row["project"] in f["codes"]),
