@@ -12,8 +12,9 @@ SHARED = {"type": "top_n", "n": 3, "by": "shared_project_count"}
 INVALID = {**SKT, "min_proficiency": "상"}  # 참여 블록에는 숙련도 칸이 없다
 
 
-def output(*blocks, mode="new", fallback=None, shape=None):
-    return {"mode": mode, "blocks": list(blocks), "answer_shape": shape or {"type": "find"}, "fallback": fallback}
+def output(*blocks, mode="new", fallback=None, shape=None, names=()):
+    return {"mode": mode, "blocks": list(blocks), "names": list(names), "answer_shape": shape or {"type": "find"},
+            "fallback": fallback}
 
 
 @pytest.fixture
@@ -21,8 +22,8 @@ def model(monkeypatch):
     """질문 분해 대신 정해 둔 출력을 차례로 돌려주고, 받은 입력을 calls에 남긴다. Jev는 부르면 실패한다."""
     calls, outputs = [], []
 
-    def fake(question, previous=None):
-        calls.append((question, previous))
+    def fake(question, previous=None, missing=()):
+        calls.append((question, previous, missing) if missing else (question, previous))
         return copy.deepcopy(outputs.pop(0)), None
 
     monkeypatch.setattr(pipeline, "decompose", fake)
@@ -392,3 +393,104 @@ def test_invalid_shape_twice_ends(model):
     before = set(pipeline.SESSIONS)
     assert pipeline.ask("SKT 프로젝트 한 사람") == {"status": "end", "message": pipeline.GUARD_MESSAGE}
     assert len(calls) == 2 and set(pipeline.SESSIONS) == before
+
+
+JAVA = {"type": "participation", "tech": {"match": "all", "texts": ["Java"]}}
+
+
+def test_fallback_names_in_question_order(model):
+    """fallback 질문의 names는 블록 값처럼 코드를 찾고, 질문에 나온 순서로 둔다."""
+    calls, outputs = model
+    outputs.append(output(JAVA, fallback={"reason": "COMPARE"},
+                          names=[{"field": "person", "text": "박가영"}, {"field": "person", "text": "김재원"}]))
+    got = pipeline.ask("김재원이랑 박가영 중에 Java 프로젝트 더 많이 한 사람")
+    assert len(calls) == 1
+    assert [(n["field"], n["text"], n["codes"]) for n in got["result"]["names"]] == [
+        ("person", "김재원", ["V0060"]), ("person", "박가영", ["V0131"])]
+
+
+def test_fallback_project_name_judged(model, judge):
+    """출발점 프로젝트도 블록 값처럼 사업·프로젝트 판정을 거친다."""
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(fallback={"reason": "PATH"}, names=[{"field": "project", "text": "KEPLA", "conditions": "22년"}]))
+    answers += KEPLA_22_ANSWERS
+    names = pipeline.ask("22년 KEPLA 팀원들이랑 같이 일해 본 사람")["result"]["names"]
+    assert [(n["field"], n["codes"]) for n in names] == [("project", ["P0768"])]
+
+
+def test_fallback_name_reuses_block_project(model, judge):
+    """블록과 같은 표현·범위의 이름은 블록이 정한 사업·프로젝트를 그대로 쓴다. 따로 판정하지 않는다."""
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(KEPLA_22, fallback={"reason": "ORDER"}, names=[{"field": "project", "text": "KEPLA", "conditions": "22년"}]))
+    answers += KEPLA_22_ANSWERS
+    got = pipeline.ask("22년 KEPLA 끝나고 바로 들어간 사람")["result"]
+    assert answers == []  # 두 번 판정하면 답이 모자라 실패한다
+    assert [n["codes"] for n in got["names"]] == [got["blocks"][0]["project"]["codes"]]
+
+
+def test_fallback_repeated_name_judged_apart(model, judge):
+    """질문에 같은 표현이 두 번 나오면 다른 프로젝트일 수 있어 블록 값을 빌려 쓰지 않고 따로 판정한다."""
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(KEPLA_22, fallback={"reason": "PATH"}, names=[{"field": "project", "text": "KEPLA", "conditions": "22년"}]))
+    answers += KEPLA_22_ANSWERS * 2
+    pipeline.ask("22년 KEPLA 팀원들이랑 일해 봤고 22년 KEPLA도 한 사람")
+    assert answers == []
+
+
+def test_fallback_name_not_found_ends(model):
+    _, outputs = model
+    outputs.append(output(fallback={"reason": "PATH"}, names=[{"field": "client", "text": "LG전자"}]))
+    got = pipeline.ask("LG전자 프로젝트 했던 사람들이랑 일해 본 사람")
+    assert got["status"] == "end" and [(f["field"], f["text"]) for f in got["not_found"]] == [("client", "LG전자")]
+
+
+def test_names_only_for_fallback(model):
+    _, outputs = model
+    outputs.append(output(SKT, names=[{"field": "client", "text": "SKT"}]))
+    assert pipeline.ask("SKT 프로젝트 한 사람")["result"]["names"] == []
+
+
+def test_missing_name_decomposes_again(model):
+    """블록에 없는 이름은 알려 주며 다시 나눈다. fallback이 아니면 names에만 있어도 빠진 것이다."""
+    calls, outputs = model
+    outputs += [output(JAVA, names=[{"field": "client", "text": "SKT"}]), output({**SKT, **JAVA})]
+    got = pipeline.ask("SKT 프로젝트에서 Java 쓴 사람")
+    assert got["status"] == "ready" and calls[1] == ("SKT 프로젝트에서 Java 쓴 사람", None, ["SKT"])
+
+
+def test_missing_name_twice_ends(model):
+    _, outputs = model
+    outputs += [output(JAVA), output(JAVA)]
+    assert pipeline.ask("SKT 프로젝트에서 Java 쓴 사람") == {
+        "status": "end", "message": "질문에 나온 'SKT' 조건을 반영하지 못했어요. 다른 표현으로 다시 질문해 주세요."}
+
+
+def test_continue_dropped_name_is_not_missing(model):
+    """"SKT 말고 KT로"의 SKT는 일부러 뺀 이름이다."""
+    calls, outputs = model
+    kt = {"type": "participation", "client": {"match": "any", "texts": ["KT"]}}
+    outputs += [output(SKT), output(kt, mode="continue"), output(SKT, mode="continue"), output(SKT, mode="continue")]
+    first = pipeline.ask("SKT 프로젝트 한 사람")
+    assert pipeline.ask("SKT 말고 KT로 바꿔서", previous_id=first["session"])["status"] == "ready"
+    assert len(calls) == 2
+    assert pipeline.ask("그중에 KT도", previous_id=first["session"])["status"] == "end"  # KT는 앞 질문에 없던 이름
+
+
+def test_continue_dropped_alias_is_not_missing(model):
+    """앞 질문의 SKT를 SK텔레콤으로 바꿔 불러도 같은 고객사라 일부러 뺀 이름이다."""
+    calls, outputs = model
+    kt = {"type": "participation", "client": {"match": "any", "texts": ["KT"]}}
+    outputs += [output(SKT), output(kt, mode="continue")]
+    first = pipeline.ask("SKT 프로젝트 한 사람")
+    assert pipeline.ask("SK텔레콤 말고 KT로 바꿔서", previous_id=first["session"])["status"] == "ready"
+    assert len(calls) == 2
+
+
+def test_two_names_in_one_value_checked_by_code(model):
+    """값 하나에 기술 둘이 섞여 오면("Java와 Python") 표현으로 넘기지 않고 다시 나눈다."""
+    calls, outputs = model
+    mixed = {"type": "participation", "tech": {"match": "all", "texts": ["Java와 Python"]}}
+    both = {"type": "participation", "tech": {"match": "all", "texts": ["Java", "Python"]}}
+    outputs += [output(mixed), output(both)]
+    assert pipeline.ask("Java와 Python을 같이 쓴 사람")["status"] == "ready"
+    assert calls[1][2] == ["Java", "Python"]

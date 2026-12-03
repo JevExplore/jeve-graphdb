@@ -424,6 +424,7 @@
           {"type": "participation", "negate": false, "project": {"text": "SOFA"}},
           {"type": "participation", "negate": false, "project": {"text": "KEPLA"}}
         ],
+        "names": [{"field": "project", "text": "SOFA"}, {"field": "project", "text": "KEPLA"}],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "ORDER"}
       }
@@ -437,6 +438,7 @@
         "blocks": [
           {"type": "worked_with", "negate": false, "person": "박서준"}
         ],
+        "names": [{"field": "person", "text": "박서준"}],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "PATH"}
       }
@@ -620,6 +622,226 @@
         "fallback": null
       },
       "note": "연도는 conditions와 period에 둘 다 넣는다 (#70)"
+    },
+    {
+      "id": "D43",
+      "covers": ["fallback", "PATH", "names"],
+      "question": "차혜인이랑 같이 일했던 사람들이 또 같이 일한 사람은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "차혜인"}
+        ],
+        "names": [{"field": "person", "text": "차혜인"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "note": "Text2Cypher 케이스 T01에서 가져옴 (#91)"
+    },
+    {
+      "id": "D44",
+      "covers": ["fallback", "PATH", "names"],
+      "question": "KEPLA 4차 팀원들이랑 예전에 같이 일해 봤고 Spark 써 본 사람은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["Spark"]}}
+        ],
+        "names": [{"field": "project", "text": "KEPLA 4차", "conditions": "4차"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "note": "Text2Cypher 케이스 T02에서 가져옴 (#91)"
+    },
+    {
+      "id": "D45",
+      "covers": ["fallback", "PATH", "names"],
+      "question": "SKT 프로젝트 했던 사람들이랑 같이 일해 봤는데 SKT 프로젝트는 안 해 본 사람은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": true, "client": {"match": "any", "texts": ["SKT"]}}
+        ],
+        "names": [{"field": "client", "text": "SKT"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "note": "Text2Cypher 케이스 T03에서 가져옴 (#91)"
+    },
+    {
+      "id": "D46",
+      "covers": ["fallback", "PATH", "names"],
+      "question": "이서연이 했던 프로젝트들 고객사에서 일해 본 사람 알려줘",
+      "expected": {
+        "mode": "new",
+        "blocks": [],
+        "names": [{"field": "person", "text": "이서연"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "note": "Text2Cypher 케이스 T04에서 가져옴 (#91)"
+    },
+    {
+      "id": "D47",
+      "covers": ["fallback", "PATH", "names"],
+      "question": "이준기가 했던 프로젝트랑 같은 사업의 다른 프로젝트를 한 사람은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [],
+        "names": [{"field": "person", "text": "이준기"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "note": "Text2Cypher 케이스 T17에서 가져옴 (#91)"
+    },
+    {
+      "id": "D48",
+      "covers": ["fallback", "PATH", "names"],
+      "question": "안정우랑 같은 고객사 프로젝트를 했는데 같이 일한 적은 없는 사람은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": true, "person": "안정우"}
+        ],
+        "names": [{"field": "person", "text": "안정우"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "note": "Text2Cypher 케이스 T18에서 가져옴 (#91)"
+    },
+    {
+      "id": "D49",
+      "covers": ["fallback", "ORDER", "names"],
+      "question": "SK에너지 프로젝트 하다가 SK브로드밴드로 옮긴 사람은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SK에너지"]}},
+          {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SK브로드밴드"]}}
+        ],
+        "names": [{"field": "client", "text": "SK에너지"}, {"field": "client", "text": "SK브로드밴드"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "ORDER"}
+      },
+      "note": "Text2Cypher 케이스 T19에서 가져옴 (#91)"
+    },
+    {
+      "id": "D50",
+      "covers": ["fallback", "ORDER", "names"],
+      "question": "입사하고 첫 프로젝트가 SK에너지 정유 공정 시스템 운영 사업이었던 사람은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "project": {"text": "SK에너지 정유 공정 시스템 운영"}}
+        ],
+        "names": [{"field": "project", "text": "SK에너지 정유 공정 시스템 운영"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "ORDER"}
+      },
+      "note": "Text2Cypher 케이스 T20에서 가져옴 (#91)"
+    },
+    {
+      "id": "D51",
+      "covers": ["fallback", "COMPARE", "names"],
+      "question": "강수정보다 Java 경력이 긴 사람은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["Java"]}}
+        ],
+        "names": [{"field": "person", "text": "강수정"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "COMPARE"}
+      },
+      "note": "Text2Cypher 케이스 T22에서 가져옴 (#91)"
+    },
+    {
+      "id": "D52",
+      "covers": ["fallback", "COMPARE", "names"],
+      "question": "김재원이랑 박가영 중에 Python 프로젝트 더 많이 한 사람은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["Python"]}}
+        ],
+        "names": [{"field": "person", "text": "김재원"}, {"field": "person", "text": "박가영"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "COMPARE"}
+      },
+      "note": "Text2Cypher 케이스 T24에서 가져옴 (#91)"
+    },
+    {
+      "id": "D53",
+      "covers": ["fallback", "OTHER", "names"],
+      "question": "강혜경이 제일 많이 쓴 기술은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [],
+        "names": [{"field": "person", "text": "강혜경"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "OTHER"}
+      },
+      "note": "Text2Cypher 케이스 T28에서 가져옴 (#91)"
+    },
+    {
+      "id": "D54",
+      "covers": ["fallback", "OTHER", "names"],
+      "question": "SK텔레콤 프로젝트에서 가장 많이 쓴 기술은?",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SK텔레콤"]}}
+        ],
+        "names": [{"field": "client", "text": "SK텔레콤"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "OTHER"}
+      },
+      "note": "Text2Cypher 케이스 T29에서 가져옴 (#91)"
+    },
+    {
+      "id": "D55",
+      "covers": ["fallback", "OTHER", "names"],
+      "question": "KEPLA 3차 했던 사람들이 그다음에 간 프로젝트는?",
+      "expected": {
+        "mode": "new",
+        "blocks": [],
+        "names": [{"field": "project", "text": "KEPLA 3차", "conditions": "3차"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "OTHER"}
+      },
+      "note": "Text2Cypher 케이스 T30에서 가져옴 (#91)"
+    },
+    {
+      "id": "D56",
+      "covers": ["requery", "fallback", "names"],
+      "previous": "D51",
+      "question": "그중에 몇 명이야?",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["Java"]}}
+        ],
+        "names": [{"field": "person", "text": "강수정"}],
+        "answer_shape": {"type": "count"},
+        "fallback": {"reason": "COMPARE"}
+      },
+      "note": "이름이 다시 안 나와도 비교 기준을 names에 남긴다 (#91)"
+    },
+    {
+      "id": "D57",
+      "covers": ["requery", "fallback", "names"],
+      "previous": "D44",
+      "question": "Spark 말고 Kafka로",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}}
+        ],
+        "names": [{"field": "project", "text": "KEPLA 4차", "conditions": "4차"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "note": "바꾼 조건만 고치고 출발점은 names에 남긴다 (#91)"
     }
   ]
 }

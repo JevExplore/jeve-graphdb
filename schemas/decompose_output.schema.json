@@ -22,6 +22,34 @@
         "$ref": "#/$defs/block"
       }
     },
+    "names": {
+      "$comment": "fallback 질문에 나온 사람, 고객사, 사업, 프로젝트 이름 (#91). 블록에 넣었든 아니든 모두 적는다. 비교 기준, 출발점처럼 블록에 못 넣는 이름도 Text2Cypher가 코드로 쓰게 한다.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "text"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "person",
+              "client",
+              "project"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "conditions": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "answer_shape": {
       "anyOf": [
         {

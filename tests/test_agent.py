@@ -17,7 +17,7 @@ TTL = 1800
 
 
 def output(*blocks, fallback=None):
-    return {"mode": "new", "blocks": list(blocks), "answer_shape": {"type": "find"}, "fallback": fallback}
+    return {"mode": "new", "blocks": list(blocks), "names": [], "answer_shape": {"type": "find"}, "fallback": fallback}
 
 
 class FakeRedis:
@@ -58,7 +58,7 @@ def agent(monkeypatch):
         monkeypatch.setenv(key, os.environ.get(key) or "test")
     monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
     monkeypatch.setattr(server, "store", lambda: redis)
-    monkeypatch.setattr(pipeline, "decompose", lambda *_: (copy.deepcopy(outputs.pop(0)), None))
+    monkeypatch.setattr(pipeline, "decompose", lambda *_, **__: (copy.deepcopy(outputs.pop(0)), None))
     monkeypatch.setattr(server, "run_cypher", lambda *_: [{"day": Date(2026, 12, 1)}])
     monkeypatch.setattr(server, "run", lambda result, today: rows)
     return redis, outputs, rows

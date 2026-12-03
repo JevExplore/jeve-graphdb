@@ -419,6 +419,7 @@
           {"type": "participation", "negate": false,
            "client": {"match": "any", "texts": ["현대자동차"]}}
         ],
+        "names": [{"field": "client", "text": "포스코"}, {"field": "client", "text": "현대자동차"}],
         "answer_shape": {"type": "find"},
         "fallback": {"reason": "ORDER"}
       }

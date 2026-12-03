@@ -16,11 +16,15 @@ def to_json(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def user_message(question, previous=None):
-    if not previous:
-        return f"질문: {question}"
-    previous_question, previous_result = previous
-    return f"이전 질문: {previous_question}\n이전 결과: {to_json(previous_result)}\n질문: {question}"
+def user_message(question, previous=None, missing=()):
+    """missing은 앞 분해에서 빠진 이름이다. 다시 나눌 때 알려 준다 (#91)."""
+    lines = [f"질문: {question}"]
+    if previous:
+        previous_question, previous_result = previous
+        lines[:0] = [f"이전 질문: {previous_question}", f"이전 결과: {to_json(previous_result)}"]
+    if missing:
+        lines.append(f"앞에서 빠뜨린 이름: {', '.join(missing)}. 질문에 나온 이름이니 빠뜨리지 않는다.")
+    return "\n".join(lines)
 
 
 def strict_schema(node):
@@ -71,11 +75,11 @@ def default_client():
     return OpenAI(timeout=10, max_retries=1)
 
 
-def decompose(question, previous=None, model=MODEL, effort=None):
+def decompose(question, previous=None, model=MODEL, effort=None, missing=()):
     response = default_client().responses.create(
         model=model,
         instructions=SYSTEM_PROMPT,
-        input=user_message(question, previous),
+        input=user_message(question, previous, missing),
         text=TEXT_FORMAT,
         store=False,
         service_tier="priority",
@@ -84,4 +88,5 @@ def decompose(question, previous=None, model=MODEL, effort=None):
     result = json.loads(response.output_text)
     result["blocks"] = clean(result["blocks"])
     result["fallback"] = result["fallback"] and clean(result["fallback"])
+    result["names"] = clean(result.get("names") or [])
     return result, response.usage

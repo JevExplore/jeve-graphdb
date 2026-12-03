@@ -29,6 +29,7 @@
   "previous_query_id": null,
   "question": "최근 3년 SKT 프로젝트에서 k8s 쓴 사람 몇 명?",
   "previous_question": null,
+  "names": [],
   "blocks": [ ... ],
   "answer_shape": {"type": "count"},
   "fallback": null
@@ -42,11 +43,12 @@
 | `previous_query_id` | 문자열 또는 `null` | `continue`일 때 이어 붙일 이전 질문 |
 | `question` | 문자열 | User1 원문 질문 |
 | `previous_question` | 문자열 또는 `null` | `continue`일 때 이전 질문. 맥락 참고용이고 조건은 `blocks`가 기준이다 |
+| `names` | 값 객체 목록 | fallback 질문에 나온 사람, 고객사, 사업, 프로젝트 이름 (6절). fallback이 아니면 빈 목록 |
 | `blocks` | 블록 목록 | 3절 |
 | `answer_shape` | 객체 | 5절 |
 | `fallback` | `null` 또는 객체 | 6절. 블록으로 표현할 수 없는 질문 |
 
-질문 분해(LLM)는 `mode`, `blocks`, `answer_shape`, `fallback`만 낸다 (스키마 `schemas/decompose_output.schema.json`). 나머지 칸은 코드가 붙인다. 사내에서만 쓰는 서비스라 이름을 가리지 않고 원문 질문을 그대로 넘긴다 (2026-12-01, #69).
+질문 분해(LLM)는 `mode`, `blocks`, `names`, `answer_shape`, `fallback`만 낸다 (스키마 `schemas/decompose_output.schema.json`). 나머지 칸은 코드가 붙인다. 사내에서만 쓰는 서비스라 이름을 가리지 않고 원문 질문을 그대로 넘긴다 (2026-12-01, #69).
 
 못 찾은 값이 하나라도 있으면 위 결과 대신 end로 끝내고 검색하지 않는다. 바로 끝내지 않고 모든 단계에서 못 찾은 값을 모아 한 번에 안내한다 (2026-12-01, #74). 예: "LG전자 프로젝트에서 몽고 쓴 사람"
 
@@ -287,6 +289,19 @@
 | `NO_DATA` | 데이터에 없는 정보가 조건 | "서울 사는 개발자" → `missing: ["거주지"]` |
 
 `fallback`이 있으면 Text2Cypher로 넘긴다. 이때 `blocks`에는 알아낸 만큼 채우고 정규화까지 마친다. Text2Cypher는 그 코드를 쓰고, 원문 질문(`question`, 재질의면 `previous_question`도)과 블록의 코드를 보고 블록에 못 담은 조건만 만든다 (2절). 프롬프트는 Cypher 변환 담당이 만든다.
+
+fallback 질문은 `names`에 질문에 나온 사람, 고객사, 사업, 프로젝트 이름을 블록에 넣었든 아니든 모두 담는다 (#91). "강수정보다 Java 경력이 긴 사람"의 강수정(비교 기준), "KEPLA 4차 팀원들이랑 일해 본 사람"의 KEPLA 4차(출발점)는 답의 조건이 아니라 넣을 블록이 없어서, `names`로만 코드를 넘긴다. 어떻게 쓸지는 Text2Cypher가 질문을 보고 정한다.
+
+```json
+"names": [{"field": "person", "text": "강수정", "codes": ["V0038"], "status": "confirmed", "method": "name"}]
+```
+
+- `field`는 `person`, `client`, `program`, `project`. 칸 뒤 값은 3절 값 객체와 같고 사업·프로젝트는 `conditions`도 붙는다
+- 이어지는 질문에서 fallback이 이어지면 이전 `names`를 그대로 두고 바꾸거나 뺀 이름만 고친다. "강수정보다 Java 경력이 긴 사람" 다음 "그중에 몇 명이야?"에도 강수정이 남는다
+- 블록 값과 똑같이 매칭, Jev, 프로젝트 판정을 거친다. 블록에 같은 표현·범위의 사업·프로젝트가 하나 있으면 따로 판정하지 않고 그 블록 값을 그대로 쓴다 (블록은 고객사를 보고 정하므로 같은 이름이 다른 범위로 갈리지 않게). 못 찾은 이름이 있으면 end로 끝나서 ready에는 코드를 찾은 이름만 온다. 동명이인은 후보를 모두 넣는다 (`all_candidates`)
+- 질문에 나온 순서로 둔다. Text2Cypher가 `$person1`, `$person2`처럼 순서대로 번호를 붙인다
+
+질문에 나온 master·사전 이름(사람, 고객사, 사업, 프로젝트, 기술)이 분해 결과에 없으면, 빠진 이름을 알려 주며 한 번 더 나누고 그래도 없으면 "질문에 나온 'SKT' 조건을 반영하지 못했어요." 안내로 끝낸다 (#91). fallback이 아닌 질문은 `blocks`만, fallback 질문은 `blocks`와 `names`를 본다. 값 표현 하나에 이름이 둘 이상 섞여 오면("Java와 Python") 코드로만 본다. 이어지는 질문에서 앞 질문에 있던 이름은 다른 표기여도 안 본다 ("SKT" 다음 "SK텔레콤 말고 KT로").
 
 `NO_DATA`는 Text2Cypher로 넘기지 않는다. 검색해도 찾을 수 없어서다. `blocks`는 비우고, `missing`에 없는 정보 이름을 담아 User1에게 바로 안내한다: "거주지 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요." 자격증은 곧 데이터에 추가될 예정이라, 추가되면 블록으로 옮긴다.
 
