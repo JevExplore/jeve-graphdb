@@ -167,6 +167,13 @@ def name_value(kind, text, conditions=None):
     return found_kind, value
 
 
+def match_names(names):
+    """분해의 names → 값 객체를 하나씩 담은 참여 블록 (#91). 같은 이름은 한 번만.
+    블록 값과 같이 찾은 종류의 칸으로 옮기고, 사업·프로젝트 판정도 블록처럼 거치게 참여 블록 모양으로 둔다."""
+    seen = dict.fromkeys((n["field"], n["text"].strip(), n.get("conditions")) for n in names if n["text"].strip())
+    return [{"type": "participation", **dict([name_value(*name)])} for name in seen]
+
+
 def has_person(text):
     """기술·역할·도메인 표현에 직원 이름이 들어 있는지 ("이서연 PM")."""
     key = lookup_key(text)

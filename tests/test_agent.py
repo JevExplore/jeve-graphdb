@@ -16,7 +16,7 @@ TTL = 1800
 
 
 def output(*blocks, fallback=None):
-    return {"mode": "new", "blocks": list(blocks), "answer_shape": {"type": "find"}, "fallback": fallback}
+    return {"mode": "new", "blocks": list(blocks), "names": [], "answer_shape": {"type": "find"}, "fallback": fallback}
 
 
 class FakeRedis:

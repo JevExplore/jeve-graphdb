@@ -89,17 +89,17 @@
     {
       "id": "E16",
       "question": "SKT 프로젝트가 LG유플러스 프로젝트보다 많은 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG유플러스"]}}], "answer_shape": {"type": "find"}, "fallback": {"reason": "COMPARE"}}
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG유플러스"]}}], "names": [{"field": "client", "text": "SKT"}, {"field": "client", "text": "LG유플러스"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "COMPARE"}}
     },
     {
       "id": "E17",
       "question": "홍길동님이랑 일한 사람들이 같이 일했던 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "worked_with", "negate": false, "person": "홍길동"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "PATH"}}
+      "expected": {"mode": "new", "blocks": [{"type": "worked_with", "negate": false, "person": "홍길동"}], "names": [{"field": "person", "text": "홍길동"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "PATH"}}
     },
     {
       "id": "E18",
       "question": "SKT 프로젝트 마치고 바로 LG유플러스로 간 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG유플러스"]}}], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG유플러스"]}}], "names": [{"field": "client", "text": "SKT"}, {"field": "client", "text": "LG유플러스"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}
     },
     {
       "id": "E19",
@@ -109,7 +109,7 @@
     {
       "id": "E31",
       "question": "SKT 프로젝트 해본 사람 중에 같이 한 프로젝트가 제일 많은 3명",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}], "answer_shape": {"type": "top_n", "n": 3, "by": "shared_project_count"}, "fallback": {"reason": "AGG"}}
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}], "names": [{"field": "client", "text": "SKT"}], "answer_shape": {"type": "top_n", "n": 3, "by": "shared_project_count"}, "fallback": {"reason": "AGG"}}
     },
     {
       "id": "E20",
@@ -169,6 +169,16 @@
       "id": "E27",
       "question": "망품질 관리시스템 처음 구축할 때 있던 개발자",
       "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "project": {"text": "망품질 관리시스템 처음 구축", "conditions": "처음 구축"}, "role": {"match": "any", "texts": ["개발자"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E32",
+      "question": "홍길동보다 파이썬 경력이 긴 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["파이썬"]}}], "names": [{"field": "person", "text": "홍길동"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "COMPARE"}}
+    },
+    {
+      "id": "E33",
+      "question": "SOFA 2차 팀원들이랑 예전에 같이 일해 본 사람",
+      "expected": {"mode": "new", "blocks": [], "names": [{"field": "project", "text": "SOFA 2차", "conditions": "2차"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "PATH"}}
     }
   ]
 }

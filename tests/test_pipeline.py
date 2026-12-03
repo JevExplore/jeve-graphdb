@@ -12,8 +12,9 @@ SHARED = {"type": "top_n", "n": 3, "by": "shared_project_count"}
 INVALID = {**SKT, "min_proficiency": "상"}  # 참여 블록에는 숙련도 칸이 없다
 
 
-def output(*blocks, mode="new", fallback=None, shape=None):
-    return {"mode": mode, "blocks": list(blocks), "answer_shape": shape or {"type": "find"}, "fallback": fallback}
+def output(*blocks, mode="new", fallback=None, shape=None, names=()):
+    return {"mode": mode, "blocks": list(blocks), "names": list(names), "answer_shape": shape or {"type": "find"},
+            "fallback": fallback}
 
 
 @pytest.fixture
@@ -392,3 +393,40 @@ def test_invalid_shape_twice_ends(model):
     before = set(pipeline.SESSIONS)
     assert pipeline.ask("SKT 프로젝트 한 사람") == {"status": "end", "message": pipeline.GUARD_MESSAGE}
     assert len(calls) == 2 and set(pipeline.SESSIONS) == before
+
+
+JAVA = {"type": "participation", "tech": {"match": "all", "texts": ["Java"]}}
+
+
+def test_fallback_names_in_question_order(model):
+    """fallback 질문의 names는 블록 값처럼 코드를 찾고, 질문에 나온 순서로 둔다."""
+    calls, outputs = model
+    outputs.append(output(JAVA, fallback={"reason": "COMPARE"},
+                          names=[{"field": "person", "text": "박가영"}, {"field": "person", "text": "김재원"}]))
+    got = pipeline.ask("김재원이랑 박가영 중에 Java 프로젝트 더 많이 한 사람")
+    assert len(calls) == 1
+    assert [(n["field"], n["text"], n["codes"]) for n in got["result"]["names"]] == [
+        ("person", "김재원", ["V0060"]), ("person", "박가영", ["V0131"])]
+
+
+def test_fallback_project_name_judged(model, judge):
+    """출발점 프로젝트도 블록 값처럼 사업·프로젝트 판정을 거친다."""
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(fallback={"reason": "PATH"}, names=[{"field": "project", "text": "KEPLA", "conditions": "22년"}]))
+    answers += KEPLA_22_ANSWERS
+    names = pipeline.ask("22년 KEPLA 팀원들이랑 같이 일해 본 사람")["result"]["names"]
+    assert [(n["field"], n["codes"]) for n in names] == [("project", ["P0768"])]
+
+
+def test_fallback_name_not_found_ends(model):
+    _, outputs = model
+    outputs.append(output(fallback={"reason": "PATH"}, names=[{"field": "client", "text": "LG전자"}]))
+    got = pipeline.ask("LG전자 프로젝트 했던 사람들이랑 일해 본 사람")
+    assert got["status"] == "end" and [(f["field"], f["text"]) for f in got["not_found"]] == [("client", "LG전자")]
+
+
+def test_names_only_for_fallback(model):
+    _, outputs = model
+    outputs.append(output(SKT, names=[{"field": "client", "text": "SKT"}]))
+    assert pipeline.ask("SKT 프로젝트 한 사람")["result"]["names"] == []
+

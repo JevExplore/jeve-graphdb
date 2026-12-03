@@ -5,7 +5,7 @@ import uuid
 from cypher_conversion.build import check_query
 from query_normalization import jev, projects
 from query_normalization.decompose import decompose
-from query_normalization.matching import MASTER_FIELDS, Unsupported, has_person, match, value_objects
+from query_normalization.matching import MASTER_FIELDS, Unsupported, has_person, match, match_names, value_objects
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
@@ -46,12 +46,14 @@ def ask(question, previous_id=None, sessions=SESSIONS):
     sid = str(uuid.uuid4())
     sessions[sid] = {"question": question, "decomposed": decomposed, "previous_id": previous_id, "decided": decided}
     continued = bool(prior) and result["mode"] == "continue"
-    return {"status": "ready", "session": sid, "notes": [*result["notes"], *found_notes(result["blocks"])], "result": {
+    notes = [*result["notes"], *found_notes([*result["blocks"], *result["names"]])]
+    return {"status": "ready", "session": sid, "notes": notes, "result": {
         "query_id": sid,
         "mode": result["mode"],
         "previous_query_id": previous_id if continued else None,
         "question": question,
         "previous_question": prior["question"] if continued else None,
+        "names": ready_names(question, result["names"]),
         "blocks": result["blocks"],
         "answer_shape": result["answer_shape"],
         "fallback": result["fallback"],
@@ -61,7 +63,8 @@ def ask(question, previous_id=None, sessions=SESSIONS):
 def interpret(question, previous, decided):
     """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, Jev로 정한 값). 끝까지 못 찾은 값은 not_found로 남긴다.
     기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다.
-    decided는 이전 세션에서 Jev로 정한 값이다. 이어지는 질문에서 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다."""
+    decided는 이전 세션에서 Jev로 정한 값이다. 이어지는 질문에서 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다.
+    fallback 질문의 names(질문에 나온 이름)도 블록 값처럼 코드를 찾는다."""
     got, _ = decompose(question, previous)
     if got["mode"] != "continue":
         decided = []
@@ -77,6 +80,7 @@ def interpret(question, previous, decided):
         raise Stop(str(error)) from None
     if any(kind in MASTER_FIELDS and has_person(value["text"]) for kind, value in value_objects(result["blocks"])):
         return decomposed, None, []
+    result["names"] = match_names(got["names"]) if result["fallback"] else []
     known = {decision_key(d["field"], d["value"], d.get("clients", ())): d for d in decided}
     used = {}
     pending = []
@@ -97,7 +101,7 @@ def interpret(question, previous, decided):
                 used[decision_key(kind, value)] = {"field": kind, "to": kind, "value": copy.deepcopy(value)}
             else:
                 value["status"] = "not_found"
-    for block in result["blocks"]:
+    for block in [*result["blocks"], *result["names"]]:
         if block["type"] != "participation":
             continue
         field, value = projects.target(block)
@@ -118,6 +122,12 @@ def interpret(question, previous, decided):
     return decomposed, result, list(used.values())
 
 
+def ready_names(question, named):
+    """names 참여 블록 → [{"field", "text", "codes", ...}]. 질문에 나온 순서대로 둔다 (Text2Cypher의 $person1, $person2 순서)."""
+    names = [{"field": kind, **value} for kind, value in value_objects(named)]
+    return sorted(names, key=lambda n: next((s["start"] for s in spans(question, n["text"])), len(question)))
+
+
 def decision_key(field, value, clients=()):
     """Jev로 정한 값을 다시 쓸지 보는 키. 정한 값도 원래 표현과 conditions를 그대로 갖고 있다.
     표현은 Jev에 넘긴 그대로 비교한다. 띄어쓰기만 다른 두 표현("AB C", "A BC")이 한 판정으로 합쳐지지 않게 한다.
@@ -130,7 +140,7 @@ def not_found(result):
     사업은 찾았지만 맞는 소속 프로젝트가 없으면 안내에 쓰려고 "program"(사업 코드)과 "scope"(좁힌 말)를 더한다.
     같은 사업을 다른 범위로 못 찾았으면("2030년 KEPLA", "2031년 KEPLA") 범위마다 남긴다."""
     found = {}
-    for kind, value in value_objects(result["blocks"]):
+    for kind, value in value_objects([*result["blocks"], *result["names"]]):
         if value["status"] == "not_found":
             item = {"field": kind, "text": value["text"]}
             if kind == "program" and value["codes"]:

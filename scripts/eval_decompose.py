@@ -36,6 +36,10 @@ def fallback_key(fallback):
     return fallback.get("reason"), sorted(map(lookup_key, fallback.get("missing") or []))
 
 
+def names_key(names):
+    return sorted((n["field"], lookup_key(n["text"]), lookup_key(n.get("conditions") or "")) for n in names or [])
+
+
 def compare(expected, got):
     checks = {
         "mode": (expected["mode"], got.get("mode")),
@@ -43,6 +47,7 @@ def compare(expected, got):
         "fallback": (fallback_key(expected["fallback"]), fallback_key(got.get("fallback"))),
         "blocks": (sorted(map(canonical_block, expected["blocks"])),
                    sorted(map(canonical_block, got.get("blocks") or []))),
+        "names": (names_key(expected.get("names")), names_key(got.get("names"))),
     }
     if expected["answer_shape"]["type"] in MEASURED and expected["blocks"]:
         blocks = got.get("blocks") or [None]

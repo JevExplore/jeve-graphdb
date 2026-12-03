@@ -84,4 +84,5 @@ def decompose(question, previous=None, model=MODEL, effort=None):
     result = json.loads(response.output_text)
     result["blocks"] = clean(result["blocks"])
     result["fallback"] = result["fallback"] and clean(result["fallback"])
+    result["names"] = clean(result.get("names") or [])
     return result, response.usage
