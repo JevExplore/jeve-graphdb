@@ -473,7 +473,6 @@ def test_top_n_tie_without_latest_goes_last(run_cypher):
     assert [r["id"] for r in got] == [r["id"] for r in expected] == ["V2", "V1", "V3", "V4", "V0"]
 
 
-
 def test_current_matches_dates_on_graph(run_cypher):
     """진행 중 참여자 수가 기준일에 걸친 사내 참여가 있는 사람 수와 같다 (n_data 없이 그래프만으로 확인)."""
     got = run_cypher(*build_cypher(CASES["진행 중 참여자"], today=AS_OF))
