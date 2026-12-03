@@ -80,9 +80,10 @@ def ago(years, params):
 
 def period_conditions(period, params):
     """이력 선 r의 기간이 주어진 기간과 하루라도 겹치는지 (2026-11-16 결정).
-    current는 기준일에 진행 중인 줄: 시작일 ≤ 기준일 < 종료일 (#99). planned 표시가 아니라 날짜로 본다."""
+    current는 기준일에 진행 중인 줄: 시작일 ≤ 기준일 < 종료일 (#99). planned 표시가 아니라 날짜로 본다.
+    종료일이 없는 줄은 위 규칙대로 진행 중으로 본다."""
     if period["kind"] == "current":
-        return [HAS_START, f"r.start <= {TODAY}", f"r.end > {TODAY}"]
+        return [HAS_START, f"r.start <= {TODAY}", f"(r.end IS NULL OR r.end > {TODAY})"]
     if period["kind"] == "recent_years":
         return [HAS_DATE, f"{END} >= {ago(period['value'], params)}"]
     out = []
