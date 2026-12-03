@@ -13,6 +13,12 @@ def test_found_notes_once_per_value():
     assert found_notes(blocks) == ["'김민수'님이 두 명이라 모두 조건에 넣었어요.", "'서연'님을 이서연님으로 찾았어요."]
 
 
+def test_found_notes_tell_role_group():
+    role = {"text": "설계 역할", "codes": ["R0006", "R0007", "R0008", "R0009"], "status": "confirmed", "method": "group"}
+    blocks = [{"type": "participation", "role": {"match": "any", "values": [role]}}]
+    assert found_notes(blocks) == ["'설계 역할'에 맞는 역할을 모두 조건에 넣었어요: BA, AA, TA, DA"]
+
+
 def test_found_notes_tell_jev_projects():
     blocks = [{"type": "participation", "project": {"text": "KEPLA", "conditions": "22년", "codes": ["P0768", "P0871"],
                                                     "status": "confirmed", "method": "jev"}},

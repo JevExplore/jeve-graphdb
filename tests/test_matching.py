@@ -1,7 +1,7 @@
 import pytest
 
 from query_normalization.decompose import clean
-from query_normalization.matching import Unsupported, match, name_value, resolve
+from query_normalization.matching import Unsupported, match, name_value, resolve, term_value
 from scripts.eval_decompose import load_cases
 
 pytestmark = pytest.mark.needs_data
@@ -23,6 +23,23 @@ pytestmark = pytest.mark.needs_data
 ])
 def test_resolve(kind, text, expected):
     assert resolve(kind, text) == expected
+
+
+@pytest.mark.parametrize("text, codes, method", [
+    ("관리 역할", ["R0001", "R0002", "R0003", "R0004", "R0005"], "group"),
+    ("설계", ["R0006", "R0007", "R0008", "R0009"], "group"),
+    ("관리직", ["R0001", "R0002", "R0003", "R0004", "R0005"], "group"),
+    ("품질 역할", ["R0018", "R0019", "R0020"], "group"),
+    ("설계자", ["R0006", "R0007", "R0008", "R0009"], "group"),
+    ("품질 담당", ["R0018"], "ko_name"),
+    ("자문", ["R0011"], "dictionary"),
+    ("품질 담당자", [], None),
+    ("자문 역할", [], None),
+    ("역할", [], None),
+])
+def test_role_group(text, codes, method):
+    value = term_value("role", text)
+    assert (value["codes"], value.get("method")) == (codes, method)
 
 
 def test_eval_terms_resolved():
