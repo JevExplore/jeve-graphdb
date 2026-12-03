@@ -259,7 +259,7 @@ def test_first_search_response_round_trips_into_replay_and_follow_up(replay_env,
     monkeypatch.setattr(server, "run_cypher", lambda cypher, params: [{"person_id": "V0001", "person_name": "김민수"}])
     stored = stored_params()
     got = {"status": "ready", "session": "s-first", "result": stored["result"], "notes": ["'SKT'는 SK텔레콤으로 찾았어요."]}
-    first = server.shown(got, {"s-first": stored["session"]})
+    first = server.shown(got, {"s-first": stored["session"]}, "2026-12-01")   # #114부터 기준일을 받음
     assert first["status"] == "ready" and first["cypher"]
 
     # Spring은 응답의 cypher, cypher_params를 질문 기록에 jsonb로 저장했다가 다시 열 때 그대로 넘긴다
