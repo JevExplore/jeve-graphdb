@@ -104,7 +104,7 @@ def post_question(body: Question, x_internal_token: str | None = Header(None)):
             if not prior or "question" not in prior:  # 이름을 가리던 때의 옛 세션에는 원문 질문이 없다
                 raise Rejected("INVALID_PREVIOUS")
             sessions[previous] = prior
-        return lambda s: pipeline.ask(body.question, previous, s), sessions
+        return lambda s, today: pipeline.ask(body.question, previous, s, today), sessions
 
     return handle(prepare, body.user_id, x_internal_token)
 
@@ -134,14 +134,15 @@ def post_graph_query(
         prior = load(body.session_id, body.user_id)
         if not prior or "question" not in prior:
             raise Rejected("SESSION_NOT_FOUND")
+        today = base_date() or date.today().isoformat()
         return graph.query_graph(
             body.session_id,
             body.question,
             prior,
             body.result_people,
             body.excluded,
-            today=base_date() or date.today().isoformat(),
-            ask=pipeline.ask,
+            today=today,
+            ask=lambda *args: pipeline.ask(*args, today),
             run_query=run,
             fallback_answer=answer,
             build_evidence=related,
@@ -199,7 +200,8 @@ def handle(prepare, user_id, token):
     def work():
         call, sessions = prepare()
         loaded = set(sessions)
-        return shown(call(sessions), sessions), sessions, loaded
+        today = base_date() or date.today().isoformat()
+        return shown(call(sessions, today), sessions, today), sessions, loaded
 
     result = dispatch(work, token, required=REQUIRED)
     if isinstance(result, JSONResponse):
@@ -218,14 +220,13 @@ def authorized(token):
     return not expected or hmac.compare_digest((token or "").encode(), expected.encode())
 
 
-def shown(got, sessions):
+def shown(got, sessions, today):
     """pipeline 결과 → 화면에 보낼 모양. ready면 검색까지 하고, 검색 결과를 못 내면 그 세션은 버린다.
     기간은 그래프의 데이터 기준일로 계산한다."""
     if got["status"] == "end":
         return {"status": "end", "guide": got["message"], "not_found": got.get("not_found", [])}
     sid = got["session"]
     result = got["result"]
-    today = base_date() or date.today().isoformat()
     if result["fallback"]:
         found = answer(result, today)
         if found["status"] != "ok":

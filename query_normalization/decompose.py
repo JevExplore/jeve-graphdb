@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from functools import cache
 from pathlib import Path
 
@@ -16,12 +17,14 @@ def to_json(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def user_message(question, previous=None, missing=()):
-    """missing은 앞 분해에서 빠진 이름이다. 다시 나눌 때 알려 준다 (#91)."""
+def user_message(question, previous=None, missing=(), today=None):
+    """missing은 앞 분해에서 빠진 이름이다. 다시 나눌 때 알려 준다 (#91). today는 "올해", "작년"의 기준일이다 (#114)."""
     lines = [f"질문: {question}"]
     if previous:
         previous_question, previous_result = previous
         lines[:0] = [f"이전 질문: {previous_question}", f"이전 결과: {to_json(previous_result)}"]
+    if today:
+        lines.insert(0, f"오늘: {today}")
     if missing:
         lines.append(f"앞에서 빠뜨린 이름: {', '.join(missing)}. 질문에 나온 이름이니 빠뜨리지 않는다.")
     return "\n".join(lines)
@@ -75,11 +78,11 @@ def default_client():
     return OpenAI(timeout=10, max_retries=1)
 
 
-def decompose(question, previous=None, model=MODEL, effort=None, missing=()):
+def decompose(question, previous=None, model=MODEL, effort=None, missing=(), today=None):
     response = default_client().responses.create(
         model=model,
         instructions=SYSTEM_PROMPT,
-        input=user_message(question, previous, missing),
+        input=user_message(question, previous, missing, today or date.today()),
         text=TEXT_FORMAT,
         store=False,
         service_tier="priority",

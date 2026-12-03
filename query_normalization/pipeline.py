@@ -27,7 +27,7 @@ class Missing(Exception):
         self.texts = texts
 
 
-def ask(question, previous_id=None, sessions=SESSIONS):
+def ask(question, previous_id=None, sessions=SESSIONS, today=None):
     """새 질문. 재질의면 이전 ready의 session을 previous_id로 넘긴다. 결과는 end, ready 중 하나다.
     못 찾은 값이 하나라도 있으면 검색하지 않고, 모든 단계에서 못 찾은 값을 모아 not_found와 안내를 담은 end로 끝낸다.
     sessions는 세션 저장소다. 검색 에이전트는 요청마다 Redis에서 꺼낸 세션만 담아 넘긴다. ready일 때만 세션을 남긴다.
@@ -42,7 +42,7 @@ def ask(question, previous_id=None, sessions=SESSIONS):
         lost = []
         for _ in range(ATTEMPTS):
             try:
-                decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost)
+                decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost, today)
             except Missing as missing:
                 lost, result = missing.texts, None
                 continue
@@ -76,13 +76,13 @@ def ask(question, previous_id=None, sessions=SESSIONS):
     }}
 
 
-def interpret(question, previous, decided, lost):
+def interpret(question, previous, decided, lost, today):
     """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, Jev로 정한 값). 끝까지 못 찾은 값은 not_found로 남긴다.
     기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다.
     decided는 이전 세션에서 Jev로 정한 값이다. 이어지는 질문에서 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다.
     이어지는 질문에 그 표현이 다시 나오면 다시 판정한다. "그중 CDC는 변경 데이터 캡처로"처럼 뜻을 고쳐 묻는 경우다.
     fallback 질문의 names(질문에 나온 이름)도 블록 값처럼 코드를 찾는다. lost는 앞 분해에서 빠진 이름이다."""
-    got, _ = decompose(question, previous, missing=lost)
+    got, _ = decompose(question, previous, missing=lost, today=today)
     if got["mode"] != "continue":
         decided = []
     check_shared(got)
