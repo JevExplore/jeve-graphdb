@@ -9,10 +9,13 @@ INTERNAL_API_TOKEN이 있으면 Spring이 보낸 X-Internal-Token 헤더와 같�
 import hmac
 import json
 import logging
+import math
 import os
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import cache
+from time import monotonic
 from typing import Annotated
 
 import openai
@@ -26,16 +29,20 @@ from pydantic import BaseModel, Field
 from agent import graph
 from agent.result import details, related
 from cypher_conversion.build import build_cypher
+from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
 from query_normalization import pipeline
 from query_normalization.data import ROOT
-from text2cypher.answer import answer
+from query_normalization.matching import FIELDS
+from text2cypher.answer import answer, count_total
+from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, check_cypher, run_checked
 from text2cypher.prompt import build_input
-from text2cypher.result import SHOW_ROWS
+from text2cypher.result import SHOW_ROWS, BadShape, no_answer, shape_of, shaped
 
 DEADLINE_SECONDS = 55
 REQUIRED = ("DATA_DIR", "OPENAI_API_KEY", "JEV_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
 GRAPH_REQUIRED = ("NEO4J_URI", "NEO4J_PASSWORD")
+REPLAY_REQUIRED = ("NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
 STATUS = {
     "INVALID_PREVIOUS": 400,
     "UNAUTHORIZED": 401,
@@ -59,6 +66,13 @@ class Question(BaseModel):
     question: str
     previous_session_id: str | None = None
     user_id: str
+
+
+class Replay(BaseModel):
+    questions: list[str] = Field(default_factory=list, max_length=100)
+    cypher: str = Field(max_length=10_000)
+    cypher_params: dict = Field(default_factory=dict)
+    user_id: str = Field(max_length=128)
 
 
 class GraphQuery(BaseModel):
@@ -107,6 +121,21 @@ def post_question(body: Question, x_internal_token: str | None = Header(None)):
         return lambda s, today: pipeline.ask(body.question, previous, s, today), sessions
 
     return handle(prepare, body.user_id, x_internal_token)
+
+
+@app.post("/search/replay")
+def post_replay(body: Replay, x_internal_token: str | None = Header(None)):
+    """저장된 cypher와 cypher_params로 결과를 다시 만들고 새 세션을 발급한다 (명세 8절)."""
+    res = dispatch(lambda: replayed(body), x_internal_token, required=REPLAY_REQUIRED)
+    if isinstance(res, JSONResponse):
+        return res
+    out, sid, session = res
+    try:
+        save({sid: session}, (), body.user_id)
+    except UPSTREAM as e:
+        log.warning("외부 호출 실패: %s", type(e).__name__)
+        return error("UPSTREAM_FAILED")
+    return out
 
 
 @app.get("/graph/nodes/{node_id}/neighbors")
@@ -241,7 +270,159 @@ def shown(got, sessions, today):
         ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
     added, notes = details(result, ids, today)
     return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes, **searched, "rows": plain(searched["rows"]),
-            **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid]}}
+            **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid], "notes": got["notes"]}}
+
+
+def _valid_leaf_value(value):
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("codes"), list)
+        and all(isinstance(c, str) for c in value["codes"])
+    )
+
+
+def _valid_value_object(value):
+    if not isinstance(value, dict):
+        return False
+    # value_objects()는 "values" 칸이 있으면 그 값을 그대로 순회한다. null이어도 칸이 있으면 목록이어야 한다
+    if "values" in value:
+        items = value["values"]
+        return isinstance(items, list) and all(_valid_leaf_value(v) for v in items)
+    return _valid_leaf_value(value)
+
+
+def _valid_period(period):
+    if not isinstance(period, dict) or not isinstance(period.get("kind"), str):
+        return False
+    if any(isinstance(v, (list, dict, set)) for v in period.values()):
+        return False
+    for key in ("from", "to"):
+        val = period.get(key)
+        if val is not None:
+            if not isinstance(val, str):
+                return False
+            try:
+                as_date(val)
+            except (ValueError, TypeError):
+                return False
+    if period["kind"] == "recent_years":
+        val = period.get("value")
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or not (0 < val <= 200):
+            return False
+    return True
+
+
+def _valid_decided_item(item):
+    if not isinstance(item, dict) or item.get("field") not in FIELDS:
+        return False
+    # pipeline.remember()가 남기는 모양: 사업·프로젝트는 판정 뒤 서로 바뀔 수 있고(projects.target), 나머지는 같은 칸.
+    # 이어지는 질문이 block[hit["to"]]로 다시 쓰므로 없거나 엉뚱하면 KeyError가 난다
+    field = item["field"]
+    allowed = ("program", "project") if field in ("program", "project") else (field,)
+    if item.get("to") not in allowed:
+        return False
+    val = item.get("value")
+    if (
+        not isinstance(val, dict)
+        or not isinstance(val.get("text"), str)
+        or not isinstance(val.get("codes"), list)
+        or not all(isinstance(c, str) for c in val["codes"])
+    ):
+        return False
+    if isinstance(val.get("conditions"), (list, dict, set)):
+        return False
+    clients = item.get("clients", ())
+    return isinstance(clients, (list, tuple)) and all(isinstance(c, str) for c in clients)
+
+
+def _validate_replay_metadata(result, session):
+    """저장된 result·session의 중첩 필드를 DB 실행 전에 검증해 손상된 기록이 500으로 새지 않게 한다."""
+    if not isinstance(result, dict) or not isinstance(session, dict):
+        return False
+    fallback = result.get("fallback")
+    if fallback is not None and not isinstance(fallback, (bool, dict)):
+        return False
+    answer_shape = result.get("answer_shape")
+    if answer_shape is not None and (
+        not isinstance(answer_shape, dict) or not isinstance(answer_shape.get("type"), str)
+    ):
+        return False
+    blocks = result.get("blocks")
+    if not isinstance(blocks, list):
+        return False
+    for b in blocks:
+        if not isinstance(b, dict) or not isinstance(b.get("type"), str):
+            return False
+        for kind in FIELDS:
+            if (val := b.get(kind)) is not None and not _valid_value_object(val):
+                return False
+        if (per := b.get("period")) is not None and not _valid_period(per):
+            return False
+    if not isinstance(session.get("question"), str) or not isinstance(session.get("decomposed"), dict):
+        return False
+    decided = session.get("decided", [])
+    return isinstance(decided, list) and all(_valid_decided_item(item) for item in decided)
+
+
+def replayed(body):
+    """저장된 cypher·cypher_params를 읽기 전용으로 재실행해 ready 응답과 새 세션을 만든다.
+
+    조건 블록 질의는 저장된 문자열 대신 result에서 build_cypher로 다시 만들어 실행하고,
+    fallback 질의는 run_checked(READ_ACCESS·행 상한·단일 시간 예산)로 실행한다.
+    조건 블록은 처음 검색(shown)과 같이 run_cypher로 한 번 조회해 전체 건수를 유지한다.
+    """
+    params = dict(body.cypher_params or {})
+    result = params.pop("result", None)
+    session = params.pop("session", None)
+    stored_notes = params.pop("notes", None)
+    if not _validate_replay_metadata(result, session):
+        raise Rejected("UPSTREAM_FAILED")
+
+    initial_notes = [n for n in stored_notes if isinstance(n, str)] if isinstance(stored_notes, list) else []
+    today = base_date() or date.today().isoformat()
+
+    try:
+        if result.get("fallback"):
+            if "today" in params or "$today" in body.cypher:
+                params["today"] = today
+            deadline = monotonic() + TIMEOUT_SECONDS
+            rows, cut, columns = run_checked(body.cypher, params, include_columns=True)
+            answer_shape = result.get("answer_shape")
+            counting = (answer_shape or {}).get("type") == "count"
+            # 0건 ready는 표만. count는 늘 한 줄이 와야 해서 0행이면 shaped()가 BadShape로 거절한다 (answer()와 같은 검사)
+            if not counting and (not rows or (not cut and no_answer(rows))):
+                searched = {"shape": shape_of(columns, [], answer_shape), "columns": columns, "rows": [], "total": 0}
+            else:
+                out = shaped(rows, answer_shape, total=None)
+                out["total"] = count_total(body.cypher, params, deadline - monotonic()) if cut else len(rows)
+                searched = {k: out[k] for k in ("shape", "columns", "rows", "total")}
+            ids = []
+        else:
+            # 처음 검색(shown)과 같은 실행 경로: 한 번 조회해 전체 건수를 그대로 세고, 화면에는 SHOW_ROWS줄만.
+            # 쿼리는 저장된 문자열이 아니라 build_cypher로 다시 만든 것이라 검사는 방어용으로 한 번 더
+            cypher, rebuilt_params = build_cypher(result, today)
+            check_cypher(cypher, rebuilt_params)
+            rows = run_cypher(cypher, rebuilt_params)
+            shape = result.get("answer_shape") or {"type": "find"}
+            searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": len(rows)}
+            ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
+    except (CypherRejected, BadShape, ValueError) as e:
+        log.warning("저장된 쿼리 재실행 거부: %s", type(e).__name__)
+        raise Rejected("UPSTREAM_FAILED") from None
+
+    added, notes = details(result, ids, today)
+    sid = str(uuid.uuid4())
+    rebuilt = {k: v for k, v in session.items() if k != "user_id"}
+    rebuilt["previous_id"] = None
+    body_out = {
+        "status": "ready",
+        "session_id": sid,
+        "notes": initial_notes + notes,
+        **searched,
+        "rows": plain(searched["rows"]),
+        **added,
+    }
+    return body_out, sid, rebuilt
 
 
 def base_date():

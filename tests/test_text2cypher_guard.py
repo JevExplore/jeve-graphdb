@@ -61,6 +61,18 @@ GOOD = {
     "문자열 안의 // 와 /* 는 주석이 아님": (
         "MATCH (c:Client) WHERE c.homepage = 'http://x.com/*a' OR c.name = \"a//b\" RETURN c.id AS id",
         {}),
+    "백틱 별칭과 속성 이름은 허용": (
+        "MATCH (`p`:Person) RETURN `p`.name AS `이름`, `p`.`apoc` AS x",
+        {}),
+    "문자열 안의 apoc 문구는 허용": (
+        "MATCH (s:Skill) WHERE s.name = 'apoc.cypher.runFirstColumnSingle()' RETURN s.id AS id",
+        {}),
+    "변수명이 db 또는 gds인 속성 조회는 허용": (
+        "MATCH (db:Person) WITH db AS gds RETURN gds.id AS person_id, gds.name AS person_name",
+        {}),
+    "변수명이 db인 속성 조회는 허용": (
+        "MATCH (db:Person) RETURN db.id AS person_id, db.name AS person_name",
+        {}),
 }
 
 BAD = {
@@ -74,10 +86,21 @@ BAD = {
     "REMOVE": ("MATCH (p:Person) WHERE p.id IN $ids REMOVE p.name", {"ids": ["V0001"]}),
     "FOREACH": ("MATCH (p:Person) FOREACH (x IN [1] | SET p.n = x)", {}),
     "LOAD CSV": ("LOAD CSV FROM 'file:///x.csv' AS row RETURN row", {}),
+    # Neo4j는 CR에서도 한 줄 주석을 끝낸다. LF만 보면 CR 뒤 절이 주석으로 보여 검사에서 빠짐
+    "CR 뒤 LOAD CSV": ("MATCH (p:Person) RETURN p.id AS person_id // x\rLOAD CSV FROM 'https://x/y.csv' AS r RETURN r", {}),
+    "CR 뒤 apoc 함수": ("RETURN 1 AS x // x\rRETURN apoc.cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS y", {}),
     "DROP": ("DROP INDEX person_id", {}),
     "프로시저 호출": ("CALL db.labels() YIELD label RETURN label", {}),
     "줄바꿈 뒤 프로시저 호출": ("CALL\n    db.labels() YIELD label RETURN label", {}),
     "apoc 호출": ("CALL apoc.periodic.iterate('MATCH (n) RETURN n', 'DETACH DELETE n', {})", {}),
+    "RETURN apoc 함수 호출": ("RETURN apoc.cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS x", {}),
+    "백틱 apoc 네임스페이스 우회": ("RETURN `apoc`.cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS x", {}),
+    "백틱 다중 세그먼트 apoc 우회": ("RETURN `apoc`.`cypher`.`runFirstColumnSingle`('MATCH (n) RETURN n', {}) AS x", {}),
+    "백틱 전체 이름 apoc 우회": ("RETURN `apoc.cypher.runFirstColumnSingle`('MATCH (n) RETURN n', {}) AS x", {}),
+    "백틱과 주석 사이 apoc 우회": ("RETURN `apoc` /* c */ .cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS x", {}),
+    "백틱 db 네임스페이스 우회": ("RETURN `db`.labels() AS x", {}),
+    "백틱 dbms 네임스페이스 우회": ("RETURN `dbms`.info() AS x", {}),
+    "백틱 gds 네임스페이스 우회": ("RETURN `gds`.version() AS x", {}),
     "관리 명령": ("SHOW USERS", {}),
     "다른 DB로 바꾸기": ("USE system MATCH (n) RETURN n", {}),
     "트랜잭션 나눠 실행": ("MATCH (p:Person) CALL (p) { RETURN p.id AS x } IN TRANSACTIONS RETURN x", {}),
