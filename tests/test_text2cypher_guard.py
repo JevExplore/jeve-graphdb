@@ -86,6 +86,9 @@ BAD = {
     "REMOVE": ("MATCH (p:Person) WHERE p.id IN $ids REMOVE p.name", {"ids": ["V0001"]}),
     "FOREACH": ("MATCH (p:Person) FOREACH (x IN [1] | SET p.n = x)", {}),
     "LOAD CSV": ("LOAD CSV FROM 'file:///x.csv' AS row RETURN row", {}),
+    # Neo4j는 CR에서도 한 줄 주석을 끝낸다. LF만 보면 CR 뒤 절이 주석으로 보여 검사에서 빠짐
+    "CR 뒤 LOAD CSV": ("MATCH (p:Person) RETURN p.id AS person_id // x\rLOAD CSV FROM 'https://x/y.csv' AS r RETURN r", {}),
+    "CR 뒤 apoc 함수": ("RETURN 1 AS x // x\rRETURN apoc.cypher.runFirstColumnSingle('MATCH (n) RETURN n', {}) AS y", {}),
     "DROP": ("DROP INDEX person_id", {}),
     "프로시저 호출": ("CALL db.labels() YIELD label RETURN label", {}),
     "줄바꿈 뒤 프로시저 호출": ("CALL\n    db.labels() YIELD label RETURN label", {}),

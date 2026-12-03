@@ -48,17 +48,19 @@ def stored_params(fallback=None, extra=None, notes=None):
     return out
 
 
-def test_replay_block_query_rebuilds_from_result_and_bounds_rows(replay_env, monkeypatch):
-    """조건 블록 재실행은 저장된 cypher 문자열 대신 result에서 build_cypher로 다시 만들어 실행한다."""
+def test_replay_block_query_rebuilds_from_result_and_keeps_full_total(replay_env, monkeypatch):
+    """조건 블록 재실행은 저장된 cypher 문자열 대신 result에서 build_cypher로 다시 만들어,
+    처음 검색(shown)처럼 한 번 조회하고 전체 건수는 그대로, 화면 행은 SHOW_ROWS까지만 준다."""
     redis = replay_env
     seen = []
+    first = {"person_id": "V0001", "person_name": "김민수", "start": Date(2024, 3, 1)}
+    more = [{"person_id": f"V{n:04}", "person_name": "이름"} for n in range(2, 143)]
 
-    def fake_run_checked(cypher, params, max_rows=500, timeout=3, include_columns=False):
-        seen.append((cypher, params, max_rows, timeout))
-        return [{"person_id": "V0001", "person_name": "김민수", "start": Date(2024, 3, 1)}], True
+    def fake_run_cypher(cypher, params):
+        seen.append((cypher, params))
+        return [first, *more]
 
-    monkeypatch.setattr(server, "run_checked", fake_run_checked)
-    monkeypatch.setattr(server, "count_total", lambda c, p, t: 142)
+    monkeypatch.setattr(server, "run_cypher", fake_run_cypher)
 
     body = server.Replay(
         questions=["SKT 프로젝트 한 사람"],
@@ -72,15 +74,16 @@ def test_replay_block_query_rebuilds_from_result_and_bounds_rows(replay_env, mon
     assert status == 200
     assert got["status"] == "ready"
     assert got["session_id"]
-    assert got["total"] == 142
+    assert got["total"] == 142   # 화면은 100줄이어도 전체 건수는 처음 검색과 같게
     assert got["notes"] == ["'SKT'는 SK텔레콤으로 찾았어요."]
-    assert got["rows"] == [{"person_id": "V0001", "person_name": "김민수", "start": "2024-03-01"}]
-    assert [p["person_id"] for p in got["people"]] == ["V0001"]
+    assert len(got["rows"]) == server.SHOW_ROWS
+    assert got["rows"][0] == {"person_id": "V0001", "person_name": "김민수", "start": "2024-03-01"}
+    assert len(got["people"]) == server.SHOW_ROWS and got["people"][0]["person_id"] == "V0001"
     assert "evidence" in got and "context" in got
-    # build_cypher로 재생성된 쿼리 + SHOW_ROWS 상한이 적용됨
+    # build_cypher로 재생성된 쿼리 한 번만 실행 (변조된 저장 문자열은 안 씀, 건수 세려고 다시 실행하지 않음)
+    assert len(seen) == 1
     assert "PARTICIPATED_IN" in seen[0][0] and "$v0" in seen[0][0]
     assert seen[0][1]["v0"] == ["C0001"]
-    assert seen[0][2] == server.SHOW_ROWS
     saved = redis.session(got["session_id"])
     assert saved["user_id"] == "u1"
     assert saved["question"] == "SKT 프로젝트 한 사람"
@@ -235,12 +238,12 @@ def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay
     assert call_result(server.post_replay(valid_body, x_internal_token="wrong")) == (401, {"error": "UNAUTHORIZED"})
     monkeypatch.delenv("INTERNAL_API_TOKEN")
 
-    monkeypatch.setattr(server, "run_checked", lambda *a, **kw: (_ for _ in ()).throw(ServiceUnavailable("down")))
+    monkeypatch.setattr(server, "run_cypher", lambda *a, **kw: (_ for _ in ()).throw(ServiceUnavailable("down")))
     assert call_result(server.post_replay(valid_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
     assert redis.data == {}
 
     monkeypatch.setattr(server, "DEADLINE_SECONDS", 0.05)
-    monkeypatch.setattr(server, "run_checked", lambda *a, **kw: time.sleep(0.25) or ([], False))
+    monkeypatch.setattr(server, "run_cypher", lambda *a, **kw: time.sleep(0.25) or [])
     assert call_result(server.post_replay(valid_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
     time.sleep(0.3)
     assert redis.data == {}
@@ -249,17 +252,29 @@ def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay
     assert call_result(server.post_replay(valid_body, x_internal_token=None)) == (500, {"error": "CONFIG_MISSING"})
 
 
-def test_replay_block_query_returns_none_total_when_count_times_out(replay_env, monkeypatch):
-    monkeypatch.setattr(server, "run_checked", lambda *a, **kw: ([{"person_id": "V0067", "person_name": "김민수"}], True))
-    monkeypatch.setattr(server, "count_total", lambda *a, **kw: None)
-    body = server.Replay(
-        questions=["q"],
-        cypher="MATCH (p:Person) RETURN p.id AS person_id",
-        cypher_params=stored_params(),
-        user_id="u1",
-    )
-    status, data = call_result(server.post_replay(body, x_internal_token=None))
-    assert status == 200
-    assert data["status"] == "ready"
-    assert data["total"] is None
-    assert data["rows"] == [{"person_id": "V0067", "person_name": "김민수"}]
+def test_first_search_response_round_trips_into_replay_and_follow_up(replay_env, monkeypatch):
+    """실제 첫 검색 응답(shown)의 cypher·cypher_params를 server처럼 JSON으로 저장했다가 그대로 다시 열고,
+    새 session_id로 이어 묻기(load)까지 되는지. 주고받는 칸 이름이 어긋나면 여기서 깨진다."""
+    redis = replay_env
+    monkeypatch.setattr(server, "run_cypher", lambda cypher, params: [{"person_id": "V0001", "person_name": "김민수"}])
+    stored = stored_params()
+    got = {"status": "ready", "session": "s-first", "result": stored["result"], "notes": ["'SKT'는 SK텔레콤으로 찾았어요."]}
+    first = server.shown(got, {"s-first": stored["session"]})
+    assert first["status"] == "ready" and first["cypher"]
+
+    # Spring은 응답의 cypher, cypher_params를 질문 기록에 jsonb로 저장했다가 다시 열 때 그대로 넘긴다
+    saved_params = json.loads(json.dumps(first["cypher_params"], ensure_ascii=False, default=str))
+    body = server.Replay(questions=[stored["session"]["question"]], cypher=first["cypher"],
+                         cypher_params=saved_params, user_id="u1")
+    status, again = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200 and again["status"] == "ready"
+    assert again["rows"] == first["rows"] and again["total"] == first["total"]
+    assert again["notes"][0] == "'SKT'는 SK텔레콤으로 찾았어요."
+
+    # 다시 연 결과의 session_id로 이어 묻기: 주인만 불러올 수 있고 맥락(question, decomposed)이 살아 있다
+    prior = server.load(again["session_id"], "u1")
+    assert prior["question"] == stored["session"]["question"]
+    assert prior["decomposed"] == stored["session"]["decomposed"]
+    assert prior["previous_id"] is None
+    assert server.load(again["session_id"], "u2") is None
+    assert redis.ttl[server.SESSION_KEY.format(again["session_id"])] == TTL

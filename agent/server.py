@@ -30,12 +30,12 @@ from agent import graph
 from agent.result import details, related
 from cypher_conversion.build import build_cypher
 from cypher_conversion.graph_format import as_date
-from cypher_conversion.run import TIMEOUT_SECONDS as BLOCK_TIMEOUT_SECONDS, run, run_cypher
+from cypher_conversion.run import run, run_cypher
 from query_normalization import pipeline
 from query_normalization.data import ROOT
 from query_normalization.matching import FIELDS
 from text2cypher.answer import answer, count_total
-from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, run_checked
+from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, check_cypher, run_checked
 from text2cypher.prompt import build_input
 from text2cypher.result import SHOW_ROWS, BadShape, no_answer, shape_of, shaped
 
@@ -368,6 +368,7 @@ def replayed(body):
 
     조건 블록 질의는 저장된 문자열 대신 result에서 build_cypher로 다시 만들어 실행하고,
     fallback 질의는 run_checked(READ_ACCESS·행 상한·단일 시간 예산)로 실행한다.
+    조건 블록은 처음 검색(shown)과 같이 run_cypher로 한 번 조회해 전체 건수를 유지한다.
     """
     params = dict(body.cypher_params or {})
     result = params.pop("result", None)
@@ -396,12 +397,13 @@ def replayed(body):
                 searched = {k: out[k] for k in ("shape", "columns", "rows", "total")}
             ids = []
         else:
+            # 처음 검색(shown)과 같은 실행 경로: 한 번 조회해 전체 건수를 그대로 세고, 화면에는 SHOW_ROWS줄만.
+            # 쿼리는 저장된 문자열이 아니라 build_cypher로 다시 만든 것이라 검사는 방어용으로 한 번 더
             cypher, rebuilt_params = build_cypher(result, today)
-            deadline = monotonic() + BLOCK_TIMEOUT_SECONDS
-            rows, cut = run_checked(cypher, rebuilt_params, max_rows=SHOW_ROWS, timeout=BLOCK_TIMEOUT_SECONDS)
-            total = count_total(cypher, rebuilt_params, deadline - monotonic()) if cut else len(rows)
+            check_cypher(cypher, rebuilt_params)
+            rows = run_cypher(cypher, rebuilt_params)
             shape = result.get("answer_shape") or {"type": "find"}
-            searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": total}
+            searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": len(rows)}
             ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
     except (CypherRejected, BadShape, ValueError) as e:
         log.warning("저장된 쿼리 재실행 거부: %s", type(e).__name__)
