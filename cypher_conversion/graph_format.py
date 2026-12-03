@@ -191,8 +191,8 @@ def participated_attrs(rows, names):
 
 
 def pre_hire_attrs(rows, names):
-    """도메인은 줄마다 다를 수 있어서 가장 최근 줄 것을 쓴다."""
-    latest = max(rows, key=lambda r: max((date_key(e) for _, e in spans(r)), default=date.min))
+    """도메인은 줄마다 다를 수 있어서 가장 최근 줄 것을 쓴다. 종료일이 없는 구간은 시작일로 비교한다."""
+    latest = max(rows, key=lambda r: max((date_key(e if e is not None else s) for s, e in spans(r)), default=date.min))
     code = latest.get("domain_id")
     return {**worked(rows, names), "domain": ref(code, names) if code else None}
 
