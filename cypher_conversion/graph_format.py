@@ -126,10 +126,12 @@ def nodes(ids, today=None, run=run_cypher):
 
 
 def raw(rel):
-    """neo4j Relationship 또는 {"type", "source", "target", "props"} → 뒤의 dict 모양."""
+    """neo4j Relationship 또는 {"type", "source", "target", "props", "element_id"(선택)} → 뒤의 dict 모양.
+    element_id는 Neo4j 선 고유 id. 쿼리로 dict를 만들 때 같은 선이 여러 번 나올 수 있으면 elementId(r)로 넣는다."""
     if isinstance(rel, dict):
-        return {"props": {}, **rel}
-    return {"type": rel.type, "source": rel.start_node["id"], "target": rel.end_node["id"], "props": dict(rel)}
+        return {"props": {}, "element_id": None, **rel}
+    return {"type": rel.type, "source": rel.start_node["id"], "target": rel.end_node["id"], "props": dict(rel),
+            "element_id": rel.element_id}
 
 
 def unique(values):
@@ -211,9 +213,14 @@ def referenced(rows):
 
 
 def edges(rels, run=run_cypher):
-    """선 목록 → 선 목록 (처음 나온 순서). 같은 두 노드 사이 같은 종류 선은 하나로 합친다. 모르는 종류는 attrs {}."""
-    groups = {}
+    """선 목록 → 선 목록 (처음 나온 순서). 같은 두 노드 사이 같은 종류 선은 하나로 합친다. 모르는 종류는 attrs {}.
+    근거 경로는 조건 블록마다 따로 찾아서 같은 선이 여러 번 들어올 수 있다. element_id가 같으면 한 번만 센다."""
+    groups, seen = {}, set()
     for rel in map(raw, rels):
+        if rel["element_id"] is not None:
+            if rel["element_id"] in seen:
+                continue
+            seen.add(rel["element_id"])
         source, target = rel["source"], rel["target"]
         if rel["type"] in UNDIRECTED and target < source:
             source, target = target, source

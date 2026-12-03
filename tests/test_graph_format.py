@@ -104,6 +104,15 @@ def test_pre_hire_rows_merge_into_one_edge():
                                "days": 300, "domain": {"id": "D0002", "name": "제조"}}
 
 
+def test_same_relationship_counts_once():
+    """조건 블록 두 개가 같은 선을 찾아도 일수, 구간은 한 번만. element_id가 다른 줄은 계속 합친다."""
+    row = {"role_ids": [], "tech_ids": [], "days": 20, "seg_starts": [date(2016, 1, 1)], "seg_ends": [date(2016, 1, 20)]}
+    other = {**row, "seg_starts": [date(2017, 1, 1)], "seg_ends": [date(2017, 1, 20)]}
+    same = {"type": "PRE_HIRE_SERVED", "source": "V0001", "target": "C0001", "props": row, "element_id": "5:x:1"}
+    got = edges([same, same, {**same, "props": other, "element_id": "5:x:2"}], fake_run())
+    assert got[0]["attrs"]["days"] == 40 and len(got[0]["attrs"]["periods"]) == 2
+
+
 def test_worked_with_puts_smaller_code_first():
     """한 방향으로만 저장돼 있어서, 어느 쪽에서 찾아도 같은 선 하나가 된다."""
     props = {"shared_project_count": 2, "project_ids": ["P0002", "P0001"], "overlap_days": 30}
@@ -166,10 +175,20 @@ def test_node_queries_run_on_graph(run_cypher):
         assert set(n["attrs"]) == ATTR_KEYS[n["kind"]] and n["name"]
 
 
+def test_same_neo4j_relationship_counts_once(run_cypher):
+    """근거 경로처럼 Relationship 객체로 같은 선이 두 번 와도 일수는 한 번만."""
+    from cypher_conversion.run import driver
+    with driver().session() as session:
+        record = session.run("MATCH ()-[r:PARTICIPATED_IN]->() WHERE r.days IS NOT NULL "
+                             "WITH r ORDER BY elementId(r) LIMIT 1 RETURN r, r.days AS days").single()
+    got = edges([record["r"], record["r"]])
+    assert len(got) == 1 and got[0]["attrs"]["days"] == record["days"]
+
+
 def test_pre_hire_edges_on_graph(run_cypher):
     """입사 전 이력은 사람-고객사 쌍 수만큼 선이 나온다."""
     rels = run_cypher("MATCH (p:Person)-[r:PRE_HIRE_SERVED]->(c:Client) "
-                      "RETURN {type: type(r), source: p.id, target: c.id, props: properties(r)} AS e", {})
+                      "RETURN {type: type(r), source: p.id, target: c.id, props: properties(r), element_id: elementId(r)} AS e", {})
     pairs = {(r["e"]["source"], r["e"]["target"]) for r in rels}
     got = edges([r["e"] for r in rels])
     assert len(got) == len(pairs)
