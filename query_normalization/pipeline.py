@@ -117,7 +117,7 @@ def interpret(question, previous, decided, lost, today):
         asked = list(dict.fromkeys((kind, value["text"]) for kind, value in pending))
         state, questions = jev.request(question, asked)
         answers = jev.ask(state, questions)
-        codes = {item: jev.decided(item[0], answers.get(qid, {})) for qid, item in zip(questions, asked)}
+        codes = {item: judged(*item, answers.get(qid, {})) for qid, item in zip(questions, asked)}
         for kind, value in pending:
             if code := codes[kind, value["text"]]:
                 value.update(codes=[code], status="confirmed", method="jev")
@@ -127,6 +127,12 @@ def interpret(question, previous, decided, lost, today):
     resolve_projects(question, result, known, used)
     result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
     return decomposed, result, [entry for entry in used.values() if entry]
+
+
+def judged(kind, text, answer):
+    """Jev가 정한 코드. 고른 고객사 이름이 표현 안에 그대로 있으면("KT DS"의 KT) 자회사라 버린다."""
+    code = jev.decided(kind, answer)
+    return None if kind == "client" and any(code in found for _, found in mentioned(text)) else code
 
 
 def resolve_projects(question, result, known, used):
