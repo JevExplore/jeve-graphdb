@@ -107,9 +107,10 @@ def interpret(question, previous, decided, lost):
     for kind, value in value_objects(result["blocks"]):
         if value["status"] != "pending":
             continue
-        if (hit := known.get(decision_key(kind, value))) and not spans(question, value["text"]):
+        key = decision_key(kind, value)
+        if (hit := known.get(key)) and not spans(question, value["text"]):
             value.update(codes=hit["value"]["codes"], status="confirmed", method="jev")
-            remember(used, decision_key(kind, value), hit)
+            remember(used, key, hit)
         else:
             pending.append((kind, value))
     if pending:
