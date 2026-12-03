@@ -1,0 +1,121 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jeve-search-agent
+  namespace: p2-3
+  labels:
+    app: jeve-search-agent
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: jeve-search-agent
+  template:
+    metadata:
+      labels:
+        app: jeve-search-agent
+    spec:
+      serviceAccountName: s3-access
+      # 검색 한 건이 최대 55초(DEADLINE_SECONDS), Spring은 65초까지 기다린다. 롤링 배포 때 진행 중인 검색이 끝날 시간을 준다
+      terminationGracePeriodSeconds: 70
+      # 데이터 파일은 이미지에 넣지 않고 뜰 때마다 S3에서 받는다. 앱이 읽는 파일이 하나라도 없거나 비면 여기서 멈춘다
+      initContainers:
+        - name: fetch-data
+          image: amazon/aws-cli:2.22.0
+          command: ["sh", "-ec"]
+          args:
+            - |
+              # --delete: initContainer가 다시 돌 때 emptyDir에 남은 옛 파일이 검사를 통과하지 않게 S3 기준으로 맞춘다
+              for d in n_master nor_dict; do
+                aws s3 sync "s3://${S3_BUCKET}/n_data/$d" "/data/$d" --delete --only-show-errors
+              done
+              for f in n_master/client n_master/domain n_master/program n_master/project_master n_master/role n_master/tech \
+                       nor_dict/client nor_dict/role nor_dict/tech; do
+                [ -s "/data/$f.json" ] || { echo "s3 n_data/$f.json 없음"; exit 1; }
+              done
+          envFrom:
+            - configMapRef: { name: s3-config }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 256Mi }
+      containers:
+        - name: jeve-search-agent
+          image: __IMAGE__
+          # 앱은 INTERNAL_API_TOKEN이 비면 로컬로 보고 인증을 안 한다. 클러스터에서는 키만 있고 값이 비어도 뜨지 않게 막는다
+          command: ["sh", "-ec"]
+          args:
+            - |
+              : "${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN이 비어 있음}"
+              # 데이터 파일을 앱 로더로 한 번 읽어 본다. JSON이 깨졌거나 필요한 칸이 없으면 트래픽 받기 전에 여기서 멈춘다
+              python -c 'from query_normalization.matching import MASTER_FIELDS, indexes, name_index
+              from query_normalization.projects import masters
+              [indexes(kind) for kind in MASTER_FIELDS]; name_index(); masters()'
+              exec uvicorn agent.server:app --host 0.0.0.0 --port 8000
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef: { name: jeve-search-agent-config }
+          # app-secrets는 쓰는 키만 받는다(JWT_SECRET, 로그인용 REDIS_* 제외). 키가 없으면 파드가 안 떠서 배포가 멈춘다
+          env:
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: OPENAI_API_KEY }
+            - name: JEV_API_KEY
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: JEV_API_KEY }
+            - name: NEO4J_URI
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_URI }
+            - name: NEO4J_USER
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_USERNAME }
+            - name: NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_PASSWORD }
+            - name: INTERNAL_API_TOKEN
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: INTERNAL_API_TOKEN }
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: jeve-search-agent-redis, key: password }
+            - name: REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@jeve-search-agent-redis:6379/0"
+          volumeMounts:
+            - { name: data, mountPath: /data, readOnly: true }
+            # 프로젝트 임베딩 캐시(query_normalization/projects.py)를 쓰는 곳. 이미지의 /app은 root 소유라 따로 붙인다
+            - { name: cache, mountPath: /app/data }
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+          # team-quota limits.cpu가 8코어라 1코어로 두면 다음 롤링 배포(새 파드 1코어 추가)가 quota에 막힌다.
+          # LLM, 임베딩은 외부 API 호출이라 0.5코어로 충분하다
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits:   { cpu: 500m, memory: 1Gi }
+          startupProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 5
+            failureThreshold: 24
+          # readiness는 세션 Redis 인증까지 본다. liveness는 /health로 두어 Redis가 잠깐 끊겨도 재시작하지 않는다
+          readinessProbe:
+            httpGet: { path: /ready, port: 8000 }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 20
+            timeoutSeconds: 3
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: cache
+          emptyDir: { sizeLimit: 64Mi }

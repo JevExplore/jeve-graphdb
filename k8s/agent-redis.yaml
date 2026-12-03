@@ -1,0 +1,75 @@
+# 검색 에이전트 세션 전용 Redis. 로그인용 redis(noeviction, AOF)와 나눔
+# - 세션 값에 질문 원문과 실명이 들어가서 디스크 저장(RDB, AOF) 안 함. 세션은 TTL 30분이라 잃으면 처음부터 다시 물으면 됨
+# - 꽉 차면 TTL 있는 키부터 지움(volatile-lru)
+# - 비밀번호: Secret jeve-search-agent-redis의 password. gha-p2-3이 Secret을 못 만들어서 처음 한 번 kubectl로 만듦
+#   kubectl -n p2-3 create secret generic jeve-search-agent-redis --from-literal=password="$(openssl rand -hex 32)"
+#   hex라서 에이전트 REDIS_URL에 그대로 넣어도 안 깨짐
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jeve-search-agent-redis
+  namespace: p2-3
+  labels:
+    app: jeve-search-agent-redis
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  # 롤링이면 교체 중 Redis 두 개가 같은 Service 뒤에 떠서 세션이 갈라짐
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: jeve-search-agent-redis
+  template:
+    metadata:
+      labels:
+        app: jeve-search-agent-redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7.2
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: jeve-search-agent-redis, key: password }
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef: { name: jeve-search-agent-redis, key: password }
+          command: [sh, -ec]
+          args:
+            - |
+              : "${REDIS_PASSWORD:?REDIS_PASSWORD is empty}"
+              exec docker-entrypoint.sh redis-server \
+                --requirepass "$REDIS_PASSWORD" \
+                --maxmemory 64mb --maxmemory-policy volatile-lru \
+                --save "" --appendonly no
+          ports:
+            - name: redis
+              containerPort: 6379
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits:   { cpu: 200m, memory: 128Mi }
+          readinessProbe:
+            exec: { command: [sh, -ec, 'test "$(redis-cli -e --raw ping)" = PONG'] }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            exec: { command: [sh, -ec, 'test "$(redis-cli -e --raw ping)" = PONG'] }
+            periodSeconds: 20
+            timeoutSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jeve-search-agent-redis
+  namespace: p2-3
+  labels:
+    app: jeve-search-agent-redis
+spec:
+  type: ClusterIP
+  selector:
+    app: jeve-search-agent-redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379

@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jeve-search-agent-config
+  namespace: p2-3
+data:
+  TZ: "Asia/Seoul"
+  DATA_DIR: "/data"
+  ASK_SESSION_TTL_SECONDS: "1800"

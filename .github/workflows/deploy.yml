@@ -1,0 +1,82 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    # 이미지에 안 들어가는 파일만 바뀌면 배포 안 함. prompts/*.md는 앱이 읽어서 빼면 안 된다
+    paths-ignore:
+      - '*.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/pull_request_template.md'
+      - 'docs/**'
+      - 'tests/**'
+      - 'scripts/**'
+
+permissions:
+  id-token: write
+  contents: read
+
+# 머지가 몰려도 배포는 하나씩. 늦게 시작한 배포가 먼저 끝나 옛 이미지가 남는 일을 막는다
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-northeast-2
+  EKS_CLUSTER: ${{ vars.EKS_CLUSTER }}
+  K8S_NAMESPACE: p2-3
+  ECR_REPO: ${{ vars.ECR_REPO }}
+  SERVICE_NAME: search-agent
+  DEPLOYMENT_NAME: jeve-search-agent
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    # 같이 쓰는 runner라 build, push가 걸려도 오래 붙잡지 않게 한다
+    timeout-minutes: 20
+    steps:
+      # 옛 run을 다시 돌려도 지금 main을 배포한다. 태그도 실제로 받은 커밋으로 만든다
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+      # ECR 태그는 덮어쓸 수 없어서(IMMUTABLE) 같은 커밋을 다시 돌려도 겹치지 않게 run id와 attempt를 붙인다
+      - name: Build linux/amd64 image
+        run: |
+          IMAGE="${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPO }}:${{ env.SERVICE_NAME }}-$(git rev-parse HEAD)-${{ github.run_id }}-${{ github.run_attempt }}"
+          docker build --pull --platform linux/amd64 -t "$IMAGE" .
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+      - name: Push image to ECR
+        run: docker push "$IMAGE"
+      # runner를 다른 레포 작업과 같이 쓰니 ~/.kube/config 대신 이 job만 쓰는 kubeconfig를 둔다 (RUNNER_TEMP는 job마다 비워짐)
+      - name: Use job kubeconfig
+        run: echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+      - name: Deploy to EKS
+        run: |
+          aws eks update-kubeconfig --name "${{ env.EKS_CLUSTER }}" --region "${{ env.AWS_REGION }}"
+          # 에이전트 readiness(/ready)가 세션 Redis를 보니 Redis가 먼저 떠 있어야 한다
+          kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f k8s/agent-redis.yaml
+          kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status deployment/jeve-search-agent-redis --timeout=120s
+          kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f k8s/agent-configmap.yaml
+          kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f k8s/agent-service.yaml
+          sed "s|__IMAGE__|${IMAGE}|g" k8s/agent-deployment.yaml | kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f -
+          kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status "deployment/${{ env.DEPLOYMENT_NAME }}" --timeout=300s
+      - name: Rollout failure diagnostics
+        if: failure()
+        run: |
+          # 앞 명령이 실패해도 뒤 진단까지 다 남기게 전부 || true
+          kubectl -n "${{ env.K8S_NAMESPACE }}" get pods -l "app=${{ env.DEPLOYMENT_NAME }}" -o wide || true
+          kubectl -n "${{ env.K8S_NAMESPACE }}" describe pods -l "app=${{ env.DEPLOYMENT_NAME }}" | tail -40 || true
+          # fetch-data(S3), 데이터 확인, 토큰 확인 실패가 여기 찍힌다
+          kubectl -n "${{ env.K8S_NAMESPACE }}" logs -l "app=${{ env.DEPLOYMENT_NAME }}" --tail=50 --all-containers --prefix || true
+          # 세션 Redis 단계에서 멈췄을 때 (Secret 없음, quota 부족 등)
+          kubectl -n "${{ env.K8S_NAMESPACE }}" describe pods -l app=jeve-search-agent-redis | tail -30 || true
+      # self-hosted runner는 같이 쓰는 거라 배포마다 생기는 이미지를 남기지 않는다
+      - name: Remove local image
+        if: always()
+        run: if [ -n "$IMAGE" ]; then docker rmi "$IMAGE" || true; fi
