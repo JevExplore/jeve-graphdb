@@ -13,6 +13,7 @@
 run은 (cypher, params) → 행(dict) 목록. 기본은 읽기 전용 run_cypher이고, 트랜잭션 안에서 쓰면 그 tx로 바꿔 넘긴다.
 """
 from datetime import date
+from itertools import zip_longest
 
 from cypher_conversion.run import run_cypher
 
@@ -154,10 +155,11 @@ def unique(values):
 
 
 def spans(props):
-    """나눠 참여한 구간 (시작, 종료) 원래 날짜. 구간 배열이 없으면 시작, 종료로 한 구간. 날짜가 아예 없으면 []."""
-    starts, ends = props.get("seg_starts"), props.get("seg_ends")
-    if starts is not None and ends is not None:
-        return list(zip(starts, ends))
+    """나눠 참여한 구간 (시작, 종료) 원래 날짜. 두 배열 길이가 다르면 짧은 쪽은 None으로 채운다.
+    구간 배열이 없거나 둘 다 비면 시작, 종료로 한 구간. 날짜가 아예 없으면 []."""
+    starts, ends = props.get("seg_starts") or [], props.get("seg_ends") or []
+    if starts or ends:
+        return list(zip_longest(starts, ends))
     if props.get("start") is None and props.get("end") is None:
         return []
     return [(props.get("start"), props.get("end"))]

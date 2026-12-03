@@ -137,6 +137,17 @@ def test_same_relationship_counts_once():
     assert got[0]["attrs"]["days"] == 40 and len(got[0]["attrs"]["periods"]) == 2
 
 
+@pytest.mark.parametrize("props, got", [
+    ({"seg_starts": [date(2019, 3, 1)], "seg_ends": []}, [{"start": "2019-03", "end": None}]),
+    ({"seg_starts": [], "seg_ends": [], "start": date(2019, 3, 1), "end": date(2019, 5, 31)},
+     [{"start": "2019-03", "end": "2019-05"}]),
+])
+def test_uneven_or_empty_segment_arrays(props, got):
+    """종료 배열이 짧으면 그 구간 종료는 None. 두 배열이 다 비면 시작, 종료로 한 구간."""
+    attrs = edges([rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=[], tech_ids=[], **props)], fake_run())[0]["attrs"]
+    assert attrs["periods"] == got
+
+
 def test_edge_without_end_codes_is_error():
     with pytest.raises(ValueError):
         edges([rel("WORKED_WITH", None, "V0001")], fake_run())
