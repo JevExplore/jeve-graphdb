@@ -20,7 +20,10 @@ NOT 블록("SKT는 안 해 본")은 없다는 게 근거라 그릴 선이 없어
 노드, 선 모양은 graph_format(#97)을 따르고, paths는 결과 인물마다 근거 선 id 목록이다.
 
     {"nodes": [{"id", "kind", "name", "attrs"}], "edges": [{"id", "type", "source", "target", "attrs"}],
-     "paths": {"V0145": ["V0145-PARTICIPATED_IN-P0716", ...]}}
+     "paths": {"V0145": ["V0145-PARTICIPATED_IN-P0716", ...]}, "truncated": false}
+
+노드가 MAX_NODES를 넘으면 결과 인물부터 남기고 자른다. 양 끝 노드가 남은 선만 두고 truncated를 true로 한다.
+안내 문구는 ready 쪽에서 붙인다.
 """
 from datetime import date
 
@@ -32,6 +35,7 @@ from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS
 
 TIMEOUT_SECONDS = 3
+MAX_NODES = 500  # jeve-server docs/search-agent-api.md 2-3절
 NUMBER_SHAPES = {"count", "group_count", "aggregate"}
 
 AROUND = "OPTIONAL MATCH around = (pj)-[:FOR_CLIENT|IN_DOMAIN|IN_PROGRAM]->()\nWITH path, collect(around) AS around"
@@ -103,11 +107,23 @@ def evidence_queries(query, ids, today=None):
 
 
 def empty():
-    return {"nodes": [], "edges": [], "paths": {}}
+    return {"nodes": [], "edges": [], "paths": {}, "truncated": False}
+
+
+def cut(got, limit=MAX_NODES):
+    """노드가 limit을 넘으면 앞에서부터 limit개만 남긴다 (결과 인물이 앞에 있다). 양 끝이 남은 선, 남은 선의 경로만 둔다."""
+    if len(got["nodes"]) <= limit:
+        return {**got, "truncated": False}
+    nodes = got["nodes"][:limit]
+    kept = {n["id"] for n in nodes}
+    edges = [e for e in got["edges"] if e["source"] in kept and e["target"] in kept]
+    shown = {e["id"] for e in edges}
+    paths = {person: [i for i in ids if i in shown] for person, ids in got["paths"].items() if person in kept}
+    return {"nodes": nodes, "edges": edges, "paths": paths, "truncated": True}
 
 
 def graph(query, ids, today=None):
-    """답인 사람(ids)과 근거 경로 → {nodes, edges, paths}. 숫자로 답하는 질문이면 빈 그래프.
+    """답인 사람(ids)과 근거 경로 → {nodes, edges, paths, truncated}. 숫자로 답하는 질문이면 빈 그래프.
     today는 기준일 (Meta.base_date). 기간 조건과 경력 연수에 같이 쓴다."""
     if query["answer_shape"]["type"] in NUMBER_SHAPES:
         return empty()
@@ -125,4 +141,4 @@ def graph(query, ids, today=None):
             got = subgraph(rels, ids, today, run=lambda c, p: tx.run(c, p).data())
     shown = {e["id"] for e in got["edges"]}
     got["paths"] = {person: [i for i in dict.fromkeys(found) if i in shown] for person, found in paths.items()}
-    return got
+    return cut(got)
