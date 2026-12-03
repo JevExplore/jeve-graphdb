@@ -15,8 +15,8 @@ PROGRAM_ALIAS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
 VERSION = re.compile(r"^(?P<head>.*?\D)\s*v?\d+(?:\.\d+)*[a-z]?$", re.IGNORECASE)
 SPACES = r"\s*"
 LETTER = re.compile(r"[A-Za-z]")
-# 이름에 붙어 오는 말. 원래 글자로 못 찾을 때만 뗀다 ("KEPLA 사업 2차"처럼 가운데 있어도)
-SUFFIXES = {"person": re.compile(r"\s*[님씨]$"), **dict.fromkeys(WORKS, re.compile(r"\s*(사업|프로젝트)(?=\s|$)"))}
+# 이름에 붙어 오는 말. 원래 글자로 못 찾을 때만 뗀다 ("KEPLA 사업 2차"처럼 가운데 있어도). 맨 앞("사업 관리 시스템")은 안 뗀다
+SUFFIXES = {"person": re.compile(r"\s*[님씨]$"), **dict.fromkeys(WORKS, re.compile(r"(?<=\S)\s*(사업|프로젝트)(?=\s|$)"))}
 GIVEN_MIN = 2
 # 찾아볼 목록 순서. 분해의 project 칸은 프로젝트 → 사업, 전 단계 참여 블록은 사업부터 (#70)
 LOOKUP = {"person": ["person"], "client": ["client", "project", "program"],
@@ -259,7 +259,7 @@ def match(result):
         if "person" in block:
             names.append(("person", block.pop("person"), None))
         if project := block.pop("project", None):
-            if not SUFFIXES["project"].sub("", project.get("text", "")).strip():
+            if re.fullmatch(r"\s*(사업|프로젝트)?\s*", project.get("text", "")):
                 raise Unsupported("사업이나 프로젝트 이름을 알아보지 못했어요. 이름을 넣어서 다시 물어봐 주세요.")
             kind = "program" if block["type"] == "program_all_stages" else "project"
             names.append((kind, project["text"], project.get("conditions")))
