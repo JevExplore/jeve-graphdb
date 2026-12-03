@@ -9,6 +9,7 @@
 run을 주입하면 Neo4j 드라이버 없이 단위 테스트할 수 있다.
 """
 import copy
+import re
 from contextlib import contextmanager
 
 from neo4j import READ_ACCESS
@@ -54,6 +55,8 @@ EDGE_TYPES = (
 )
 EDGE_PATTERN = "|".join(EDGE_TYPES)
 
+PERSON_CODE_RE = re.compile(r"^V[0-9]{1,10}$")
+
 ROLE_SKILL_NAMES = """MATCH (n:Role) WHERE n.id IN $ids RETURN n.id AS id, n.name AS name
 UNION ALL
 MATCH (n:Skill) WHERE n.id IN $ids RETURN n.id AS id, n.name AS name"""
@@ -65,55 +68,39 @@ WITH s, max(h.proficiency_rank) AS rank, max(h.project_count) AS used
 RETURN s.name AS name
 ORDER BY coalesce(rank, 0) DESC, coalesce(used, -1) DESC, s.id"""
 
+# 프로젝트가 하나뿐인 사업은 기존 검색(agent/result.py)과 같게 단계를 생략한다
 PERSON_IN_HOUSE = """MATCH (p:Person {id: $id})-[r:PARTICIPATED_IN]->(j:Project)
 RETURN j.id AS code, j.name AS name, properties(r) AS props,
        COLLECT { MATCH (j)-[ip:IN_PROGRAM]->(g:Program)
-                 RETURN {id: g.id, order: ip.order} ORDER BY g.id LIMIT 1 } AS program,
+                 RETURN {id: g.id, order: CASE WHEN COUNT { (:Project)-[:IN_PROGRAM]->(g) } > 1 THEN ip.order END}
+                 ORDER BY g.id LIMIT 1 } AS program,
        COLLECT { MATCH (j)-[:FOR_CLIENT]->(c:Client)
                  RETURN {code: c.id, name: coalesce(c.official_name, c.name)} ORDER BY c.id LIMIT 1 } AS client"""
 
 PERSON_PRE_HIRE = """MATCH (p:Person {id: $id})-[r:PRE_HIRE_SERVED]->(c:Client)
 RETURN c.id AS client_code, coalesce(c.official_name, c.name) AS client_name, properties(r) AS props"""
 
-RESULT_SCOPE_CUES = (
-    "이 중",
-    "이중",
-    "이들 중",
-    "이들중",
-    "결과 중",
-    "결과중",
-    "결과에서",
-    "그중",
-    "그 중",
-    "이 사람",
-    "이 인원",
-    "이분",
-    "이 분들",
-    "이분들",
-    "해당 인원",
-    "위 사람",
-    "현재 결과",
-    "위 결과",
-    "목록 중",
-    "목록중",
-    "여기 중",
-    "여기에서",
-    "여기서",
+# '이중화', '이분법', '이분 탐색' 등 기술 용어 오탐을 막기 위해 경계·후행어를 확인한다
+RESULT_SCOPE_RE = re.compile(
+    r"(?:(?<!\S)이\s*중(?!화)|이들\s*중|결과\s*중|결과에서|(?<!\S)그\s*중|"
+    r"이\s*사람|이\s*인원|이\s*분들|이\s*분\s*(?:중|만|은|이)|해당\s*인원|위\s*사람|"
+    r"현재\s*결과|위\s*결과|목록\s*중|여기\s*중|여기에서|여기서)"
 )
+
+# 현재 결과 인물 집합 자체를 제외하고 전체에서 다시 찾는 표현
+OTHER_PEOPLE_RE = re.compile(r"(?:이|위|해당)\s*(?:사람(?:들)?|인원|분(?:들)?)\s*(?:말고|대신)")
 
 GLOBAL_SCOPE_CUES = (
     "전체에서",
     "전체 중",
     "전체중",
     "회사 전체",
-    "사람 말고",
-    "사람들 말고",
-    "인원 말고",
     "결과 말고",
     "결과 대신",
 )
 
 NO_PEOPLE_NOTE = "그래프에서 인물을 찾을 수 있는 질문으로 다시 물어봐 주세요."
+SCOPED_FALLBACK_NOTE = "이 범위에서 처리할 수 있도록 질문을 단순하게 바꿔 주세요."
 
 
 class NotFound(Exception):
@@ -131,18 +118,11 @@ def read_tx(run=None):
             yield lambda cypher, params: tx.run(cypher, params).data()
 
 
-def neighbor_sort_key(row):
-    """이웃 정렬 기준 (명세 4절): 기준월 내림차순 → 기준월 없음 뒤로 → id 오름차순."""
-    ref = ym(row.get("ref_end"))
-    if ref is None:
-        return (1, 0, 0, row["id"])
-    return (0, -int(ref[:4]), -int(ref[5:7]), row["id"])
-
-
 def neighbors(node_id, limit=DEFAULT_LIMIT, today=None, run=None):
     """노드 1단계 이웃 조회 (명세 4절).
 
     펼친 노드 자신도 nodes에 포함하고, total은 펼친 노드를 뺀 전체 이웃 수다.
+    정렬(기준월 내림차순 → 기준월 없음 뒤로 → id 오름차순)과 limit 절단은 Neo4j에서 수행한다.
     그래프에 없거나 지원하지 않는 코드(역할 R 등)면 NotFound를 올린다.
     """
     kind = KIND_OF.get(str(node_id)[:1])
@@ -154,7 +134,7 @@ def neighbors(node_id, limit=DEFAULT_LIMIT, today=None, run=None):
         if not tx_run(f"MATCH (n:{label} {{id: $id}}) RETURN n.id AS id LIMIT 1", {"id": node_id}):
             raise NotFound(node_id)
 
-        rows = tx_run(
+        summary = tx_run(
             f"""MATCH (n:{label} {{id: $id}})-[:{EDGE_PATTERN}]-(m)
 WHERE m.id IS NOT NULL AND m.id <> n.id
   AND (m:Person OR m:Project OR m:Program OR m:Client OR m:Domain OR m:Skill)
@@ -163,19 +143,22 @@ OPTIONAL MATCH (m)-[:PARTICIPATED_IN]->(pj:Project) WHERE m:Person AND pj.end IS
 WITH m, max(pj.end) AS person_end
 OPTIONAL MATCH (gj:Project)-[:IN_PROGRAM]->(m) WHERE m:Program AND gj.end IS NOT NULL
 WITH m, person_end, max(gj.end) AS program_end
-RETURN m.id AS id,
+WITH m.id AS id,
   CASE
     WHEN m:Project THEN m.end
     WHEN m:Program THEN program_end
     WHEN m:Person THEN person_end
     ELSE null
-  END AS ref_end""",
-            {"id": node_id},
+  END AS ref_end
+WITH id, CASE WHEN ref_end IS NOT NULL THEN date.truncate('month', date(ref_end)) END AS ref_month
+ORDER BY ref_month IS NULL, ref_month DESC, id
+WITH collect(id) AS ids
+RETURN size(ids) AS total, ids[..$limit] AS kept_ids""",
+            {"id": node_id, "limit": limit},
         )
 
-        ordered = sorted(rows, key=neighbor_sort_key)
-        total = len(ordered)
-        kept_ids = [r["id"] for r in ordered[:limit]]
+        total = summary[0]["total"] if summary else 0
+        kept_ids = summary[0]["kept_ids"] if summary else []
 
         rels = (
             tx_run(
@@ -194,8 +177,11 @@ RETURN type(r) AS type, startNode(r).id AS source, endNode(r).id AS target,
 
 
 def has_result_cue(question):
-    text = question or ""
-    return any(cue in text for cue in RESULT_SCOPE_CUES)
+    return bool(RESULT_SCOPE_RE.search(question or ""))
+
+
+def has_other_people_cue(question):
+    return bool(OTHER_PEOPLE_RE.search(question or ""))
 
 
 def has_global_cue(question):
@@ -205,7 +191,7 @@ def has_global_cue(question):
 
 def decide_scope(question, mode):
     """질문 표현과 분해 mode를 보고 결과 안 좁히기(result) / 전체(all)를 정한다."""
-    if has_global_cue(question):
+    if has_global_cue(question) or has_other_people_cue(question):
         return "all"
     if has_result_cue(question):
         return "result"
@@ -214,8 +200,12 @@ def decide_scope(question, mode):
     return "all"
 
 
+def valid_person_codes(codes):
+    return {code for code in (codes or ()) if isinstance(code, str) and PERSON_CODE_RE.match(code)}
+
+
 def narrowed(result, people, negate=False):
-    """조회 전에 사람 코드 블록을 붙여 top_n·fallback에서도 결과 인물/숨김 필터가 먼저 적용되게 한다."""
+    """조회 전에 사람 코드 블록을 붙여 top_n·excluded에서도 결과 인물/숨김 필터가 먼저 적용되게 한다."""
     person = {"status": "confirmed", "codes": sorted(people)}
     return {**result, "blocks": [*result["blocks"], {"type": "person", "negate": negate, "person": person}]}
 
@@ -331,7 +321,9 @@ def query_graph(
     got = ask(question, session_id, scratch)
     if got["status"] == "end":
         notes = [got["message"]] if got.get("message") else []
-        scope = "all" if has_global_cue(question) else ("result" if has_result_cue(question) else "all")
+        scope = "all" if (has_global_cue(question) or has_other_people_cue(question)) else (
+            "result" if has_result_cue(question) else "all"
+        )
         return {
             "scope": scope,
             "notes": notes,
@@ -342,8 +334,11 @@ def query_graph(
     result = got["result"]
     notes = list(got.get("notes") or [])
     scope = decide_scope(question, result.get("mode"))
-    excluded_set = set(excluded or ())
-    result_set = set(result_people or ()) - excluded_set
+    valid_results = valid_person_codes(result_people)
+    excluded_set = valid_person_codes(excluded)
+    if has_other_people_cue(question):
+        excluded_set |= valid_results
+    result_set = valid_results - excluded_set
 
     is_count = not result.get("fallback") and (result.get("answer_shape") or {}).get("type") == "count"
 
@@ -352,7 +347,16 @@ def query_graph(
             notes.append("조건에 맞는 인원은 0명이에요.")
         return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
 
-    # 조회 전에 사람 블록으로 좁혀 top_n·fallback(100건 절단)에서도 결과 인물/숨김 필터가 먼저 적용되게 한다
+    # Text2Cypher는 후보 제한이 ORDER BY·LIMIT보다 먼저 적용된다고 보장할 수 없어 제한이 필요한 질의는 안내로 끝낸다
+    if result.get("fallback") and (scope == "result" or excluded_set):
+        return {
+            "scope": scope,
+            "notes": [*notes, SCOPED_FALLBACK_NOTE],
+            "items": [],
+            "evidence": {"nodes": [], "edges": []},
+        }
+
+    # 일반 조건 블록은 조회 전에 사람 블록으로 좁혀 top_n·excluded가 순위 계산 전에 적용되게 한다
     if scope == "result":
         query_for_search = narrowed(result, result_set)
     elif excluded_set:
@@ -368,11 +372,11 @@ def query_graph(
             if found.get("message"):
                 notes.append(found["message"])
             return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
-        found_rows = found.get("rows") or []
-        people = extract_people(found_rows)
-        if not people and (found_rows or (found.get("shape") or {}).get("type") == "value"):
+        shape = found.get("shape") or {}
+        if shape.get("type") != "table" or shape.get("kind") != "person":
             notes.append(NO_PEOPLE_NOTE)
             return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
+        people = extract_people(found.get("rows") or [])
     else:
         shape_type = (result.get("answer_shape") or {}).get("type")
         if is_count:
@@ -386,7 +390,6 @@ def query_graph(
             rows = run_query(query_for_search, today)
             people = extract_people(rows)
 
-    # LLM(fallback)이 조건 블록을 빠뜨릴 수 있으므로 조회 후에도 한 번 더 거른다
     filtered = [
         (pid, pname)
         for pid, pname in people

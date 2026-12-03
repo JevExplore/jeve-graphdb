@@ -13,6 +13,8 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import cache
+from time import monotonic
+from typing import Annotated
 
 import openai
 import redis
@@ -46,6 +48,7 @@ STATUS = {
 # 외부 호출 실패와 시간 초과(TimeoutError는 OSError). Jev는 HTTP 오류를 RuntimeError로 올린다
 UPSTREAM = (openai.APIError, Neo4jError, DriverError, redis.RedisError, OSError, RuntimeError)
 SESSION_KEY = "ask:session:{}"
+PersonCode = Annotated[str, Field(pattern=r"^V[0-9]{1,10}$")]
 
 load_dotenv(ROOT / ".env")
 log = logging.getLogger(__name__)
@@ -62,8 +65,8 @@ class Question(BaseModel):
 class GraphQuery(BaseModel):
     session_id: str = Field(max_length=128)
     question: str = Field(max_length=500)
-    result_people: list[str] = Field(default_factory=list, max_length=500)
-    excluded: list[str] = Field(default_factory=list, max_length=500)
+    result_people: list[PersonCode] = Field(default_factory=list, max_length=500)
+    excluded: list[PersonCode] = Field(default_factory=list, max_length=500)
     user_id: str = Field(max_length=128)
 
 
@@ -124,11 +127,13 @@ def get_neighbors(
 
 @app.post("/graph/query")
 def post_graph_query(body: GraphQuery, x_internal_token: str | None = Header(None)):
+    deadline = monotonic() + DEADLINE_SECONDS
+
     def work():
         prior = load(body.session_id, body.user_id)
         if not prior or "question" not in prior:
             raise Rejected("SESSION_NOT_FOUND")
-        return graph.query_graph(
+        got = graph.query_graph(
             body.session_id,
             body.question,
             prior,
@@ -140,16 +145,12 @@ def post_graph_query(body: GraphQuery, x_internal_token: str | None = Header(Non
             fallback_answer=answer,
             build_evidence=related,
         )
-
-    got = dispatch(work, x_internal_token, required=REQUIRED)
-    if isinstance(got, JSONResponse):
-        return got
-    try:
+        if monotonic() >= deadline:
+            raise TimeoutError
         touch(body.session_id)
-    except UPSTREAM as e:
-        log.warning("외부 호출 실패: %s", type(e).__name__)
-        return error("UPSTREAM_FAILED")
-    return got
+        return got
+
+    return dispatch(work, x_internal_token, required=REQUIRED)
 
 
 @app.get("/graph/people/{person_id}/projects")
