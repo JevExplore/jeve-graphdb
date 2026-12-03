@@ -8,8 +8,10 @@ import pytest
 from fastapi.responses import JSONResponse
 from neo4j.exceptions import ClientError, ServiceUnavailable
 from neo4j.time import Date
+from pydantic import TypeAdapter
 
 from agent import result, server
+from agent.response import End, Ready
 from query_normalization import pipeline
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}
@@ -87,7 +89,10 @@ def call(endpoint, body, token=None):
 
 def question(text, previous=None, user="u1", token=None):
     body = server.Question(question=text, previous_session_id=previous, user_id=user)
-    return call(server.post_question, body, token)
+    status, got = call(server.post_question, body, token)
+    if status == 200:
+        TypeAdapter(Ready | End).validate_python(got, strict=True, extra="forbid")  # /docs의 응답 모양과 같은지
+    return status, got
 
 
 def test_ready_cuts_rows_and_saves_session(agent):

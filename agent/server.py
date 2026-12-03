@@ -27,6 +27,7 @@ from neo4j.exceptions import DriverError, Neo4jError
 from pydantic import BaseModel, Field
 
 from agent import graph
+from agent.response import End, Ready
 from agent.result import details, related
 from cypher_conversion.build import build_cypher
 from cypher_conversion.graph_format import as_date
@@ -111,7 +112,7 @@ def ready():
     return {"status": "ok"}
 
 
-@app.post("/search/questions")
+@app.post("/search/questions", responses={200: {"model": Ready | End}})
 def post_question(body: Question, x_internal_token: str | None = Header(None)):
     def prepare():
         sessions = {}
