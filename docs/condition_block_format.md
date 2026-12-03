@@ -95,11 +95,11 @@
 
 | 칸 | 값 | 뜻 |
 |---|---|---|
-| `text` | 문자열 | 질문에 나온 표현 그대로. 사람 이름 뒤의 "님", "씨"와 고객사, 사업, 프로젝트 이름 뒤의 "사업", "프로젝트"는 뗀다 |
+| `text` | 문자열 | 찾을 때 쓴 표현. 분해는 이름 뒤의 "님", "씨", "사업", "프로젝트"를 떼서 넘기지만, 붙여 오면 매칭이 받은 글자로 먼저 찾고 없을 때만 뗀다. 끝까지 못 찾으면 뗀 표현이 남는다 (#80) |
 | `conditions` | 문자열 | 사업, 프로젝트만. 그 사업 안에서 범위를 좁히는 말을 질문에서 떼어 낸 그대로 ("2차", "1~2차", "22년", "처음 구축"). 없으면 칸을 뺀다. 연도는 `period`에도 들어간다 |
 | `codes` | 코드 목록 | 확정된 코드. 역할 묶음("품질 담당")처럼 여러 코드로 펼쳐질 수 있어 목록이다 |
 | `status` | `pending` / `confirmed` / `not_found` | 사전에 없는 기술, 역할, 도메인은 Jev 판정 전까지 `pending`. `not_found`는 목록에서 못 찾은 이름(사람, 고객사, 사업, 프로젝트), 사전이 정할 수 없다고 한 역할, Jev도 정하지 못한 값이다. 모아서 안내하고 끝낸다 (2절). 다음 단계로 넘길 때는 모두 `confirmed` |
-| `method` | `name` / `full_name` / `ko_name` / `display_name` / `abbr` / `dictionary` / `loose` / `version` / `suffix` / `jev` / `all_candidates` / `given_name` | 어떻게 확정했는지. `given_name`은 성을 뺀 이름("서연님")으로 찾은 사람이다. `all_candidates`는 후보가 여럿인 이름(동명이인)에 후보를 모두 넣은 값이다. master에서 찾으면 일치한 칸 이름("SKT" → `abbr`). 나머지는 jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
+| `method` | `name` / `full_name` / `ko_name` / `display_name` / `abbr` / `dictionary` / `loose` / `version` / `suffix` / `jev` / `all_candidates` / `given_name` | 어떻게 확정했는지. `given_name`은 성 없이 이름만("서연님", "민수") 받아 그 글자로 끝나는 이름에서 찾은 사람이다. `all_candidates`는 후보가 여럿인 이름(동명이인)에 후보를 모두 넣은 값이다. master에서 찾으면 일치한 칸 이름("SKT" → `abbr`). 나머지는 jeve-jev 정규화 코드의 방법 이름과 맞춘다 |
 
 ### 값 목록
 
