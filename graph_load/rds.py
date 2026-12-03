@@ -9,7 +9,8 @@ RDS는 클러스터 안에서만 접속돼서 읽기 전용 임시 파드로 테
       kubectl -n p2-3 exec "$pod" -- sh -c 'PGOPTIONS="-c default_transaction_read_only=on" \
         psql -X -q -v ON_ERROR_STOP=1 -h "$PGHOST" -d "$PGDATABASE" -U "$PGUSER" \
         -c "\\copy ($1) TO STDOUT WITH (FORMAT csv, HEADER)"' \
-        sh "$(python -m graph_load.rds "$t")" > "$DIR/$t.csv" || { echo "$t 실패"; break; }
+        sh "$(python -m graph_load.rds "$t")" > "$DIR/$t.part" || { echo "$t 실패"; break; }
+      mv "$DIR/$t.part" "$DIR/$t.csv"   # 다 받은 표만 .csv로. 중간에 멈추면 read_csv_dir가 빠진 표로 잡는다
     done
     kubectl -n p2-3 delete pod "$pod"
 
