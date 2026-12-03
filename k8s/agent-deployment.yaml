@@ -29,8 +29,9 @@ spec:
           command: ["sh", "-ec"]
           args:
             - |
+              # --delete: initContainer가 다시 돌 때 emptyDir에 남은 옛 파일이 검사를 통과하지 않게 S3 기준으로 맞춘다
               for d in n_master nor_dict; do
-                aws s3 sync "s3://${S3_BUCKET}/n_data/$d" "/data/$d" --only-show-errors
+                aws s3 sync "s3://${S3_BUCKET}/n_data/$d" "/data/$d" --delete --only-show-errors
               done
               for f in n_master/client n_master/domain n_master/program n_master/project_master n_master/role n_master/tech \
                        nor_dict/client nor_dict/role nor_dict/tech; do
@@ -46,6 +47,12 @@ spec:
       containers:
         - name: jeve-search-agent
           image: __IMAGE__
+          # 앱은 INTERNAL_API_TOKEN이 비면 로컬로 보고 인증을 안 한다. 클러스터에서는 키만 있고 값이 비어도 뜨지 않게 막는다
+          command: ["sh", "-ec"]
+          args:
+            - |
+              : "${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN이 비어 있음}"
+              exec uvicorn agent.server:app --host 0.0.0.0 --port 8000
           ports:
             - name: http
               containerPort: 8000
@@ -92,8 +99,9 @@ spec:
             httpGet: { path: /health, port: 8000 }
             periodSeconds: 5
             failureThreshold: 24
+          # readiness는 세션 Redis 인증까지 본다. liveness는 /health로 두어 Redis가 잠깐 끊겨도 재시작하지 않는다
           readinessProbe:
-            httpGet: { path: /health, port: 8000 }
+            httpGet: { path: /ready, port: 8000 }
             periodSeconds: 10
             timeoutSeconds: 3
           livenessProbe:
