@@ -842,6 +842,72 @@
         "fallback": {"reason": "PATH"}
       },
       "note": "바꾼 조건만 고치고 출발점은 names에 남긴다 (#91)"
+    },
+    {
+      "id": "D58",
+      "covers": ["participation", "period"],
+      "question": "진행 중인 SKT 프로젝트 참여자",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}, "period": {"kind": "current"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D59",
+      "covers": ["participation", "period"],
+      "question": "현재 PL 맡고 있는 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "role": {"match": "any", "texts": ["PL"]}, "period": {"kind": "current"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D60",
+      "covers": ["participation", "period", "negate"],
+      "question": "지금 프로젝트에 투입 안 된 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": true, "period": {"kind": "current"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D61",
+      "covers": ["has_skill", "participation", "period"],
+      "question": "자바 할 줄 아는 사람 중에 지금 투입 중인 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["자바"]}},
+          {"type": "participation", "negate": false, "period": {"kind": "current"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D62",
+      "covers": ["participation", "min_count"],
+      "question": "지금까지 SKT 프로젝트 3번 이상 한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}, "min_count": 3}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
     }
   ]
 }

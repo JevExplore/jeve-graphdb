@@ -254,7 +254,8 @@
           "type": "string",
           "enum": [
             "recent_years",
-            "range"
+            "range",
+            "current"
           ]
         },
         "value": {

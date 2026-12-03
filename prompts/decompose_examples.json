@@ -179,6 +179,11 @@
       "id": "E33",
       "question": "SOFA 2차 팀원들이랑 예전에 같이 일해 본 사람",
       "expected": {"mode": "new", "blocks": [], "names": [{"field": "project", "text": "SOFA 2차", "conditions": "2차"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "PATH"}}
+    },
+    {
+      "id": "E34",
+      "question": "지금 KT 프로젝트 하고 있는 PM",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["KT"]}, "role": {"match": "any", "texts": ["PM"]}, "period": {"kind": "current"}}], "answer_shape": {"type": "find"}, "fallback": null}
     }
   ]
 }
