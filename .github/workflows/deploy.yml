@@ -35,7 +35,10 @@ jobs:
     # 같이 쓰는 runner라 build, push가 걸려도 오래 붙잡지 않게 한다
     timeout-minutes: 20
     steps:
+      # 옛 run을 다시 돌려도 지금 main을 배포한다. 태그도 실제로 받은 커밋으로 만든다
       - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -45,7 +48,7 @@ jobs:
       # ECR 태그는 덮어쓸 수 없어서(IMMUTABLE) 같은 커밋을 다시 돌려도 겹치지 않게 run id와 attempt를 붙인다
       - name: Build linux/amd64 image
         run: |
-          IMAGE="${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPO }}:${{ env.SERVICE_NAME }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          IMAGE="${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPO }}:${{ env.SERVICE_NAME }}-$(git rev-parse HEAD)-${{ github.run_id }}-${{ github.run_attempt }}"
           docker build --pull --platform linux/amd64 -t "$IMAGE" .
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
       - name: Push image to ECR
