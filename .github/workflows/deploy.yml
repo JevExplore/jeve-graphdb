@@ -3,9 +3,14 @@ name: deploy
 on:
   push:
     branches: [main]
+    # 이미지에 안 들어가는 파일만 바뀌면 배포 안 함. prompts/*.md는 앱이 읽어서 빼면 안 된다
     paths-ignore:
-      - '**.md'
+      - '*.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/pull_request_template.md'
       - 'docs/**'
+      - 'tests/**'
+      - 'scripts/**'
 
 permissions:
   id-token: write
