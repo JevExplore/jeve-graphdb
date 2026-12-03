@@ -418,6 +418,16 @@ def test_fallback_project_name_judged(model, judge):
     assert [(n["field"], n["codes"]) for n in names] == [("project", ["P0768"])]
 
 
+def test_fallback_name_reuses_block_project(model, judge):
+    """블록과 같은 표현·범위의 이름은 블록이 정한 사업·프로젝트를 그대로 쓴다. 따로 판정하지 않는다."""
+    (_, outputs), (_, answers) = model, judge
+    outputs.append(output(KEPLA_22, fallback={"reason": "ORDER"}, names=[{"field": "project", "text": "KEPLA", "conditions": "22년"}]))
+    answers += KEPLA_22_ANSWERS
+    got = pipeline.ask("22년 KEPLA 끝나고 바로 들어간 사람")["result"]
+    assert answers == []  # 두 번 판정하면 답이 모자라 실패한다
+    assert [n["codes"] for n in got["names"]] == [got["blocks"][0]["project"]["codes"]]
+
+
 def test_fallback_name_not_found_ends(model):
     _, outputs = model
     outputs.append(output(fallback={"reason": "PATH"}, names=[{"field": "client", "text": "LG전자"}]))
@@ -455,3 +465,4 @@ def test_continue_dropped_name_is_not_missing(model):
     assert pipeline.ask("SKT 말고 KT로 바꿔서", previous_id=first["session"])["status"] == "ready"
     assert len(calls) == 2
     assert pipeline.ask("그중에 KT도", previous_id=first["session"])["status"] == "end"  # KT는 앞 질문에 없던 이름
+

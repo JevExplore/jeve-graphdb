@@ -1,5 +1,6 @@
 import copy
 import uuid
+from collections import defaultdict
 
 from cypher_conversion.build import check_query
 from query_normalization import jev, projects
@@ -119,11 +120,24 @@ def interpret(question, previous, decided, lost):
                 used[decision_key(kind, value)] = {"field": kind, "to": kind, "value": copy.deepcopy(value)}
             else:
                 value["status"] = "not_found"
-    for block in [*result["blocks"], *result["names"]]:
-        if block["type"] != "participation":
-            continue
-        field, value = projects.target(block)
+    resolve_projects(question, result, known, used)
+    result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
+    return decomposed, result, list(used.values())
+
+
+def resolve_projects(question, result, known, used):
+    """블록과 names의 사업·프로젝트를 정한다. 블록은 고객사를 보고 정하므로, 같은 표현·범위의 블록이 하나뿐인 이름은
+    그 블록이 정한 값을 그대로 쓴다. 따로 정하면 블록은 사업 전체, names는 프로젝트 하나처럼 범위가 갈릴 수 있다."""
+    settled = defaultdict(list)
+    for named, block in [*((False, b) for b in result["blocks"]), *((True, n) for n in result["names"])]:
+        field, value = projects.target(block) if block["type"] == "participation" else (None, None)
         if not field:
+            continue
+        same = (field, value["text"], value.get("conditions"))
+        if named and len(settled[same]) == 1:
+            to, after = settled[same][0]
+            del block[field]
+            block[to] = copy.deepcopy(after)
             continue
         clients = projects.block_clients(block)
         key = decision_key(field, value, clients)
@@ -131,13 +145,13 @@ def interpret(question, previous, decided, lost):
             del block[field]
             block[hit["to"]] = {**hit["value"], "text": value["text"]}
             used[key] = hit
-            continue
-        projects.resolve(question, block)
-        to, after = projects.target(block)
-        if after is not value and after["status"] == "confirmed":
-            used[key] = {"field": field, "to": to, "value": copy.deepcopy(after), "clients": clients}
-    result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
-    return decomposed, result, list(used.values())
+        else:
+            projects.resolve(question, block)
+            to, after = projects.target(block)
+            if after is not value and after["status"] == "confirmed":
+                used[key] = {"field": field, "to": to, "value": copy.deepcopy(after), "clients": clients}
+        if not named:
+            settled[same].append(projects.target(block))
 
 
 def missing_names(question, values, previous_question=None):
