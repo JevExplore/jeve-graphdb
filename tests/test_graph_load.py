@@ -2,6 +2,7 @@
 from datetime import date
 
 from graph_load import rules
+from graph_load.compare import diff, to_file
 
 
 def part(pid="V0001-001", person="V0001", project="P0001", start="2024-01-01", end="2024-03-31", pre_hire="f",
@@ -79,6 +80,24 @@ def test_client_names_and_empty_values():
     n = rules.client({"client_id": "C0002", "name": "에스케이브로드밴드", "display_name": "SK브로드밴드",
                       "abbr": "", "dart_code": "00243988", "domain_id": "D0001"})
     assert n["props"] == {"id": "C0002", "name": "에스케이브로드밴드", "official_name": "SK브로드밴드", "dart_code": "00243988"}
+
+
+def test_diff_ignores_code_order_but_not_values():
+    def graph(roles, seg_roles, projects, starts):
+        return {"nodes": [{"label": "Person", "props": {"id": "V0001"}}],
+                "edges": [{"type": "PARTICIPATED_IN", "source": "V0001", "target": "P0001",
+                           "props": {"participation_id": "V0001-001", "role_ids": roles, "seg_role_ids": seg_roles}},
+                          {"type": "WORKED_WITH", "source": "V0001", "target": "V0002",
+                           "props": {"project_ids": projects, "starts": starts, "ends": starts}}]}
+    a = graph(["R2", "R1"], ["R2,R1"], ["P2", "P1"], ["2020-02-01", "2020-01-01"])
+    assert diff(a, graph(["R1", "R2"], ["R1,R2"], ["P1", "P2"], ["2020-01-01", "2020-02-01"])) == []
+    assert diff(a, graph(["R1", "R2"], ["R1,R2"], ["P1", "P2"], ["2020-02-01", "2020-01-01"]))
+
+
+def test_to_file_turns_dates_into_text():
+    got = to_file({"nodes": [rules.person({"person_id": "V0001", "person_name": "가", "start_year": "20000403",
+                                           "ax_start_year": "2010-01-04"})], "edges": []})
+    assert got["nodes"][0]["props"] == {"id": "V0001", "name": "가", "start_year": "2000-04-03", "ax_start_year": "2010-01-04"}
 
 
 def empty_tables():
