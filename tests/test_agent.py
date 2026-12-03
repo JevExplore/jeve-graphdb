@@ -6,7 +6,7 @@ import time
 
 import pytest
 from fastapi.responses import JSONResponse
-from neo4j.exceptions import ServiceUnavailable
+from neo4j.exceptions import ClientError, ServiceUnavailable
 from neo4j.time import Date
 
 from agent import result, server
@@ -128,6 +128,30 @@ def test_truncated_evidence_adds_note(agent, monkeypatch):
     assert got["notes"][-1] == result.TRUNCATED and "truncated" not in got["evidence"]
 
 
+def test_evidence_timeout_keeps_result(agent, monkeypatch):
+    """근거 그래프만 시간이 초과되면 검색 결과와 세션은 살린다. 다른 오류는 그대로 낸다."""
+    redis, outputs, rows = agent
+    rows.append({"person_id": "V0001", "person_name": "이름"})
+
+    def fail(code):
+        error = ClientError("오류")
+        error._neo4j_code = code
+        monkeypatch.setattr(result, "graph", lambda *_: (_ for _ in ()).throw(error))
+        outputs.append(output(SKT))
+        return question("SKT 프로젝트 한 사람")
+
+    monkeypatch.setattr(result, "nodes", lambda ids, today: [n for i in ids for n in evidence([i])["nodes"]])
+    status, got = fail("Neo.ClientError.Transaction.TransactionTimedOut")
+    assert status == 200 and got["people"][0]["person_id"] == "V0001" and redis.session(got["session_id"])
+    assert got["evidence"]["edges"] == [] and got["notes"][-1] == result.TIMED_OUT
+    assert fail("Neo.ClientError.Security.Unauthorized")[0] == 502
+
+
+def test_context_without_graph_node(agent, monkeypatch):
+    monkeypatch.setattr(result, "nodes", lambda ids, today: [])
+    assert result.context({"blocks": [block(client=clients("C0001"))]}, "2026-12-01")["client"] is None
+
+
 def value(*codes):
     return {"text": "이름", "codes": list(codes), "status": "confirmed"}
 
@@ -158,6 +182,7 @@ def test_context(agent, blocks, expected):
 
 @pytest.mark.parametrize("asked, expected", [
     ({"kind": "recent_years", "value": 3}, {"from": "2023-12", "to": "2026-12"}),
+    ({"kind": "recent_years", "value": 1.5}, {"from": "2025-06", "to": "2026-12"}),
     ({"kind": "current"}, {"from": "2026-12", "to": "2026-12"}),
     ({"kind": "range", "from": "2022-01-01", "to": "2023-06-30"}, {"from": "2022-01", "to": "2023-06"}),
     ({"kind": "range", "from": "2022-01-01"}, {"from": "2022-01", "to": "2026-12"}),
