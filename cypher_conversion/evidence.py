@@ -102,11 +102,15 @@ def evidence_queries(query, ids, today=None):
     return cyphers, values
 
 
+def empty():
+    return {"nodes": [], "edges": [], "paths": {}}
+
+
 def graph(query, ids, today=None):
-    """답인 사람(ids)과 근거 경로 → {nodes, edges, paths}. 숫자로 답하는 질문이면 None.
+    """답인 사람(ids)과 근거 경로 → {nodes, edges, paths}. 숫자로 답하는 질문이면 빈 그래프.
     today는 기준일 (Meta.base_date). 기간 조건과 경력 연수에 같이 쓴다."""
     if query["answer_shape"]["type"] in NUMBER_SHAPES:
-        return None
+        return empty()
     ids = list(ids)[:SHOW_ROWS]
     cyphers, params = evidence_queries(query, ids, today)
     rels, paths = [], {person: [] for person in ids}
