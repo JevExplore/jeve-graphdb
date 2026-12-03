@@ -259,7 +259,7 @@ def test_first_search_response_round_trips_into_replay_and_follow_up(replay_env,
     monkeypatch.setattr(server, "run_cypher", lambda cypher, params: [{"person_id": "V0001", "person_name": "김민수"}])
     stored = stored_params()
     got = {"status": "ready", "session": "s-first", "result": stored["result"], "notes": ["'SKT'는 SK텔레콤으로 찾았어요."]}
-    first = server.shown(got, {"s-first": stored["session"]})
+    first = server.shown(got, {"s-first": stored["session"]}, server.base_date())   # 픽스처 기준일 그대로
     assert first["status"] == "ready" and first["cypher"]
 
     # Spring은 응답의 cypher, cypher_params를 질문 기록에 jsonb로 저장했다가 다시 열 때 그대로 넘긴다
@@ -278,3 +278,39 @@ def test_first_search_response_round_trips_into_replay_and_follow_up(replay_env,
     assert prior["previous_id"] is None
     assert server.load(again["session_id"], "u2") is None
     assert redis.ttl[server.SESSION_KEY.format(again["session_id"])] == TTL
+
+
+def test_fallback_search_response_round_trips_into_replay(replay_env, monkeypatch):
+    """Text2Cypher(fallback) 응답도 저장한 cypher·cypher_params 그대로 다시 열리는지.
+    shown()은 build_input() 파라미터($today, $b1_client_1 …)를 저장하고, 다시 열기는 그 이름으로 실행하며 $today만 지금 기준일로 바꾼다."""
+    cypher = ("MATCH (p:Person)-[:PARTICIPATED_IN]->(:Project)-[:FOR_CLIENT]->(c:Client) "
+              "WHERE c.id IN $b1_client_1 AND p.start_year <= date($today) "
+              "RETURN p.id AS person_id, p.name AS person_name")
+    rows = [{"person_id": "V0001", "person_name": "김민수"}]
+    monkeypatch.setattr(server, "answer", lambda result, today: {
+        "status": "ok", "shape": {"type": "table", "kind": "person"}, "columns": ["person_id", "person_name"],
+        "rows": rows, "total": 1, "cypher": cypher})
+    stored = stored_params(fallback={"reason": "ORDER"})
+    # 실제 ready 결과처럼 질문 원문과 names(fallback 질문에서 찾은 이름)를 같이 둠 (build_input이 씀)
+    stored["result"] |= {"question": stored["session"]["question"], "names": []}
+    got = {"status": "ready", "session": "s-fb", "result": stored["result"], "notes": []}
+    first = server.shown(got, {"s-fb": stored["session"]}, "2025-01-01")   # 저장 당시 기준일
+    assert first["cypher"] == cypher
+    assert first["cypher_params"]["b1_client_1"] == ["C0001"] and first["cypher_params"]["today"] == "2025-01-01"
+
+    seen = []
+
+    def fake_run_checked(c, params, include_columns=False, **kw):
+        seen.append((c, params))
+        return rows, False, ["person_id", "person_name"]
+
+    monkeypatch.setattr(server, "run_checked", fake_run_checked)
+    saved_params = json.loads(json.dumps(first["cypher_params"], ensure_ascii=False, default=str))
+    body = server.Replay(questions=["q"], cypher=first["cypher"], cypher_params=saved_params, user_id="u1")
+    status, again = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200 and again["status"] == "ready"
+    assert again["shape"] == {"type": "table", "kind": "person"} and again["rows"] == rows and again["total"] == 1
+    # 저장한 쿼리를 그대로 실행하고, 파라미터 이름은 저장 때와 같고 today만 지금 기준일
+    assert seen[0][0] == cypher
+    assert seen[0][1] == {"b1_client_1": ["C0001"], "today": server.base_date()}
+    assert server.load(again["session_id"], "u1")["question"] == stored["session"]["question"]
