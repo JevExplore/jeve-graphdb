@@ -52,6 +52,22 @@ class Rejected(Exception):
 
 @app.get("/health")
 def health():
+    """살아 있는지만 본다(liveness). Redis가 잠깐 끊겨도 파드를 재시작하지 않게 외부 연결은 안 본다."""
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready():
+    """요청을 받을 수 있는지(readiness). 필수 설정이 다 있고 세션 Redis에 인증까지 되는지 본다.
+    Neo4j, OpenAI, Jev는 요청마다 오류 키(UPSTREAM_FAILED)로 알려 주니 여기서는 안 본다."""
+    if missing := [k for k in REQUIRED if not os.getenv(k)]:
+        log.error("설정 없음: %s", ", ".join(missing))
+        return JSONResponse({"status": "unavailable"}, status_code=503)
+    try:
+        probe().ping()
+    except (redis.RedisError, OSError) as e:
+        log.warning("세션 Redis 연결 실패: %s", type(e).__name__)
+        return JSONResponse({"status": "unavailable"}, status_code=503)
     return {"status": "ok"}
 
 
@@ -128,6 +144,12 @@ def error(key):
 @cache
 def store():
     return redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+
+
+@cache
+def probe():
+    """/ready 전용. 프로브 제한 시간(3초) 안에 끝나게 짧게 끊는다."""
+    return redis.Redis.from_url(os.environ["REDIS_URL"], socket_connect_timeout=1, socket_timeout=1)
 
 
 def load(sid, user_id):
