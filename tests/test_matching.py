@@ -1,5 +1,6 @@
 import pytest
 
+from query_normalization import matching
 from query_normalization.decompose import clean
 from query_normalization.matching import Unsupported, match, name_value, resolve
 from scripts.eval_decompose import load_cases
@@ -51,6 +52,22 @@ def test_name_value(kind, text, expected):
     assert value["status"] == ("confirmed" if expected[1] else "not_found")
 
 
+FAKE_NAMES = {"project": {"차세대시스템구축사업": {"P9001": "name"}, "차세대시스템구축": {"P9002": "name"}},
+              "program": {}, "client": {}}
+
+
+@pytest.mark.parametrize("kind, text, expected", [
+    ("project", "차세대 시스템 구축 사업", ("차세대 시스템 구축 사업", ["P9001"])),
+    ("project", "차세대 시스템 구축 프로젝트", ("차세대 시스템 구축", ["P9002"])),
+    ("project", "차세대 시스템 구축 사업 2차", ("차세대 시스템 구축 2차", [])),
+])
+def test_name_value_tries_said_text_first(monkeypatch, kind, text, expected):
+    """붙어 온 말은 원래 글자로 못 찾을 때만 뗀다."""
+    monkeypatch.setattr(matching, "name_index", lambda: FAKE_NAMES)
+    _, value = name_value(kind, text)
+    assert (value["text"], value["codes"]) == expected
+
+
 def test_match():
     result = {"blocks": [{"type": "participation", "negate": False,
                           "client": {"match": "any", "texts": ["SKT", "LG전자"]},
@@ -92,7 +109,8 @@ def test_either_names_moving_out_unsupported(texts):
         match({"blocks": [block]})
 
 
-@pytest.mark.parametrize("project", [{"text": "", "conditions": "2차"}, {"text": "  "}, {"conditions": "2차"}])
+@pytest.mark.parametrize("project", [{"text": "", "conditions": "2차"}, {"text": "  "}, {"conditions": "2차"},
+                                     {"text": "프로젝트"}])
 def test_project_without_name_unsupported(project):
     """이름 없이 차수만 오면 프로젝트 조건을 빼고 검색하지 않고 끝낸다."""
     with pytest.raises(Unsupported, match="이름"):
