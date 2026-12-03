@@ -74,7 +74,9 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 `python -m graph_load.load <CSV 폴더> --base-date YYYY-MM-DD --uri <대상> --yes`
 
 1. 유일 제약, `participation_id` 색인
-2. 이 그래프 라벨(위 8개)만 지움. 다른 라벨(팀 실험 그래프)은 남김
+2. 라벨이 위 8개 중 하나뿐인 노드와 그 사이 선만 지움. 팀 실험 그래프는 남기고, 그 그래프와 이어진 선이 있으면 멈춤
+   - 양 끝 노드가 없는 선이 있으면 적재하지 않음
+   - 지우기부터 Meta까지 한 트랜잭션이라 실패하면 원래 그래프가 남음
 3. 노드: Domain → Client → Role → Skill → Program → Project → Person
 4. 선, Meta
 

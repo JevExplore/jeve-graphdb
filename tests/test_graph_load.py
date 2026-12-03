@@ -170,19 +170,24 @@ def test_write_replaces_in_one_transaction():
     graph = {"nodes": [rules.domain({"domain_id": "D0001", "name": "통신"})], "edges": []}
     load.write(session, graph, {"base_date": "2026-12-01"})
     assert session.cyphers == load.SCHEMA  # 세션에서 바로 도는 건 제약, 색인뿐
-    assert "DETACH DELETE" in tx.cyphers[1] and "CREATE (m:Meta" in tx.cyphers[-1]
+    assert "DELETE r" in tx.cyphers[1] and "DELETE n" in tx.cyphers[2] and "CREATE (m:Meta" in tx.cyphers[-1]
+    assert not any("DETACH" in c for c in tx.cyphers)  # 남은 선이 있으면 노드 삭제가 실패해 롤백되게
+
+
+def test_write_stops_on_edge_without_node():
+    tx = FakeTx()
+    graph = {"nodes": [rules.person({"person_id": "V0001", "person_name": "가", "start_year": "", "ax_start_year": ""})],
+             "edges": [rules.edge("PARTICIPATED_IN", "V0001", "P9999")]}
+    with pytest.raises(load.Broken):
+        load.write(FakeSession(tx), graph, {"base_date": "2026-12-01"})
+    assert tx.cyphers == []
 
 
 def test_write_stops_when_other_graph_is_attached():
     tx = FakeTx(crossing=3)
     with pytest.raises(load.Crossing):
         load.write(FakeSession(tx), {"nodes": [], "edges": []}, {"base_date": "2026-12-01"})
-    assert not any("DETACH DELETE" in c for c in tx.cyphers)
-
-
-def empty_tables():
-    return {k: [] for k in ("person", "project", "client", "domain", "program", "tech", "role", "participation",
-                            "participation_segment", "segment_role", "segment_tech", "person_tech")}
+    assert not any("DELETE" in c for c in tx.cyphers)
 
 
 def test_save_is_owner_only(tmp_path):
@@ -191,3 +196,8 @@ def test_save_is_owner_only(tmp_path):
     path.chmod(0o644)
     save(path, {"nodes": [], "edges": []})
     assert path.stat().st_mode & 0o777 == 0o600
+
+
+def empty_tables():
+    return {k: [] for k in ("person", "project", "client", "domain", "program", "tech", "role", "participation",
+                            "participation_segment", "segment_role", "segment_tech", "person_tech")}
