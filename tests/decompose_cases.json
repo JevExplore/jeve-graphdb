@@ -810,6 +810,38 @@
         "fallback": {"reason": "OTHER"}
       },
       "note": "Text2Cypher 케이스 T30에서 가져옴 (#91)"
+    },
+    {
+      "id": "D56",
+      "covers": ["requery", "fallback", "names"],
+      "previous": "D51",
+      "question": "그중에 몇 명이야?",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["Java"]}}
+        ],
+        "names": [{"field": "person", "text": "강수정"}],
+        "answer_shape": {"type": "count"},
+        "fallback": {"reason": "COMPARE"}
+      },
+      "note": "이름이 다시 안 나와도 비교 기준을 names에 남긴다 (#91)"
+    },
+    {
+      "id": "D57",
+      "covers": ["requery", "fallback", "names"],
+      "previous": "D44",
+      "question": "Spark 말고 Kafka로",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}}
+        ],
+        "names": [{"field": "project", "text": "KEPLA 4차", "conditions": "4차"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "PATH"}
+      },
+      "note": "바꾼 조건만 고치고 출발점은 names에 남긴다 (#91)"
     }
   ]
 }
