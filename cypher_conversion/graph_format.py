@@ -250,6 +250,19 @@ def referenced(rows):
     return codes
 
 
+def edge_key(rel):
+    """raw() 모양 선 → (source, type, target). WORKED_WITH는 코드 작은 사람이 source."""
+    source, target = rel["source"], rel["target"]
+    if rel["type"] in UNDIRECTED and target < source:
+        source, target = target, source
+    return source, rel["type"], target
+
+
+def edge_id(rel):
+    """선 하나(neo4j Relationship 또는 dict)의 id. edges()가 만드는 id와 같다."""
+    return "{}-{}-{}".format(*edge_key(raw(rel)))
+
+
 def edges(rels, run=run_cypher):
     """선 목록 → 선 목록 (처음 나온 순서). 같은 두 노드 사이 같은 종류 선은 하나로 합친다. 모르는 종류는 attrs {}.
     근거 경로는 조건 블록마다 따로 찾아서 같은 선이 여러 번 들어올 수 있다. element_id가 같으면 한 번만 센다."""
@@ -259,10 +272,7 @@ def edges(rels, run=run_cypher):
             if rel["element_id"] in seen:
                 continue
             seen.add(rel["element_id"])
-        source, target = rel["source"], rel["target"]
-        if rel["type"] in UNDIRECTED and target < source:
-            source, target = target, source
-        groups.setdefault((source, rel["type"], target), []).append(rel["props"])
+        groups.setdefault(edge_key(rel), []).append(rel["props"])
     # 이름은 attrs를 만드는 선 종류만 찾는다. 처음 보는 종류의 속성(숫자 코드 등)은 보지 않는다
     codes = referenced(p for (_, kind, _), rows in groups.items() if kind in EDGE_ATTRS for p in rows)
     names = {r["id"]: r["name"] for r in run(NAMES, {"ids": list(codes)})} if codes else {}
