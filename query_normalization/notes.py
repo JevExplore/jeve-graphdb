@@ -1,5 +1,5 @@
 from query_normalization import projects
-from query_normalization.data import people
+from query_normalization.data import people, read
 from query_normalization.matching import NAME_FIELDS, value_objects
 
 COUNTS = {2: "두 ", 3: "세 ", 4: "네 "}
@@ -14,7 +14,7 @@ SCOPE_MESSAGE = "{} 사업에 '{}'에 맞는 프로젝트가 없어서 검색할
 
 
 def found_notes(blocks):
-    """후보를 모두 넣었거나, 성을 뺀 이름이나 Jev로 사업·프로젝트를 찾은 값을 알리는 문장. 같은 값은 한 번만."""
+    """후보나 역할 묶음을 모두 넣었거나, 성을 뺀 이름이나 Jev로 사업·프로젝트를 찾은 값을 알리는 문장. 같은 값은 한 번만."""
     full = {p["person_id"]: p["person_name"] for p in people()}
     notes = {}
     for kind, value in value_objects(blocks):
@@ -26,6 +26,9 @@ def found_notes(blocks):
             if n > SHOWN:
                 what, names = f"프로젝트 {n}개를", f"{names} 외 {n - SHOWN}개"
             notes[f"{said}에 맞는 {what} 찾았어요: {names}"] = None
+        elif value.get("method") == "group":
+            names = ", ".join(r["name"] for r in read("n_master/role.json") if r["id"] in value["codes"])
+            notes[f"'{text}'에 맞는 역할을 모두 조건에 넣었어요: {names}"] = None
         elif value.get("method") == "all_candidates":
             notes[f"'{text}'님이 {COUNTS.get(n, n)}명이라 모두 조건에 넣었어요." if kind == "person"
                   else f"'{text}'에 맞는 후보 {n}개를 모두 조건에 넣었어요."] = None

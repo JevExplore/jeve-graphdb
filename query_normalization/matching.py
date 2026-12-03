@@ -19,6 +19,7 @@ LETTER = re.compile(r"[A-Za-z]")
 # 이름 끝에 붙어 오는 말과 가운데 낀 말("KEPLA 사업 2차"). 원래 글자로 못 찾을 때만 뗀다. 맨 앞("사업 관리 시스템")은 안 뗀다
 SUFFIXES = {"person": re.compile(r"(?<=\S)\s*[님씨]$"), **dict.fromkeys(WORKS, re.compile(r"(?<=\S)\s*(사업|프로젝트)$"))}
 INSIDE = re.compile(r"(?<=\S)\s+(사업|프로젝트)(?=\s)")
+GROUP_SUFFIX = re.compile(r"(?<=.)(역할|직군|직|담당|업무|쪽|자)$")
 GIVEN_MIN = 2
 # 찾아볼 목록 순서. 분해의 project 칸은 프로젝트 → 사업, 전 단계 참여 블록은 사업부터 (#70)
 LOOKUP = {"person": ["person"], "client": ["client", "project", "program"],
@@ -63,7 +64,11 @@ def indexes(kind):
         found["loose"] = unique_index((loose_key(n), code, "loose") for n, code, _ in names)
     if kind == "role":
         found["no_answer"] = {lookup_key(t) for t in dictionary["lookup"].get("no_answer") or []}
-        abbrs = [(r["name"], r["id"]) for r in read("n_master/role.json") if r["name"].isascii() and r["name"].isupper()]
+        roles = read("n_master/role.json")
+        found["groups"] = defaultdict(list)
+        for r in roles:
+            found["groups"][r.get("group")].append(r["id"])
+        abbrs = [(r["name"], r["id"]) for r in roles if r["name"].isascii() and r["name"].isupper()]
         found["abbrs"] = sorted(abbrs, key=lambda r: -len(r[0]))
     return found
 
@@ -173,6 +178,12 @@ def role_suffix(text):
             return code
 
 
+def role_group(text):
+    """역할 묶음 이름이면 소속 역할 코드 ("관리 역할" → PM, PO, PL, PMO, TL). 사전에 있는 말("자문")은 묶음으로 안 본다."""
+    name = GROUP_SUFFIX.sub("", lookup_key(text))
+    return [] if resolve("role", name)[0] else indexes("role")["groups"].get(name, [])
+
+
 def resolve(kind, text):
     """(코드, 방법). 못 찾으면 (None, None), 사전이 정할 수 없다고 한 표기는 (None, "no_answer")."""
     found, key = indexes(kind), lookup_key(text)
@@ -197,6 +208,8 @@ def term_value(kind, text):
     code, method = resolve(kind, text)
     if code:
         return {"text": text, "codes": [code], "status": "confirmed", "method": method}
+    if kind == "role" and (codes := role_group(text)):
+        return {"text": text, "codes": codes, "status": "confirmed", "method": "group"}
     return {"text": text, "codes": [], "status": "not_found" if method == "no_answer" else "pending"}
 
 
