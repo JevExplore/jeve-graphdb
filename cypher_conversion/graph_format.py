@@ -17,6 +17,7 @@ from datetime import date
 from cypher_conversion.run import run_cypher
 
 KIND_OF = {"V": "person", "P": "project", "B": "program", "C": "client", "D": "domain", "S": "skill"}
+UNDIRECTED = {"WORKED_WITH"}
 TOP_SKILLS = 5
 
 CLIENT = "COLLECT { MATCH (n)-[:FOR_CLIENT]->(c:Client) RETURN {id: c.id, name: coalesce(c.official_name, c.name)} ORDER BY c.id LIMIT 1 }"
@@ -42,6 +43,11 @@ RETURN n.id AS id, coalesce(n.official_name, n.name) AS name, n.abbr AS abbr, {D
     "domain": "MATCH (n:Domain) WHERE n.id IN $ids RETURN n.id AS id, n.name AS name",
     "skill": "MATCH (n:Skill) WHERE n.id IN $ids RETURN n.id AS id, n.name AS name, n.category AS category",
 }
+
+# 선 속성의 코드 → 이름. 라벨마다 따로 찾아야 id 인덱스를 탄다
+NAMES = "\nUNION ALL\n".join(f"MATCH (n:{label}) WHERE n.id IN $ids RETURN n.id AS id, n.name AS name"
+                             for label in ("Role", "Skill", "Domain", "Project"))
+
 
 def ym(value):
     """Neo4j·파이썬 날짜나 'YYYY-MM-DD' → 'YYYY-MM'. 없으면 None."""
@@ -117,3 +123,111 @@ def nodes(ids, today=None, run=run_cypher):
         for row in run(NODE_QUERIES[kind], {"ids": codes}):
             found[row["id"]] = {"id": row["id"], "kind": kind, "name": row["name"], "attrs": NODE_ATTRS[kind](row, today)}
     return [found[code] for code in ids if code in found]
+
+
+def raw(rel):
+    """neo4j Relationship 또는 {"type", "source", "target", "props"} → 뒤의 dict 모양."""
+    if isinstance(rel, dict):
+        return {"props": {}, **rel}
+    return {"type": rel.type, "source": rel.start_node["id"], "target": rel.end_node["id"], "props": dict(rel)}
+
+
+def unique(values):
+    return list(dict.fromkeys(values))
+
+
+def periods(props):
+    """나눠 참여한 구간. 구간 배열이 없으면 시작, 종료로 한 구간. 날짜가 아예 없으면 []."""
+    starts, ends = props.get("seg_starts"), props.get("seg_ends")
+    if starts is not None and ends is not None:
+        return [{"start": ym(s), "end": ym(e)} for s, e in zip(starts, ends)]
+    if props.get("start") is None and props.get("end") is None:
+        return []
+    return [{"start": ym(props.get("start")), "end": ym(props.get("end"))}]
+
+
+def ref(code, names):
+    return {"id": code, "name": names.get(code)}
+
+
+def total(rows, key):
+    values = [r[key] for r in rows if r.get(key) is not None]
+    return sum(values) if values else None
+
+
+def worked(rows, names):
+    """참여, 입사 전 이력에 같이 있는 칸. 여러 줄이면 역할, 기술, 구간을 모으고 일수를 더한다."""
+    return {"roles": [ref(c, names) for c in unique(c for r in rows for c in r.get("role_ids") or [])],
+            "techs": [ref(c, names) for c in unique(c for r in rows for c in r.get("tech_ids") or [])],
+            "periods": sorted((p for r in rows for p in periods(r)), key=lambda p: (p["start"] or "", p["end"] or "")),
+            "days": total(rows, "days")}
+
+
+def participated_attrs(rows, names):
+    base = worked(rows, names)
+    starts = [ym(r["start"]) for r in rows if r.get("start") is not None]
+    ends = [ym(r["end"]) for r in rows if r.get("end") is not None]
+    return {"roles": base["roles"], "techs": base["techs"], "start": min(starts, default=None), "end": max(ends, default=None),
+            "periods": base["periods"], "days": base["days"], "duration_months": total(rows, "duration_months"),
+            "planned": any(r.get("period_end_type") == "planned" for r in rows)}
+
+
+def pre_hire_attrs(rows, names):
+    """도메인은 줄마다 다를 수 있어서 가장 최근 줄 것을 쓴다."""
+    latest = max(rows, key=lambda r: ym(r.get("end")) or "")
+    code = latest.get("domain_id")
+    return {**worked(rows, names), "domain": ref(code, names) if code else None}
+
+
+def has_skill_attrs(rows, names):
+    r = rows[0]
+    return {"proficiency": r.get("proficiency"), "project_count": r.get("project_count"), "declared": r.get("declared")}
+
+
+def worked_with_attrs(rows, names):
+    r = rows[0]
+    return {"shared_project_count": r.get("shared_project_count"),
+            "shared_projects": [ref(c, names) for c in r.get("project_ids") or []],
+            "overlap_days": r.get("overlap_days")}
+
+
+EDGE_ATTRS = {
+    "PARTICIPATED_IN": participated_attrs,
+    "PRE_HIRE_SERVED": pre_hire_attrs,
+    "HAS_SKILL": has_skill_attrs,
+    "WORKED_WITH": worked_with_attrs,
+    "IN_PROGRAM": lambda rows, names: {"phase": rows[0].get("order")},
+}
+
+
+def referenced(rows):
+    """선 속성에 든 역할, 기술, 도메인, 프로젝트 코드."""
+    codes = set()
+    for r in rows:
+        codes.update(r.get("role_ids") or [], r.get("tech_ids") or [], r.get("project_ids") or [])
+        if r.get("domain_id"):
+            codes.add(r["domain_id"])
+    return codes
+
+
+def edges(rels, run=run_cypher):
+    """선 목록 → 선 목록 (처음 나온 순서). 같은 두 노드 사이 같은 종류 선은 하나로 합친다. 모르는 종류는 attrs {}."""
+    groups = {}
+    for rel in map(raw, rels):
+        source, target = rel["source"], rel["target"]
+        if rel["type"] in UNDIRECTED and target < source:
+            source, target = target, source
+        groups.setdefault((source, rel["type"], target), []).append(rel["props"])
+    codes = referenced(p for rows in groups.values() for p in rows)
+    names = {r["id"]: r["name"] for r in run(NAMES, {"ids": sorted(codes)})} if codes else {}
+    return [{"id": f"{source}-{kind}-{target}", "type": kind, "source": source, "target": target,
+             "attrs": EDGE_ATTRS[kind](rows, names) if kind in EDGE_ATTRS else {}}
+            for (source, kind, target), rows in groups.items()]
+
+
+def subgraph(rels, ids=(), today=None, run=run_cypher):
+    """선과 노드 코드 → {"nodes", "edges"}. 노드는 ids와 선 양 끝 노드. 양 끝이 다 남은 선만 둔다."""
+    formatted = edges(rels, run)
+    found = nodes([*ids, *(c for e in formatted for c in (e["source"], e["target"]))], today, run)
+    kept = {n["id"] for n in found}
+    return {"nodes": found, "edges": [e for e in formatted if e["source"] in kept and e["target"] in kept]}

@@ -3,14 +3,27 @@ from datetime import date
 
 import pytest
 
-from cypher_conversion.graph_format import career_years, nodes, ym
+from cypher_conversion import graph_format
+from cypher_conversion.graph_format import career_years, edges, nodes, subgraph, ym
 
-def fake_run(rows_by_label=None):
-    """노드 쿼리에 라벨로 답한다."""
+NAMES = {"R0001": "PM", "R0003": "PL", "S0001": "Java", "S0002": "Spring", "D0001": "통신", "D0002": "제조",
+         "P0001": "프로젝트1", "P0002": "프로젝트2"}
+
+
+def fake_run(rows_by_label=None, calls=None):
+    """노드 쿼리는 라벨로, 이름 쿼리는 NAMES로 답한다."""
     def run(cypher, params):
+        if calls is not None:
+            calls.append(cypher)
+        if cypher == graph_format.NAMES:
+            return [{"id": c, "name": NAMES[c]} for c in params["ids"] if c in NAMES]
         label = cypher.split("MATCH (n:", 1)[1].split(")", 1)[0]
         return [r for r in (rows_by_label or {}).get(label, []) if r["id"] in params["ids"]]
     return run
+
+
+def rel(kind, source, target, **props):
+    return {"type": kind, "source": source, "target": target, "props": props}
 
 
 @pytest.mark.parametrize("value, got", [(None, None), (date(2021, 2, 3), "2021-02"), ("2021-02-03", "2021-02")])
@@ -53,6 +66,74 @@ def test_person_and_project_attrs():
     assert got[2]["attrs"]["program"] is None and got[2]["attrs"]["phase"] is None
 
 
+def test_participation_with_segments():
+    got = edges([rel("PARTICIPATED_IN", "V0001", "P0001", role_ids=["R0001"], tech_ids=["S0001"],
+                     start=date(2021, 2, 1), end=date(2022, 3, 31), days=424, period_end_type="recorded",
+                     seg_starts=[date(2021, 2, 1), date(2022, 1, 1)], seg_ends=[date(2021, 12, 31), date(2022, 3, 31)])],
+                fake_run())
+    assert got == [{"id": "V0001-PARTICIPATED_IN-P0001", "type": "PARTICIPATED_IN", "source": "V0001", "target": "P0001",
+                    "attrs": {"roles": [{"id": "R0001", "name": "PM"}], "techs": [{"id": "S0001", "name": "Java"}],
+                              "start": "2021-02", "end": "2022-03",
+                              "periods": [{"start": "2021-02", "end": "2021-12"}, {"start": "2022-01", "end": "2022-03"}],
+                              "days": 424, "duration_months": None, "planned": False}}]
+
+
+@pytest.mark.parametrize("props, periods", [
+    ({"duration_months": 6}, []),
+    ({"start": date(2026, 1, 1), "end": date(2027, 6, 30)}, [{"start": "2026-01", "end": "2027-06"}]),
+])
+def test_participation_without_segments(props, periods):
+    """날짜 없는 이력은 구간 []. 구간 배열 없이 시작, 종료만 있으면 한 구간."""
+    attrs = edges([rel("PARTICIPATED_IN", "V0001", "P0001", role_ids=[], tech_ids=[], period_end_type="planned", **props)],
+                  fake_run())[0]["attrs"]
+    assert attrs["periods"] == periods and attrs["planned"] is True
+    assert attrs["duration_months"] == props.get("duration_months")
+
+
+def test_pre_hire_rows_merge_into_one_edge():
+    """사람-고객사 한 쌍의 여러 줄을 선 하나로. 역할, 기술은 모으고 구간은 시간순, 일수는 더하고 도메인은 최근 줄 것."""
+    later = rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=["R0001", "R0003"], tech_ids=["S0002"], domain_id="D0002",
+                days=100, start=date(2019, 1, 1), end=date(2019, 4, 10), seg_starts=[date(2019, 1, 1)], seg_ends=[date(2019, 4, 10)])
+    earlier = rel("PRE_HIRE_SERVED", "V0001", "C0001", role_ids=["R0001"], tech_ids=["S0001"], domain_id="D0001",
+                  days=200, start=date(2016, 1, 1), end=date(2016, 7, 19), seg_starts=[date(2016, 1, 1)], seg_ends=[date(2016, 7, 19)])
+    got = edges([later, earlier], fake_run())
+    assert len(got) == 1 and got[0]["id"] == "V0001-PRE_HIRE_SERVED-C0001"
+    assert got[0]["attrs"] == {"roles": [{"id": "R0001", "name": "PM"}, {"id": "R0003", "name": "PL"}],
+                               "techs": [{"id": "S0002", "name": "Spring"}, {"id": "S0001", "name": "Java"}],
+                               "periods": [{"start": "2016-01", "end": "2016-07"}, {"start": "2019-01", "end": "2019-04"}],
+                               "days": 300, "domain": {"id": "D0002", "name": "제조"}}
+
+
+def test_worked_with_puts_smaller_code_first():
+    """한 방향으로만 저장돼 있어서, 어느 쪽에서 찾아도 같은 선 하나가 된다."""
+    props = {"shared_project_count": 2, "project_ids": ["P0002", "P0001"], "overlap_days": 30}
+    got = edges([rel("WORKED_WITH", "V0145", "V0048", **props), rel("WORKED_WITH", "V0048", "V0145", **props)], fake_run())
+    assert got == [{"id": "V0048-WORKED_WITH-V0145", "type": "WORKED_WITH", "source": "V0048", "target": "V0145",
+                    "attrs": {"shared_project_count": 2, "overlap_days": 30,
+                              "shared_projects": [{"id": "P0002", "name": "프로젝트2"}, {"id": "P0001", "name": "프로젝트1"}]}}]
+
+
+def test_simple_edges_and_unknown_names():
+    """이름을 못 찾은 코드는 name None. 속성 없는 선은 attrs {}. 코드가 없으면 이름 쿼리를 안 돌린다."""
+    calls = []
+    got = edges([rel("HAS_SKILL", "V0001", "S0001", proficiency="상", proficiency_rank=3, project_count=4, declared=True),
+                 rel("IN_PROGRAM", "P0001", "B0001", order=2), rel("FOR_CLIENT", "P0001", "C0001"),
+                 rel("SOMETHING_NEW", "P0001", "X0001", foo=1)], fake_run(calls=calls))
+    assert [e["attrs"] for e in got] == [{"proficiency": "상", "project_count": 4, "declared": True}, {"phase": 2}, {}, {}]
+    assert calls == []
+    got = edges([rel("PARTICIPATED_IN", "V0001", "P0001", role_ids=["R0999"], tech_ids=[])], fake_run())
+    assert got[0]["attrs"]["roles"] == [{"id": "R0999", "name": None}]
+
+
+def test_subgraph_keeps_edges_with_both_ends():
+    run = fake_run({"Domain": [{"id": "D0001", "name": "통신"}],
+                    "Client": [{"id": "C0001", "name": "SK텔레콤", "abbr": "SKT", "domain": [{"id": "D0001", "name": "통신"}]}]})
+    got = subgraph([rel("IN_DOMAIN", "C0001", "D0001"), rel("IN_DOMAIN", "C0404", "D0001")], run=run)
+    assert [n["id"] for n in got["nodes"]] == ["C0001", "D0001"]
+    assert [e["id"] for e in got["edges"]] == ["C0001-IN_DOMAIN-D0001"]
+    assert got["nodes"][0]["attrs"] == {"display_name": "SK텔레콤", "abbr": "SKT", "domain": {"id": "D0001", "name": "통신"}}
+
+
 # ---------------------------------------------------------------- Neo4j에서 실행
 
 ATTR_KEYS = {
@@ -83,3 +164,14 @@ def test_node_queries_run_on_graph(run_cypher):
     assert {n["kind"] for n in got} == set(ATTR_KEYS)
     for n in got:
         assert set(n["attrs"]) == ATTR_KEYS[n["kind"]] and n["name"]
+
+
+def test_pre_hire_edges_on_graph(run_cypher):
+    """입사 전 이력은 사람-고객사 쌍 수만큼 선이 나온다."""
+    rels = run_cypher("MATCH (p:Person)-[r:PRE_HIRE_SERVED]->(c:Client) "
+                      "RETURN {type: type(r), source: p.id, target: c.id, props: properties(r)} AS e", {})
+    pairs = {(r["e"]["source"], r["e"]["target"]) for r in rels}
+    got = edges([r["e"] for r in rels])
+    assert len(got) == len(pairs)
+    assert all(e["attrs"]["days"] == sum(r["e"]["props"]["days"] for r in rels
+                                         if (r["e"]["source"], r["e"]["target"]) == (e["source"], e["target"])) for e in got)
