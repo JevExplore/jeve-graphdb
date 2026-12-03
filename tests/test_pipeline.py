@@ -466,3 +466,22 @@ def test_continue_dropped_name_is_not_missing(model):
     assert len(calls) == 2
     assert pipeline.ask("그중에 KT도", previous_id=first["session"])["status"] == "end"  # KT는 앞 질문에 없던 이름
 
+
+def test_continue_dropped_alias_is_not_missing(model):
+    """앞 질문의 SKT를 SK텔레콤으로 바꿔 불러도 같은 고객사라 일부러 뺀 이름이다."""
+    calls, outputs = model
+    kt = {"type": "participation", "client": {"match": "any", "texts": ["KT"]}}
+    outputs += [output(SKT), output(kt, mode="continue")]
+    first = pipeline.ask("SKT 프로젝트 한 사람")
+    assert pipeline.ask("SK텔레콤 말고 KT로 바꿔서", previous_id=first["session"])["status"] == "ready"
+    assert len(calls) == 2
+
+
+def test_two_names_in_one_value_checked_by_code(model):
+    """값 하나에 기술 둘이 섞여 오면("Java와 Python") 표현으로 넘기지 않고 다시 나눈다."""
+    calls, outputs = model
+    mixed = {"type": "participation", "tech": {"match": "all", "texts": ["Java와 Python"]}}
+    both = {"type": "participation", "tech": {"match": "all", "texts": ["Java", "Python"]}}
+    outputs += [output(mixed), output(both)]
+    assert pipeline.ask("Java와 Python을 같이 쓴 사람")["status"] == "ready"
+    assert calls[1][2] == ["Java", "Python"]
