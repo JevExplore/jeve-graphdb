@@ -1,0 +1,70 @@
+"""/search/questions 응답 모양 (#82). /docs에 보여 주기만 하고 응답을 거르지 않는다. 실제 응답과 같은지는 test_agent.py에서 본다."""
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class Named(BaseModel):
+    code: str
+    name: str
+
+
+class Period(BaseModel):
+    start: str = Field(alias="from")
+    end: str = Field(alias="to")
+
+
+class Context(BaseModel):
+    program: Named | None
+    client: Named | None
+    criteria: Literal["collab", "program"] | None
+    period: Period | None
+
+
+class Person(BaseModel):
+    person_id: str
+    name: str
+    years: int | None
+    roles: list[str]
+    phases: list[str]
+    skills: list[str]
+    project_count: int
+    colleague_count: int
+
+
+class Evidence(BaseModel):
+    nodes: list[dict]
+    edges: list[dict]
+    paths: dict[str, list[str]]
+
+
+class Ready(BaseModel):
+    status: Literal["ready"]
+    session_id: str
+    notes: list[str]
+    shape: dict
+    columns: list[str] = Field([], description="Text2Cypher로 찾은 답에만 있다")
+    rows: list[dict]
+    total: int | None
+    context: Context
+    people: list[Person]
+    evidence: Evidence
+    cypher: str
+    cypher_params: dict
+
+
+class Span(BaseModel):
+    start: int
+    end: int
+
+
+class NotFound(BaseModel):
+    field: str
+    text: str
+    spans: list[Span]
+
+
+class End(BaseModel):
+    status: Literal["end"]
+    guide: str
+    not_found: list[NotFound]
