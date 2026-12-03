@@ -57,7 +57,7 @@ class Ready(BaseModel):
     status: Literal["ready"]
     session_id: str
     notes: list[str]
-    shape: dict
+    shape: dict = Field(description="type은 find, count, group_count, top_n, aggregate. Text2Cypher로 찾은 답은 table(kind 있음), value")
     columns: list[str] = Field(default_factory=list, description="Text2Cypher로 찾은 답에만 있다")
     rows: list[dict]
     total: int | None
