@@ -1,7 +1,9 @@
 """RDS 행 → 그래프 규칙 (graph_load). DB 없이 돈다."""
 from datetime import date
 
-from graph_load import rules
+import pytest
+
+from graph_load import load, rules
 from graph_load.compare import diff, to_file
 
 
@@ -98,6 +100,46 @@ def test_to_file_turns_dates_into_text():
     got = to_file({"nodes": [rules.person({"person_id": "V0001", "person_name": "가", "start_year": "20000403",
                                            "ax_start_year": "2010-01-04"})], "edges": []})
     assert got["nodes"][0]["props"] == {"id": "V0001", "name": "가", "start_year": "2000-04-03", "ax_start_year": "2010-01-04"}
+
+
+class FakeTx:
+    def __init__(self, crossing=0):
+        self.crossing, self.cyphers = crossing, []
+
+    def run(self, cypher, **params):
+        self.cyphers.append(cypher)
+        return self
+
+    def single(self):
+        return {"n": self.crossing}
+
+    def consume(self):
+        pass
+
+
+class FakeSession(FakeTx):
+    def __init__(self, tx):
+        super().__init__()
+        self.tx = tx
+
+    def execute_write(self, work, *args):
+        return work(self.tx, *args)
+
+
+def test_write_replaces_in_one_transaction():
+    tx = FakeTx()
+    session = FakeSession(tx)
+    graph = {"nodes": [rules.domain({"domain_id": "D0001", "name": "통신"})], "edges": []}
+    load.write(session, graph, {"base_date": "2026-12-01"})
+    assert session.cyphers == load.SCHEMA  # 세션에서 바로 도는 건 제약, 색인뿐
+    assert "DETACH DELETE" in tx.cyphers[1] and "CREATE (m:Meta" in tx.cyphers[-1]
+
+
+def test_write_stops_when_other_graph_is_attached():
+    tx = FakeTx(crossing=3)
+    with pytest.raises(load.Crossing):
+        load.write(FakeSession(tx), {"nodes": [], "edges": []}, {"base_date": "2026-12-01"})
+    assert not any("DETACH DELETE" in c for c in tx.cyphers)
 
 
 def empty_tables():
