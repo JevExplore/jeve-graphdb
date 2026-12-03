@@ -17,6 +17,7 @@ SPACES = r"\s*"
 LETTER = re.compile(r"[A-Za-z]")
 # 이름에 붙어 오는 말. 원래 글자로 못 찾을 때만 뗀다 ("KEPLA 사업 2차"처럼 가운데 있어도)
 SUFFIXES = {"person": re.compile(r"\s*[님씨]$"), **dict.fromkeys(WORKS, re.compile(r"\s*(사업|프로젝트)(?=\s|$)"))}
+GIVEN_MIN = 2
 # 찾아볼 목록 순서. 분해의 project 칸은 프로젝트 → 사업, 전 단계 참여 블록은 사업부터 (#70)
 LOOKUP = {"person": ["person"], "client": ["client", "project", "program"],
           "project": ["project", "program", "client"], "program": ["program", "project", "client"]}
@@ -81,7 +82,7 @@ def program_aliases(programs, projects):
 
 @cache
 def name_index():
-    """이름 칸 종류 → {조회 키: {코드: 방법}}. 먼저 넣은 방법이 남는다. given은 성을 뺀 사람 이름이다."""
+    """이름 칸 종류 → {조회 키: {코드: 방법}}. 먼저 넣은 방법이 남는다."""
     index = defaultdict(lambda: defaultdict(dict))
 
     def add(kind, code, names, method, key=lookup_key):
@@ -90,7 +91,6 @@ def name_index():
 
     for person in people():
         add("person", person["person_id"], [person["person_name"]], "name")
-        add("given", person["person_id"], [person["person_name"][1:]], "given_name")
     for client in read("n_master/client.json"):
         for field in ("name", "display_name", "abbr"):
             add("client", client["id"], [client.get(field)], field, client_key)
@@ -107,11 +107,14 @@ def name_index():
 
 
 def find_name(kind, text):
-    """이름 칸 표현 → {코드: 방법}. 사람은 전체 이름이 없으면 성을 뺀 이름으로 찾는다."""
+    """이름 칸 표현 → {코드: 방법}. 사람은 전체 이름이 없으면 그 글자(2글자 이상)로 끝나는 이름을 모두 찾는다
+    ("민수" → 김민수, 남궁민수). 성이 몇 글자인지 몰라도 된다."""
     index = name_index()
     if kind == "person":
         key = lookup_key(text)
-        return index["person"].get(key) or index["given"].get(key, {})
+        if (found := index["person"].get(key)) or len(key) < GIVEN_MIN:
+            return found or {}
+        return {code: "given_name" for name, codes in index["person"].items() if name.endswith(key) for code in codes}
     return index[kind].get(client_key(text) if kind == "client" else lookup_key(text), {})
 
 

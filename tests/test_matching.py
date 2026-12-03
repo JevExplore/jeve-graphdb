@@ -52,7 +52,8 @@ def test_name_value(kind, text, expected):
     assert value["status"] == ("confirmed" if expected[1] else "not_found")
 
 
-FAKE_NAMES = {"project": {"차세대시스템구축사업": {"P9001": "name"}, "차세대시스템구축": {"P9002": "name"}},
+FAKE_NAMES = {"person": {"남궁민수": {"V9001": "name"}, "김민수": {"V9002": "name"}},
+              "project": {"차세대시스템구축사업": {"P9001": "name"}, "차세대시스템구축": {"P9002": "name"}},
               "program": {}, "client": {}}
 
 
@@ -60,9 +61,12 @@ FAKE_NAMES = {"project": {"차세대시스템구축사업": {"P9001": "name"}, "
     ("project", "차세대 시스템 구축 사업", ("차세대 시스템 구축 사업", ["P9001"])),
     ("project", "차세대 시스템 구축 프로젝트", ("차세대 시스템 구축", ["P9002"])),
     ("project", "차세대 시스템 구축 사업 2차", ("차세대 시스템 구축 2차", [])),
+    ("person", "남궁민수님", ("남궁민수", ["V9001"])),
+    ("person", "민수", ("민수", ["V9001", "V9002"])),
+    ("person", "수", ("수", [])),
 ])
 def test_name_value_tries_said_text_first(monkeypatch, kind, text, expected):
-    """붙어 온 말은 원래 글자로 못 찾을 때만 뗀다."""
+    """붙어 온 말은 원래 글자로 못 찾을 때만 뗀다. 사람은 끝 글자로 찾아 성 길이와 상관없다."""
     monkeypatch.setattr(matching, "name_index", lambda: FAKE_NAMES)
     _, value = name_value(kind, text)
     assert (value["text"], value["codes"]) == expected
