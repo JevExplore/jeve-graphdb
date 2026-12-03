@@ -124,6 +124,7 @@ def graph(query, ids, today=None):
     today는 기준일 (Meta.base_date). 기간 조건과 경력 연수에 같이 쓴다."""
     if query["answer_shape"]["type"] in NUMBER_SHAPES:
         return empty()
+    today = today or date.today()  # 기간 조건과 경력 연수가 같은 날을 보게 한 번만 정한다
     ids = list(ids)[:SHOW_ROWS]
     cyphers, params = evidence_queries(query, ids, today)
     rels, paths = [], {person: [] for person in ids}
