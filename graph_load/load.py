@@ -5,7 +5,9 @@
 
 - 대상은 --uri로만 받는다. .env의 NEO4J_URI(평소 검색용 공용 그래프)로 실수로 적재하지 않게
 - 계정은 .env의 NEO4J_USER, NEO4J_PASSWORD
-- 지우는 것은 LABELS + Meta뿐. 팀 실험 그래프(JevLab 등)는 남기고, 그 그래프와 이어진 선이 있으면 멈춘다
+- 지우는 것은 라벨이 LABELS나 Meta 하나뿐인 노드와 그 사이 RELS 선. 팀 실험 그래프(JevLab 등)는 남기고,
+  그 그래프와 이어진 선이 있으면 멈춘다
+- 양 끝 노드가 없는 선이 있으면 적재하지 않는다 (표를 받는 사이 RDS가 바뀌었을 수 있음)
 - 지우기부터 Meta까지 한 트랜잭션이라 중간에 실패해도 원래 그래프가 남는다
 - 공용 그래프에 다시 적재할 때는 팀에 먼저 알린다
 """
@@ -18,7 +20,7 @@ from collections import Counter, defaultdict
 from datetime import date
 
 from graph_load import rules
-from graph_load.compare import to_file
+from graph_load.compare import save, to_file
 from graph_load.rds import TABLES, read_csv_dir
 
 BATCH = 1000
@@ -57,8 +59,17 @@ class Crossing(RuntimeError):
     """이 그래프 노드와 다른 그래프 노드(팀 실험 그래프 등)를 잇는 선이 있어 지우면 같이 사라진다."""
 
 
+class Broken(ValueError):
+    """양 끝 노드가 없는 선이 있다."""
+
+
+MINE = "size(labels({0})) = 1 AND labels({0})[0] IN $managed"  # 라벨이 이 그래프 것 하나뿐인 노드
+
+
 def write(session, graph, info):
     """제약, 색인을 먼저 만들고, 지우기부터 Meta까지는 한 트랜잭션. 중간에 실패하면 원래 그래프가 그대로 남는다."""
+    if broken := rules.missing_ends(graph):
+        raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
     for stmt in SCHEMA:
         session.run(stmt).consume()
     session.execute_write(replace, graph, info)
@@ -66,11 +77,14 @@ def write(session, graph, info):
 
 def replace(tx, graph, info):
     managed = [*rules.LABELS, "Meta"]
-    crossing = tx.run("""MATCH (n)--(o) WHERE any(l IN labels(n) WHERE l IN $managed)
-        AND none(l IN labels(o) WHERE l IN $managed) RETURN count(*) AS n""", managed=managed).single()["n"]
+    crossing = tx.run(f"MATCH (n)--(o) WHERE {MINE.format('n')} AND NOT ({MINE.format('o')}) RETURN count(*) AS n",
+                      managed=managed).single()["n"]
     if crossing:
         raise Crossing(f"다른 그래프와 이어진 선 {crossing}개. 지우면 같이 사라져서 멈춤")
-    tx.run("MATCH (n) WHERE any(l IN labels(n) WHERE l IN $managed) DETACH DELETE n", managed=managed).consume()
+    # 우리 선만 지우고 노드는 DETACH 없이 지운다. 그 사이 다른 선이 생겼으면 노드 삭제가 실패해 전부 롤백된다
+    tx.run(f"MATCH (a)-[r]->(b) WHERE {MINE.format('a')} AND {MINE.format('b')} AND type(r) IN $rels DELETE r",
+           managed=managed, rels=list(rules.RELS)).consume()
+    tx.run(f"MATCH (n) WHERE {MINE.format('n')} DELETE n", managed=managed).consume()
 
     by_label = defaultdict(list)
     for n in graph["nodes"]:
@@ -81,9 +95,8 @@ def replace(tx, graph, info):
     label_of = {n["props"]["id"]: n["label"] for n in graph["nodes"]}
     by_type = defaultdict(list)  # 양 끝 라벨을 적어야 id 색인으로 찾는다
     for e in graph["edges"]:
-        if e["source"] in label_of and e["target"] in label_of:
-            key = (e["type"], label_of[e["source"]], label_of[e["target"]])
-            by_type[key].append({"source": e["source"], "target": e["target"], "props": e["props"]})
+        key = (e["type"], label_of[e["source"]], label_of[e["target"]])
+        by_type[key].append({"source": e["source"], "target": e["target"], "props": e["props"]})
     for (type_, a, b), rows in by_type.items():
         run_batches(tx, f"""UNWIND $rows AS r
             MATCH (a:{a} {{id: r.source}}), (b:{b} {{id: r.target}})
@@ -119,7 +132,7 @@ def main():
     if broken := rules.missing_ends(graph):
         print(f"! 양 끝 노드가 없는 선 {len(broken)}개, 예: {broken[:3]}")
     if args.out:
-        json.dump(to_file(graph), open(args.out, "w", encoding="utf-8"), ensure_ascii=False)
+        save(args.out, to_file(graph))
         print(f"저장: {args.out}")
     if args.dry_run:
         return

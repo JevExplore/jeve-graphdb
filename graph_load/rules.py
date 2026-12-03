@@ -14,6 +14,7 @@ from itertools import combinations
 
 PROFICIENCY_RANK = {"상": 3, "중": 2, "하": 1}
 LABELS = ("Domain", "Client", "Role", "Skill", "Program", "Project", "Person")  # 적재 순서 (Meta 제외)
+RELS = ("FOR_CLIENT", "IN_DOMAIN", "IN_PROGRAM", "PARTICIPATED_IN", "PRE_HIRE_SERVED", "HAS_SKILL", "WORKED_WITH")
 
 
 # ---------------------------------------------------------------- 값 바꾸기
