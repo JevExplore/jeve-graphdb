@@ -240,11 +240,16 @@ def test_pre_hire_edges_on_graph(run_cypher):
     """입사 전 이력은 사람-고객사 쌍 수만큼 선이 나온다."""
     rels = run_cypher("MATCH (p:Person)-[r:PRE_HIRE_SERVED]->(c:Client) "
                       "RETURN {type: type(r), source: p.id, target: c.id, props: properties(r), element_id: elementId(r)} AS e", {})
-    pairs = {(r["e"]["source"], r["e"]["target"]) for r in rels}
+    days = {}
+    for r in rels:  # 일수가 빈 줄은 빼고 더한다. 쌍의 모든 줄이 비면 None
+        found = days.setdefault((r["e"]["source"], r["e"]["target"]), [])
+        if r["e"]["props"].get("days") is not None:
+            found.append(r["e"]["props"]["days"])
     got = edges([r["e"] for r in rels])
-    assert len(got) == len(pairs)
-    assert all(e["attrs"]["days"] == sum(r["e"]["props"]["days"] for r in rels
-                                         if (r["e"]["source"], r["e"]["target"]) == (e["source"], e["target"])) for e in got)
+    assert len(got) == len(days)
+    for e in got:
+        found = days[e["source"], e["target"]]
+        assert e["attrs"]["days"] == (sum(found) if found else None)
 
 
 def test_project_count_includes_pre_hire_on_graph(run_cypher):
