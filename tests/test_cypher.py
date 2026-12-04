@@ -374,6 +374,8 @@ BAD_QUERIES = {
     "비교 쪽에 type": query(compare("days", dict(type="participation", role=any_of(v(PM))), dict(role=any_of(v(PL))))),
     "비교 쪽 확정 안 된 값": query(compare("days", dict(role=any_of({**v(PM), "status": "candidates"})),
                                         dict(role=any_of(v(PL))))),
+    "비교 쪽 기간 날짜 없음": query(compare("days", dict(role=any_of(v(PM)), period={"kind": "range"}),
+                                         dict(role=any_of(v(PL))))),
     "비교 쪽 기간 거꾸로": query(compare("days", dict(role=any_of(v(PM)), period={"kind": "range", "from": "2023-01-01",
                                                                                    "to": "2020-12-31"}),
                                       dict(role=any_of(v(PL))))),

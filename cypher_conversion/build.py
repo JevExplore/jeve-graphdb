@@ -437,6 +437,9 @@ def check_side(name, side):
         check_block({"type": "participation", **side})
     except ValueError as e:
         raise ValueError(f"compare {name}: {e}") from None
+    period = side.get("period") or {}
+    if period.get("kind") == "range" and period.get("from") is None and period.get("to") is None:
+        raise ValueError(f"compare {name}의 range 기간에 from이나 to가 있어야 한다 (없으면 이력 전체를 잰다): {period!r}")
 
 
 # 아래가 위보다 크면 조용히 0명이 나와 "해당자 없음"과 구분되지 않는다
