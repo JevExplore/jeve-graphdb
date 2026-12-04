@@ -71,7 +71,8 @@ def ranked(text, client=None):
     받는 수는 사업 전체 + 사업 소속 전체 + 사업 밖 TOP_K개 + 여유. 사업과 소속이 전부 위에 와도 사업 밖 단일 보기 TOP_K개가 남는다.
     목록에 없는 ID가 많이 섞여 단일 보기가 모자라면 색인이 바닥날 때까지 두 배씩 더 받는다.
     색인은 근사(양자화)라 순서가 조금 흔들려서, 받은 후보는 정확한 코사인으로 다시 줄 세운다 (예전 파일 캐시와 같은 순서).
-    색인이 없거나 비면 None. 그 표현만 못 찾음으로 끝내고 검색 전체를 실패로 만들지 않는다. 시간 초과는 오류로 올린다."""
+    색인을 못 읽거나(없음 등), 비었거나, 받은 후보가 모두 마스터에 없으면 오류로 올린다 (시간 초과도 같다). 에이전트가 502 UPSTREAM_FAILED로 알린다.
+    못 찾음으로 두면 질문 전체가 "찾지 못해 검색할 수 없어요"로 끝나서 이름이 틀린 것과 구분이 안 된다 (다른 조건이 다 확정돼도 같다)."""
     from cypher_conversion.run import run_cypher  # 맨 위에서 부르면 순환 import
     projects, programs, _, program_of = masters()
     query = embed([f"{client} {text}" if client else text])[0]
@@ -85,12 +86,12 @@ def ranked(text, client=None):
             if (error.code or "").startswith("Neo.ClientError.Transaction.TransactionTimedOut"):
                 raise  # 잠깐 느린 것. 못 찾음으로 안내하면 이름이 틀린 줄 아니까 다른 조회처럼 오류로 올린다
             log.error("프로젝트 벡터 색인을 읽지 못함 (%s): graph_load.embed로 채웠는지 확인", error.code)
-            return None
+            raise
         order = [r["id"] for r in rows if r["id"] in projects or r["id"] in programs]
         if len(rows) < k or sum(pid in projects and pid not in program_of for pid in order) >= TOP_K:
-            if not order:  # 색인이 비었다. 고객사 사업만 남은 보기로 고르지 않게 색인이 없을 때와 같이 둔다
-                log.error("프로젝트 벡터 색인이 비어 있음: graph_load.embed로 채웠는지 확인")
-                return None
+            if not order:  # 색인이 비었거나 받은 후보가 모두 마스터에 없다. 고객사 사업만 남은 보기로 고르지 않게 색인을 못 읽을 때와 같이 오류로 올린다
+                log.error("프로젝트 벡터 색인이 비어 있거나 마스터와 맞는 후보가 없음: graph_load.embed로 채웠는지 확인")
+                raise RuntimeError("프로젝트 벡터 색인이 비어 있거나 마스터와 맞는 후보가 없다")
             return order
         k *= 2
 
@@ -146,6 +147,16 @@ def block_clients(block):
     return [code for v in block.get("client", {}).get("values", []) for code in v["codes"]]
 
 
+def pick(state, order, client_ids, whole_only=False):
+    """J1: 후보 순서(order)로 만든 보기 중 하나를 Jev가 고른 코드, 해당 없음이면 None. whole_only면 사업만 보기로 준다."""
+    options = j1_options(order, client_ids)
+    if whole_only:
+        programs = masters()[1]
+        options = {label: desc for label, desc in options.items() if label in J1_END or label.split(" ", 1)[0] in programs}
+    answer = jev.ask(state, {"target": {"type": "choice", "instructions": J1_INSTRUCTIONS, "criteria": options}})
+    return jev.chosen(answer.get("target", {}), options, J1_THRESHOLD)
+
+
 def resolve(question, block):
     """참여 블록의 사업·프로젝트 값을 정한다. master에서 찾은 프로젝트는 그대로 둔다.
     사업 전체면 program, 일부나 단일 프로젝트면 project 칸에 넣고, 못 정하면 not_found로 남긴다.
@@ -153,7 +164,8 @@ def resolve(question, block):
     field, value = target(block)
     if not field:
         return
-    if value["status"] == "confirmed" and (field == "project" or len(value["codes"]) > 1):
+    whole_only = block["type"] == "program_all_stages"  # 사업 전 단계 참여: 조건이 사업 코드를 받아서 사업만 고르고 소속 프로젝트는 좁히지 않는다
+    if value["status"] == "confirmed" and (field == "project" or len(value["codes"]) > 1 or whole_only):
         return
     _, programs, clients, _ = masters()
     client_ids = block_clients(block)
@@ -166,16 +178,23 @@ def resolve(question, block):
     if value["status"] == "confirmed":
         code = value["codes"][0]
     else:
-        if (order := ranked(value["text"], client)) is None:
-            return  # 색인을 못 읽었다. 고객사 사업만 남은 보기로 잘못 고르지 않게 J1을 건너뛰고 못 찾음으로 둔다
-        options = j1_options(order, client_ids)
-        answer = jev.ask(state, {"target": {"type": "choice", "instructions": J1_INSTRUCTIONS, "criteria": options}})
-        code = jev.chosen(answer.get("target", {}), options, J1_THRESHOLD)
+        order = ranked(value["text"], client)  # 색인을 못 읽으면 오류로 올라간다 (못 찾음으로 두지 않는다)
+        code = pick(state, order, client_ids, whole_only)
+        if not code and client:
+            # 질의에는 해석된 고객사(모회사 등)의 이름을, 적재 텍스트에는 프로젝트의 실제 고객사 이름을 붙여서 둘이 다르면
+            # 정답이 보기 밖으로 밀릴 수 있다. 첫 시도가 해당 없음일 때만 한 번 고객사 없이 다시 뽑는다 (첫 시도가 맞는 질문은 그대로)
+            plain = ranked(value["text"], None)
+            if plain != order:
+                code = pick({k: v for k, v in state.items() if k != "client"}, plain, client_ids, whole_only)
     if not code:
         return
+    if whole_only and code not in programs:
+        return  # 전 단계 조건은 사업 코드가 필요하다. 프로젝트를 골랐으면 못 찾음으로 둔다
     del block[field]
     text = {k: value[k] for k in ("text", "conditions") if k in value}
-    if code.startswith("P"):
+    if whole_only:
+        block["program"] = {**text, "codes": [code], "status": "confirmed", "method": "jev"}
+    elif code.startswith("P"):
         block["project"] = {**text, "codes": [code], "status": "confirmed", "method": "jev"}
     elif (ids := members(state, programs[code])) is None:
         block["program"] = {**text, "codes": [code], "status": "confirmed", "method": value.get("method", "jev")}

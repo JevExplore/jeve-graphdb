@@ -178,8 +178,12 @@ def resolve_projects(question, result, known, used):
     질문에 그 표현이 두 번 이상 나오면 고객사가 다른 프로젝트일 수 있어("한빛 통합시스템", "새빛 통합시스템") 따로 정한다."""
     settled = defaultdict(list)
     for named, block in [*((False, b) for b in result["blocks"]), *((True, n) for n in result["names"])]:
-        field, value = projects.target(block) if block["type"] == "participation" else (None, None)
+        field, value = projects.target(block) if block["type"] in ("participation", "program_all_stages") else (None, None)
         if not field:
+            continue
+        if block["type"] == "program_all_stages":
+            # 사업 전 단계는 사업 코드로만 정한다. 앞 판정 재사용(known, settled)은 프로젝트로 좁힌 값일 수 있어서 쓰지 않는다
+            projects.resolve(question, block)
             continue
         same = (field, value["text"], value.get("conditions"))
         if named and len(settled[same]) == 1 and len(spans(question, value["text"])) == 1:
