@@ -224,7 +224,7 @@ def has_skill(block, params):
     return " AND ".join(value_list(block["tech"], skill, params))
 
 
-WORK_PLACES = ("project", "program", "client", "domain")  # 같이 일한 곳 (#144)
+WORK_PLACES = ("project", "program", "client", "domain", "tech")  # 같이 일한 곳 (#144). tech는 찾는 사람이 그 프로젝트에서 쓴 기술
 
 
 def shared_scope(block, params):
@@ -234,10 +234,12 @@ def shared_scope(block, params):
 
 
 def shared_count(scope):
-    """같이 한 프로젝트 수. 곳 조건이 있으면 그 곳의 프로젝트만 센다."""
+    """같이 한 프로젝트 수. 곳 조건이 있으면 그 곳의 프로젝트만 센다.
+    기술 조건은 찾는 사람의 참여 선(r)을 봐서 선부터 잇는다. 같은 프로젝트에 두 번 참여하면 선이 둘이라 프로젝트 코드로 센다."""
     if not scope:
         return "w.shared_project_count"
-    return f"COUNT {{ MATCH (pj:Project) WHERE pj.id IN w.project_ids AND {' AND '.join(scope)} }}"
+    return (f"size(COLLECT {{ MATCH (p)-[r:PARTICIPATED_IN]->(pj:Project) WHERE pj.id IN w.project_ids "
+            f"AND {' AND '.join(scope)} RETURN DISTINCT pj.id }})")
 
 
 def partner_conditions(block, params):
