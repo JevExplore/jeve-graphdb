@@ -117,16 +117,18 @@ def replace(tx, graph, info, embeddings=None):
 
 
 def loaded_version(session):
-    """지금 그래프의 (data_version, master_version, base_date). Meta가 없으면 None."""
+    """지금 그래프의 (data_version, master_version, base_date, embedding_model). Meta가 없으면 None."""
     row = session.run("MATCH (m:Meta {id: 'graph'}) RETURN m.data_version AS data, m.master_version AS master, "
-                      "toString(m.base_date) AS base LIMIT 1").single()
-    return None if row is None else (row["data"], row["master"], row["base"])
+                      "toString(m.base_date) AS base, m.embedding_model AS model LIMIT 1").single()
+    return None if row is None else (row["data"], row["master"], row["base"], row["model"])
 
 
 def needs_load(session, info, force=False):
     """적재해야 하면 True. data_version, master_version은 표 내용 해시이고 base_date는 해시에 안 들어가서 셋 다 비교한다.
+    임베딩 모델도 비교한다. 임베딩 도입 전에 적재한 그래프는 버전이 같아도 벡터가 없어서 한 번은 다시 적재해야 한다.
     Meta가 없거나 옛 적재(버전 없음)면 다르다고 보고 다시 적재한다. force면 늘 True."""
-    return force or loaded_version(session) != (info["data_version"], info["master_version"], info["base_date"])
+    return force or loaded_version(session) != (info["data_version"], info["master_version"], info["base_date"],
+                                                 embed.EMBED_MODEL)
 
 
 def run_batches(tx, cypher, rows):
@@ -166,6 +168,8 @@ def main():
         return
     if not args.uri or not args.yes:
         sys.exit("적재하려면 --uri와 --yes를 같이 준다 (대상 그래프의 이 라벨들을 지움)")
+    if not tables["person"]:  # 접속 정보가 빈 DB를 가리키면 모든 조회가 성공해서 빈 그래프로 공용 그래프를 지운다
+        sys.exit("identity.person이 비어 있어 적재를 중단합니다 (PGHOST, PGDATABASE나 CSV 폴더 확인)")
     if broken := rules.missing_ends(graph):  # write()도 막지만, 그 전에 임베딩(OpenAI 비용)부터 쓰지 않게 먼저 멈춘다
         raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
 

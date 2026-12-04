@@ -271,17 +271,28 @@ class MetaSession(FakeSession):
 INFO = {"data_version": "d1", "master_version": "m1", "base_date": "2026-12-01"}
 
 
+SAME = {"data": "d1", "master": "m1", "base": "2026-12-01", "model": load.embed.EMBED_MODEL}
+
+
 def test_needs_load_false_when_meta_is_same():
-    session = MetaSession(FakeTx(), {"data": "d1", "master": "m1", "base": "2026-12-01"})
-    assert load.needs_load(session, INFO) is False
+    assert load.needs_load(MetaSession(FakeTx(), SAME), INFO) is False
 
 
 def test_needs_load_when_any_version_differs_or_meta_missing_or_forced():
-    for meta in ({"data": "d2", "master": "m1", "base": "2026-12-01"},
-                 {"data": "d1", "master": "m2", "base": "2026-12-01"},
-                 {"data": "d1", "master": "m1", "base": "2026-12-02"},  # base_date는 해시에 없어서 따로 봐야 함
-                 {"data": None, "master": None, "base": "2026-12-01"},  # 버전 없는 옛 적재
+    for meta in ({**SAME, "data": "d2"},
+                 {**SAME, "master": "m2"},
+                 {**SAME, "base": "2026-12-02"},  # base_date는 해시에 없어서 따로 봐야 함
+                 {**SAME, "data": None, "master": None},  # 버전 없는 옛 적재
+                 {**SAME, "model": None},  # 임베딩 도입 전에 적재한 그래프 (버전은 같지만 벡터가 없음)
+                 {**SAME, "model": "other-model"},
                  None):
         assert load.needs_load(MetaSession(FakeTx(), meta), INFO) is True
-    same = {"data": "d1", "master": "m1", "base": "2026-12-01"}
-    assert load.needs_load(MetaSession(FakeTx(), same), INFO, force=True) is True
+    assert load.needs_load(MetaSession(FakeTx(), SAME), INFO, force=True) is True
+
+
+def test_main_stops_on_empty_person_before_touching_neo4j(tmp_path, monkeypatch, capsys):
+    write_csvs(tmp_path)  # 표는 다 있지만 행이 없음 (빈 DB를 가리킨 경우와 같다)
+    monkeypatch.setattr("sys.argv", ["load", str(tmp_path), "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes"])
+    with pytest.raises(SystemExit) as stop:
+        load.main()
+    assert "비어 있어" in str(stop.value)
