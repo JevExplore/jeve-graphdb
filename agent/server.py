@@ -344,14 +344,28 @@ def _valid_or_group(block):
     return group is None or (type(group) is int and group >= 1)
 
 
+def _valid_conditions(block):
+    """블록이나 비교 블록 한쪽의 값, 기간이 화면 표시(context, 이어 묻기)가 읽는 모양인지."""
+    if any((val := block.get(kind)) is not None and not _valid_value_object(val) for kind in FIELDS):
+        return False
+    return (per := block.get("period")) is None or _valid_period(per)
+
+
 def _valid_compare(block):
     """비교 블록 (#129). Text2Cypher 기록은 check_block을 거치지 않아 left, right가 깨져 있으면 조회 뒤 context()에서 500이 난다.
-    check_block은 기간의 모르는 칸을 보지 않아서 화면 기간 표시가 읽는 모양(_valid_period)도 본다."""
+    check_block은 Cypher에 쓰는 칸만 보므로 left, right도 일반 블록과 같은 모양 검사를 한다."""
     try:
         check_block(block)
     except ValueError:
         return False
-    return all(block[side].get("period") is None or _valid_period(block[side]["period"]) for side in ("left", "right"))
+    return all(_valid_conditions(block[side]) for side in ("left", "right"))
+
+
+def _valid_earlier(block):
+    """이어 묻기 때 다시 정규화할 분해 결과 블록. 비교 블록은 left, right가 블록처럼 dict여야 matching이 읽는다."""
+    if not isinstance(block, dict) or not _valid_or_group(block):
+        return False
+    return block.get("type") != "compare" or all(isinstance(block.get(side), dict) for side in ("left", "right"))
 
 
 def _validate_replay_metadata(result, session):
@@ -372,10 +386,7 @@ def _validate_replay_metadata(result, session):
     for b in blocks:
         if not isinstance(b, dict) or not isinstance(b.get("type"), str):
             return False
-        for kind in FIELDS:
-            if (val := b.get(kind)) is not None and not _valid_value_object(val):
-                return False
-        if (per := b.get("period")) is not None and not _valid_period(per):
+        if not _valid_conditions(b):
             return False
         if not _valid_or_group(b):
             return False
@@ -385,7 +396,7 @@ def _validate_replay_metadata(result, session):
         return False
     # 분해 결과는 새 세션에 그대로 저장되어 이어 묻기 때 다시 정규화된다 (matching.match가 or_group으로 묶음을 만든다)
     earlier = session["decomposed"].get("blocks", [])
-    if not isinstance(earlier, list) or not all(isinstance(b, dict) and _valid_or_group(b) for b in earlier):
+    if not isinstance(earlier, list) or not all(_valid_earlier(b) for b in earlier):
         return False
     decided = session.get("decided", [])
     return isinstance(decided, list) and all(_valid_decided_item(item) for item in decided)
