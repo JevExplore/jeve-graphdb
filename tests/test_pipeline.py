@@ -565,7 +565,10 @@ def test_missing_name_decomposes_again(model):
      {"client": {"match": "any", "texts": ["방위사업청"]}, "project": {"text": "방산 계약 관리 시스템"},
       "role": {"match": "any", "texts": ["PMO"]}, "period": {"kind": "range", "from": "2020-01-01"}},
      {"role": ["PMO"], "period": {"kind": "range", "from": "2020-01-01"}}),
-    ("세스코 고객 포털 PoC 한 사람, 세스코 고객 포털 PoC",
+    ("2018-07-01 이후 SK쉴더스 2018년 IDC 인프라 운영 한 사람",
+     {"project": {"text": "IDC 인프라 운영"}, "period": {"kind": "range", "from": "2018-07-01"}},
+     {"period": {"kind": "range", "from": "2018-07-01"}}),
+    ("세스코 고객 포털 PoC 한 사람, 세스코 고객포털 POC",
      {"client": {"match": "any", "texts": ["세스코"]}, "project": {"text": "고객 포털 PoC"}}, {}),
 ])
 def test_split_project_name_joined(model, question, block, left):
@@ -577,10 +580,11 @@ def test_split_project_name_joined(model, question, block, left):
     assert {k: [v["text"] for v in x["values"]] if "values" in x else x for k, x in got.items()} == left
 
 
-def test_split_project_name_joined_in_names(model):
+@pytest.mark.parametrize("name", [{"field": "project", "text": "무인 경비 앱 이관 지원"},
+                                  {"field": "client", "text": "SK쉴더스 무인 경비 앱 이관 지원"}])
+def test_split_project_name_joined_in_names(model, name):
     _, outputs = model
-    names = [{"field": "client", "text": "SK쉴더스"}, {"field": "project", "text": "무인 경비 앱 이관 지원"}]
-    outputs.append(output(fallback={"reason": "ORDER"}, names=names))
+    outputs.append(output(fallback={"reason": "ORDER"}, names=[name]))
     got = pipeline.ask("SK쉴더스 무인 경비 앱 이관 지원 끝나고 바로 다른 프로젝트 한 사람")["result"]["names"]
     assert [(n["field"], n["text"]) for n in got] == [("project", "SK쉴더스 무인 경비 앱 이관 지원")]
 
@@ -593,14 +597,20 @@ def test_dropped_project_name_still_ends(model):
 
 
 def test_continue_keeps_earlier_conditions(model):
-    """앞 검색에서 이어 온 역할은 새 프로젝트 이름에 들어 있어도 남긴다."""
+    """앞 검색에서 이어 온 역할, 기간은 새 프로젝트 이름에 들어 있어도 남긴다."""
     _, outputs = model
     pmo = {"type": "participation", "role": {"match": "any", "texts": ["PMO"]}}
-    outputs += [output(pmo), output({**pmo, "project": {"text": "방산 계약 관리 시스템"}}, mode="continue")]
+    year = {"type": "participation", "period": {"kind": "range", "from": "2026-01-01", "to": "2026-12-31"}}
+    outputs += [output(pmo), output({**pmo, "project": {"text": "방산 계약 관리 시스템"}}, mode="continue"),
+                output(year), output({**year, "project": {"text": "정유 공정 시스템 운영"}}, mode="continue")]
     first = pipeline.ask("PMO 한 사람")
     second = pipeline.ask("그중 방위사업청 방산 계약 관리 시스템 PMO 지원 한 사람", previous_id=first["session"])
     (block,) = second["result"]["blocks"]
     assert block["project"]["codes"] == ["P0469"] and block["role"]["values"][0]["text"] == "PMO"
+    first = pipeline.ask("올해 프로젝트 한 사람")
+    second = pipeline.ask("그중 SK에너지 2026년 정유 공정 시스템 운영 한 사람", previous_id=first["session"])
+    (block,) = second["result"]["blocks"]
+    assert block["project"]["codes"] == ["P0989"] and block["period"] == year["period"]
 
 
 def test_missing_name_twice_ends(model):

@@ -134,34 +134,33 @@ def interpret(question, previous, decided, lost, today):
 def join_names(question, got, previous):
     """고객사, 역할, 연도로 나뉜 사업·프로젝트 이름을 질문에 적힌 전체 이름으로 되돌린다 (#138).
     이름 밖이나 앞 검색에도 나온 말은 따로 건 조건이라 그대로 둔다."""
-    names = {text for text, _ in mentioned(question) if find_name("project", text) or find_name("program", text)}
+    said = [text for text, _ in mentioned(question) if find_name("project", text) or find_name("program", text)]
+    names = {lookup_key(text): text for text in said}.values()
     rest = "\n".join([question, *([previous[0], to_json(previous[1])] if previous else [])])
-    for name in sorted(names, key=len, reverse=True):
-        rest = rest.replace(name, "\n")
+    for text in sorted(said, key=len, reverse=True):
+        rest = rest.replace(text, "\n")
 
-    def inside(text):
-        return spans(question, text) and not spans(rest, text)
+    def within(name, text):
+        return spans(name, text) and not spans(rest, text)
 
-    def join(project):
-        full = [name for name in names if inside(project["text"]) and spans(name, project["text"])]
+    for project in [*(b["project"] for b in got["blocks"] if "project" in b),
+                    *(n for n in got["names"] if n["field"] == "project")]:
+        full = [name for name in names if within(name, project["text"])]
         if len(full) == 1:
             project["text"] = full[0]
-        return len(full) == 1
-
     for block in got["blocks"]:
-        if "project" not in block or not join(block["project"]):
+        if (name := block.get("project", {}).get("text")) not in names:
             continue
         for kind in {"client", *MASTER_FIELDS} & block.keys():
-            block[kind]["texts"] = [text for text in block[kind]["texts"] if not inside(text)]
+            block[kind]["texts"] = [text for text in block[kind]["texts"] if not within(name, text)]
             if not block[kind]["texts"]:
                 del block[kind]
-        years = [day[2:4] + "년" for day in map(block.get("period", {}).get, ("from", "to")) if day]
-        if years and all(map(inside, years)):
+        # 이름 속 연도("2018년 IDC 인프라 운영")는 그해 전체 기간으로 나온다
+        period = block.get("period", {})
+        year = period.get("from", "")[:4]
+        if (period == {"kind": "range", "from": f"{year}-01-01", "to": f"{year}-12-31"}
+                and within(name, f"{year[2:]}년") and to_json(period) not in rest):
             del block["period"]
-    for name in got["names"]:
-        if name["field"] == "project":
-            join(name)
-    got["names"] = [name for name in got["names"] if name["field"] != "client" or not inside(name["text"])]
 
 
 def judged(kind, text, answer):
