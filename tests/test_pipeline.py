@@ -262,6 +262,61 @@ def test_check_shared(blocks, preset, first, fallback):
     assert got["blocks"][0]["type"] == first and got["fallback"] == fallback
 
 
+PM_OR = {"type": "participation", "role": {"match": "any", "texts": ["PM"]}, "or_group": 1}
+SKT_OR = {**SKT, "or_group": 1}
+LONGEST = {"type": "top_n", "n": 3, "by": "days"}
+
+
+@pytest.mark.parametrize("blocks, shape, preset, fallback", [
+    ([SKT_OR, PM_OR], LONGEST, None, {"reason": "AGG"}),
+    ([SKT_OR, PM_OR], {"type": "group_count", "by": "role"}, None, {"reason": "AGG"}),
+    ([SKT_OR, PM_OR], {"type": "aggregate", "func": "avg", "field": "days"}, None, {"reason": "AGG"}),
+    ([SKT_OR, PM_OR], {"type": "find"}, None, None),  # 찾기, 세기는 블록으로 OR을 그대로 검색한다
+    ([SKT, PM_OR], LONGEST, None, None),  # 번호가 혼자면 묶음이 아니다
+    ([SKT_OR, PM_OR], LONGEST, {"reason": "ORDER"}, {"reason": "ORDER"}),
+])
+def test_check_or_measure(blocks, shape, preset, fallback):
+    """"또는" 묶음 순위, 항목별 세기, 계산은 Cypher 변환이 막으므로 Text2Cypher로 넘긴다 (#142)."""
+    got = output(*blocks, fallback=preset, shape=shape)
+    pipeline.check_or_measure(got)
+    assert got["fallback"] == fallback
+
+
+def test_or_measure_reaches_text2cypher(model):
+    """변환 검사 실패로 다시 분해하다 끝나지 않고 fallback으로 넘어간다."""
+    _, outputs = model
+    outputs.append(output(SKT_OR, PM_OR, shape=LONGEST))
+    got = pipeline.ask("SKT나 PM 제일 오래 한 3명")
+    assert got["status"] == "ready" and got["result"]["fallback"] == {"reason": "AGG"}
+    assert [b.get("or_group") for b in got["result"]["blocks"]] == [1, 1]
+
+
+SPLIT_OR = [{"type": "participation", "client": {"match": "all", "texts": ["SOFA", "KEPLA"]}, "or_group": 1},
+            {"type": "has_skill", "tech": {"match": "all", "texts": ["자바"]}, "or_group": 1}]
+
+
+def test_continue_after_earlier_blocks_cannot_split(model):
+    """앞 검색 조건이 지금은 "또는" 묶음 블록을 나눠야 하는 모양이어도(그래프 갱신) 이어 묻기가 500으로 끝나지 않는다 (#142)."""
+    _, outputs = model
+    outputs.append(output(SKT))
+    first = pipeline.ask("SKT 프로젝트 한 사람")
+    pipeline.SESSIONS[first["session"]]["decomposed"] = output(*copy.deepcopy(SPLIT_OR))  # 다시 열기로 저장된 앞 분해 결과
+    outputs.append(output({**SKT, "role": {"match": "any", "texts": ["PL"]}}, mode="continue"))
+    assert pipeline.ask("그중에 PL만", previous_id=first["session"])["status"] == "ready"
+
+
+def test_continue_keeps_earlier_names_when_blocks_split(model):
+    """앞 조건(SOFA, KEPLA)을 빼는 이어 묻기는 앞 질문 문장에 그 이름이 없어도 빠진 이름으로 보지 않는다.
+    분해를 한 번만 부르고(다시 분해하지 않고) ready로 끝나야 한다."""
+    calls, outputs = model
+    outputs.append(output(SKT))
+    first = pipeline.ask("그중 PM만")
+    pipeline.SESSIONS[first["session"]]["decomposed"] = output(*copy.deepcopy(SPLIT_OR))
+    outputs.append(output({"type": "has_skill", "tech": {"match": "all", "texts": ["자바"]}}, mode="continue"))
+    got = pipeline.ask("SOFA랑 KEPLA 조건은 빼고 자바만", previous_id=first["session"])
+    assert got["status"] == "ready" and len(calls) == 2
+
+
 def test_shared_without_partner_falls_back(model):
     _, outputs = model
     outputs.append(output(SKT, shape=SHARED))

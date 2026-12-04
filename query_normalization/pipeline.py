@@ -2,7 +2,7 @@ import copy
 import uuid
 from collections import defaultdict
 
-from cypher_conversion.build import check_query
+from cypher_conversion.build import MEASURED_SHAPES, check_query, or_groups
 from query_normalization import jev, projects
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (MASTER_FIELDS, Unsupported, find_name, has_person, lookup_key, match,
@@ -86,6 +86,7 @@ def interpret(question, previous, decided, lost, today):
     if got["mode"] != "continue":
         decided = []
     check_shared(got)
+    check_or_measure(got)
     if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
         missing = ", ".join(fallback.get("missing") or ["그"])
         raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
@@ -211,8 +212,16 @@ def remember(used, key, entry):
 
 
 def earlier_values(decomposed, decided):
-    """앞 검색의 조건 값. 그 전 질문부터 이어 온 것과 Jev로 정한 것도 있다 ("SKT" → "그중 PM만" → "SKT 말고 KT로")."""
-    before = match(copy.deepcopy(decomposed))["blocks"] + (match_names(decomposed["names"]) if decomposed["fallback"] else [])
+    """앞 검색의 조건 값. 그 전 질문부터 이어 온 것과 Jev로 정한 것도 있다 ("SKT" → "그중 PM만" → "SKT 말고 KT로").
+    이 값은 missing_names에서 앞에 나온 이름을 빼는 데만 써서 블록마다 따로 정규화한다. 블록끼리의 "또는" 묶음(#142)은 보지 않아,
+    앞 검색 뒤에 그래프가 바뀌어 묶음 블록을 나눠야 해도 이름은 남는다. 그래도 블록으로 못 나타내는 블록만 뺀다."""
+    blocks = []
+    for block in decomposed["blocks"]:
+        try:
+            blocks += match({"blocks": [copy.deepcopy(block)]})["blocks"]
+        except Unsupported:
+            continue
+    before = blocks + (match_names(decomposed["names"]) if decomposed["fallback"] else [])
     return [*(value for _, value in value_objects(before)), *(d["value"] for d in decided)]
 
 
@@ -276,4 +285,11 @@ def check_shared(got):
     if partner := next((b for b in blocks if b["type"] == "worked_with" and not b.get("negate")), None):
         blocks.insert(0, blocks.pop(blocks.index(partner)))
     else:
+        got["fallback"] = {"reason": "AGG"}
+
+
+def check_or_measure(got):
+    """"또는" 묶음(#142)이 있는 순위, 항목별 세기, 계산은 Cypher 변환이 받지 않아 AGG로 Text2Cypher에 넘긴다.
+    여기서 넘기지 않으면 변환 검사 실패를 분해 실패로 보고 다시 분해하다가 검색 없이 끝난다."""
+    if not got["fallback"] and got["answer_shape"]["type"] in MEASURED_SHAPES and or_groups(got["blocks"]):
         got["fallback"] = {"reason": "AGG"}

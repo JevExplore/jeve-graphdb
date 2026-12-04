@@ -33,6 +33,10 @@ def block(kind, **fields):
     return {"type": kind, "negate": False, **fields}
 
 
+def grouped(number, b):
+    return {**b, "or_group": number}
+
+
 def query(*blocks, shape="find", **shape_fields):
     return {"mode": "new", "blocks": list(blocks), "answer_shape": {"type": shape, **shape_fields}, "fallback": None}
 
@@ -118,6 +122,17 @@ CASES = {
     "진행 중 프로젝트 수 (입사 전 이력은 진행 중이 없음)": query(part(period={"kind": "current"}, min_count=1), shape="count"),
     "평균 참여 기간": query(part(client=any_of(v(SKT))), shape="aggregate", func="avg", field="days"),
     "참여 기간 합": query(block("has_skill", tech=any_of(v(K8S))), shape="aggregate", func="sum", field="days"),
+
+    # "또는" 묶음 (#142). 번호가 같은 블록끼리 OR, 나머지는 AND
+    "또는: 역할이나 기술": query(grouped(1, part(role=any_of(v(PM)))), grouped(1, part(tech=all_of(v(JAVA))))),
+    "또는: 고객사이면서 (역할이나 기술)": query(part(client=any_of(v(SKT))), grouped(1, part(role=any_of(v(PM)))),
+                                   grouped(1, part(tech=all_of(v(JAVA))))),
+    "또는: 고객사나 도메인 + 세기": query(grouped(2, part(client=any_of(v(SK_INNO)))), grouped(2, part(domain=any_of(v(PUBLIC)))),
+                                 shape="count"),
+    "또는: 묶음 둘": query(grouped(1, part(client=any_of(v(SKT)))), grouped(1, part(domain=any_of(v(PUBLIC)))),
+                       grouped(2, part(role=any_of(v(PM)))), grouped(2, block("has_skill", tech=any_of(v(REDIS))))),
+    "또는: NOT이 든 묶음": query(grouped(1, part(role=any_of(v(PM)))), grouped(1, {**part(tech=all_of(v(JAVA))), "negate": True})),
+    "또는: 혼자인 번호는 AND": query(part(client=any_of(v(SKT))), grouped(3, part(tech=all_of(v(K8S))))),
 }
 
 
@@ -138,6 +153,32 @@ def test_one_block_one_row():
 def test_two_blocks_two_rows():
     cypher, _ = build_cypher(CASES["블록 둘 (다른 프로젝트여도 됨)"])
     assert cypher.count("PARTICIPATED_IN") == 2
+
+
+def test_or_group_joins_with_or():
+    """번호가 같은 블록은 OR 한 덩어리가 되어 나머지 블록과 AND로 묶인다."""
+    cypher, _ = build_cypher(CASES["또는: 고객사이면서 (역할이나 기술)"])
+    where = cypher.split("WHERE ", 1)[1].split("\nRETURN")[0]
+    parts = where.split("\n  AND ")
+    assert len(parts) == 2 and " OR " not in parts[0] and parts[1].count(") OR (") == 1
+
+
+def test_or_group_alone_is_and():
+    """번호가 같은 블록이 하나뿐이면 묶음 없이 AND."""
+    alone, _ = build_cypher(CASES["또는: 혼자인 번호는 AND"])
+    plain, _ = build_cypher(CASES["블록 둘 (다른 프로젝트여도 됨)"])
+    assert alone == plain
+
+
+def test_or_group_keeps_negate_inside():
+    cypher, _ = build_cypher(CASES["또는: NOT이 든 묶음"])
+    assert ") OR NOT (" in cypher
+
+
+def test_and_blocks_leave_out_or_groups():
+    blocks = CASES["또는: 고객사이면서 (역할이나 기술)"]["blocks"]
+    assert build.and_blocks(blocks) == blocks[:1]
+    assert build.and_blocks(CASES["또는: 혼자인 번호는 AND"]["blocks"]) == CASES["또는: 혼자인 번호는 AND"]["blocks"]
 
 
 def test_negate():
@@ -291,6 +332,16 @@ BAD_QUERIES = {
     "기간 범위 거꾸로": query(part(client=SKT_ANY, period={"kind": "range", "from": "2023-01-01", "to": "2020-12-31"})),
     "입사 전 기간 범위 거꾸로": query(block("pre_hire", client=SKT_ANY,
                                            period={"kind": "range", "from": "2023-01-01", "to": "2020-12-31"})),
+    "or_group 0": query(grouped(0, part(client=SKT_ANY)), grouped(0, part(role=any_of(v(PM))))),
+    "or_group 문자열": query(grouped("1", part(client=SKT_ANY)), grouped("1", part(role=any_of(v(PM))))),
+    "or_group True": query(grouped(True, part(client=SKT_ANY))),
+    "or_group 소수": query(grouped(1.0, part(client=SKT_ANY))),
+    "또는 묶음 + top_n": query(grouped(1, part(role=any_of(v(PM)))), grouped(1, part(tech=all_of(v(JAVA)))),
+                           shape="top_n", n=3, by="days"),
+    "또는 묶음 + group_count": query(grouped(1, part(role=any_of(v(PM)))), grouped(1, part(tech=all_of(v(JAVA)))),
+                                 shape="group_count", by="client"),
+    "또는 묶음 + aggregate": query(grouped(1, part(role=any_of(v(PM)))), grouped(1, part(tech=all_of(v(JAVA)))),
+                               shape="aggregate", func="avg", field="days"),
 }
 
 

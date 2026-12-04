@@ -338,6 +338,12 @@ def _valid_decided_item(item):
     return isinstance(clients, (list, tuple)) and all(isinstance(c, str) for c in clients)
 
 
+def _valid_or_group(block):
+    """"또는" 묶음 번호 (#142). Text2Cypher 기록은 check_block을 거치지 않아 여기서 본다 (리스트면 묶음을 만들다 TypeError)."""
+    group = block.get("or_group")
+    return group is None or (type(group) is int and group >= 1)
+
+
 def _validate_replay_metadata(result, session):
     """저장된 result·session의 중첩 필드를 DB 실행 전에 검증해 손상된 기록이 500으로 새지 않게 한다."""
     if not isinstance(result, dict) or not isinstance(session, dict):
@@ -361,7 +367,13 @@ def _validate_replay_metadata(result, session):
                 return False
         if (per := b.get("period")) is not None and not _valid_period(per):
             return False
+        if not _valid_or_group(b):
+            return False
     if not isinstance(session.get("question"), str) or not isinstance(session.get("decomposed"), dict):
+        return False
+    # 분해 결과는 새 세션에 그대로 저장되어 이어 묻기 때 다시 정규화된다 (matching.match가 or_group으로 묶음을 만든다)
+    earlier = session["decomposed"].get("blocks", [])
+    if not isinstance(earlier, list) or not all(isinstance(b, dict) and _valid_or_group(b) for b in earlier):
         return False
     decided = session.get("decided", [])
     return isinstance(decided, list) and all(_valid_decided_item(item) for item in decided)

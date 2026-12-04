@@ -4,6 +4,7 @@ import unicodedata
 from collections import defaultdict
 from itertools import chain
 
+from cypher_conversion.build import or_groups
 from query_normalization.data import cached, master, people, read
 
 NAME_FIELDS = ["person", "client", "program", "project"]
@@ -286,7 +287,11 @@ class Unsupported(ValueError):
 def match(result):
     """분해 결과의 표현(texts, 문자열 칸)을 값 객체로 바꾼다.
     이름을 옮길 칸(사업, 프로젝트)이 이미 차 있으면 같은 블록을 하나 더 만든다 ("SOFA랑 KEPLA 둘 다").
-    "또는"으로 묶은 고객사 중 다른 칸으로 옮길 이름이 있으면 블록이 "그리고"가 되므로 안내하고 끝낸다 ("SKT나 SOFA")."""
+    "또는"으로 묶은 고객사 중 다른 칸으로 옮길 이름이 있으면 블록이 "그리고"가 되므로 안내하고 끝낸다 ("SKT나 SOFA").
+    "또는" 묶음(or_group, #142)에 든 블록을 나누면 나눈 블록끼리 "또는"이 되어 안내하고 끝낸다
+    ("SOFA랑 KEPLA 둘 다 했거나 자바 보유": (SOFA 그리고 KEPLA) 또는 자바를 블록으로 나타낼 수 없다).
+    번호가 혼자인 블록은 나눈 블록에 번호가 같이 붙으면 묶음이 생기므로 번호를 뗀다."""
+    grouped = or_groups(result["blocks"])
     blocks = []
     for block in result["blocks"]:
         move_domains(block)
@@ -315,6 +320,12 @@ def match(result):
                 extra.append((kind, value))
             else:
                 block[kind] = value
+        if extra:
+            if block.get("or_group") in grouped:
+                texts = "', '".join(value["text"] for _, value in found)
+                raise Unsupported(f"'{texts}' 모두 해야 하는 조건을 다른 조건과 \"또는\"으로 묶은 질문은 아직 찾을 수 없어요. "
+                                  "조건을 나눠서 물어봐 주세요.")
+            block.pop("or_group", None)
         blocks += [block, *({**copy.deepcopy(block), kind: value} for kind, value in extra)]
     result["blocks"] = blocks
     return result

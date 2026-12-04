@@ -29,7 +29,8 @@ from datetime import date
 
 from neo4j import READ_ACCESS
 
-from cypher_conversion.build import Params, codes, in_house_conditions, pre_hire_conditions, skill_edge, tech_codes
+from cypher_conversion.build import (Params, block_condition, codes, in_house_conditions, or_groups, pre_hire_conditions,
+                                     skill_edge, tech_codes)
 from cypher_conversion.graph_format import edge_id, raw, subgraph
 from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS
@@ -91,15 +92,23 @@ PATHS = {
 
 
 def evidence_queries(query, ids, today=None):
-    """(근거 쿼리 목록, params). ids는 답인 사람 코드 목록. today는 build_cypher와 같다 (없으면 오늘)."""
+    """(근거 쿼리 목록, params). ids는 답인 사람 코드 목록. today는 build_cypher와 같다 (없으면 오늘).
+
+    "또는" 묶음(#142)에 든 블록은 답인 사람이라도 그 블록을 다 만족했다는 보장이 없다. 다른 쪽으로 답이 된 사람이
+    이 블록 조건에 일부만 맞는 이력(기술 둘 중 하나, 횟수 미달)을 근거로 갖지 않게, 블록 전체 조건에 맞는 사람만 남기고 찾는다."""
     params = Params()
     cyphers = []
+    grouped = or_groups(query["blocks"])
     for block in query["blocks"]:
         make = PATHS.get(block["type"])
         if make is None or block.get("negate"):
             continue
         made = make(block, params)
-        cyphers += made if isinstance(made, list) else [made]
+        made = made if isinstance(made, list) else [made]
+        if block.get("or_group") in grouped:
+            met = f"MATCH (p:Person) WHERE p.id IN $ids AND {block_condition(block, params)}\n"
+            made = [met + cypher for cypher in made]
+        cyphers += made
     values = {**params.values, "ids": list(ids)}
     if any("$today" in c for c in cyphers):
         values["today"] = str(today or date.today())
