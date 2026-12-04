@@ -53,7 +53,8 @@ spec:
               : "${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN이 비어 있음}"
               # 표기 사전을 앱 로더로 한 번 읽어 본다. JSON이 깨졌거나 필요한 칸이 없으면 트래픽 받기 전에 여기서 멈춘다
               python -c 'from query_normalization.data import read
-              [e["aliases"] for kind in ("client", "role", "tech") for e in read(f"nor_dict/{kind}.json")["entries"]]'
+              [(e["id"], e["aliases"]) for kind in ("client", "role", "tech") for e in read(f"nor_dict/{kind}.json")["entries"]]
+              read("nor_dict/role.json")["lookup"]'
               exec uvicorn agent.server:app --host 0.0.0.0 --port 8000
           ports:
             - name: http
