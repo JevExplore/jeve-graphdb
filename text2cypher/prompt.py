@@ -32,9 +32,12 @@ def shown_value(value, name):
 
 
 def shown_block(i, block, params):
+    """블록 i의 값 코드를 파라미터로 뺀다. 비교 블록(#129)의 left, right는 블록처럼 안쪽 값을 뺀다 ($b1_left_tech_1)."""
     out = {}
     for field, x in block.items():
-        if isinstance(x, dict) and "values" in x:  # 값 목록
+        if block.get("type") == "compare" and field in ("left", "right") and isinstance(x, dict):
+            out[field] = shown_block(f"{i}_{field}", x, params)
+        elif isinstance(x, dict) and "values" in x:  # 값 목록
             values = []
             for j, v in enumerate(x["values"], 1):
                 name = f"b{i}_{field}_{j}"

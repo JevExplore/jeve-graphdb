@@ -48,6 +48,19 @@ def test_value_list_params_per_value():
     assert params["b2_tech_1"] == ["S0036"]
 
 
+def test_compare_sides_get_params():
+    """비교 블록(#129)의 left, right 안 코드도 파라미터로 빼고 프롬프트에는 이름만 보인다 (Text2Cypher로 넘어가는 ORDER 질문 등)."""
+    value = lambda code: {"text": "표현", "codes": [code], "status": "confirmed"}
+    ready = {"question": "자바보다 파이썬을 더 오래 했고 KEPLA 끝나고 바로 SOFA 한 사람", "names": [],
+             "blocks": [{"type": "compare", "negate": False, "metric": "days",
+                         "left": {"tech": {"match": "all", "values": [value("S0037")]}},
+                         "right": {"tech": {"match": "all", "values": [value("S0036")]}}}],
+             "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}
+    message, params = build_input(ready)
+    assert params["b1_left_tech_1"] == ["S0037"] and params["b1_right_tech_1"] == ["S0036"]
+    assert "S0037" not in message and "S0036" not in message and "$b1_left_tech_1" in message
+
+
 def test_today_default():
     _, params = build_input(BY_ID["T13"]["input"])
     assert params["today"] == date.today().isoformat()
