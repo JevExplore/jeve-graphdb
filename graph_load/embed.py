@@ -26,6 +26,7 @@ SCHEMA = [
     f"{{`vector.dimensions`: {DIMENSIONS}, `vector.similarity_function`: 'cosine'}}}}",
 ]
 BATCH = 100  # 한 줄이 3072칸이라 노드 적재(1000)보다 작게
+MINE = "labels(p) = ['Project']"  # 전체 적재처럼 이 그래프 Project만. 팀 실험 그래프(:Project:JevLab 등)는 안 건드린다
 WAIT_SECONDS = 300
 
 
@@ -46,7 +47,7 @@ def table_texts(tables):
 
 def graph_texts(session):
     """지금 그래프의 {프로젝트 ID: 글자}. 고객사는 정식 이름(Client.name)."""
-    rows = session.run("MATCH (p:Project) OPTIONAL MATCH (p)-[:FOR_CLIENT]->(c:Client) "
+    rows = session.run(f"MATCH (p:Project) WHERE {MINE} OPTIONAL MATCH (p)-[:FOR_CLIENT]->(c:Client) "
                        "RETURN p.id AS id, p.name AS name, c.name AS client").data()
     return {r["id"]: project_text(r["name"], r["client"]) for r in rows}
 
@@ -57,7 +58,7 @@ def existing(session):
     stored = {r["id"]: (r["key"], r["embedding"]) for r in session.run(
         f"MATCH (e:{LABEL}) WHERE e.key IS NOT NULL AND e.embedding IS NOT NULL "
         "RETURN e.id AS id, e.key AS key, e.embedding AS embedding").data()}
-    legacy = session.run("MATCH (p:Project) WHERE p.embedding_key IS NOT NULL AND p.embedding IS NOT NULL "
+    legacy = session.run(f"MATCH (p:Project) WHERE {MINE} AND p.embedding_key IS NOT NULL AND p.embedding IS NOT NULL "
                          "RETURN p.embedding_key AS key, p.embedding AS embedding").data()
     return stored, {**{r["key"]: r["embedding"] for r in legacy}, **dict(stored.values())}
 
@@ -107,7 +108,7 @@ def fill(session):
 
     def write(tx):
         sync(tx, rows, gone)
-        tx.run("MATCH (p:Project) WHERE p.embedding IS NOT NULL OR p.embedding_key IS NOT NULL "
+        tx.run(f"MATCH (p:Project) WHERE {MINE} AND (p.embedding IS NOT NULL OR p.embedding_key IS NOT NULL) "
                "REMOVE p.embedding, p.embedding_key").consume()
         # 11/26 적재 그래프의 Meta에는 id가 없다. 에이전트(agent/server.py base_date)처럼 라벨로만 찾는다
         tx.run("MATCH (m:Meta) SET m.embedding_model = $model", model=EMBED_MODEL).consume()
