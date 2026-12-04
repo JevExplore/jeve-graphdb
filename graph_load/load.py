@@ -9,6 +9,7 @@
   그 그래프와 이어진 선이 있으면 멈춘다
 - 양 끝 노드가 없는 선이 있으면 적재하지 않는다 (표를 받는 사이 RDS가 바뀌었을 수 있음)
 - 지우기부터 Meta까지 한 트랜잭션이라 중간에 실패해도 원래 그래프가 남는다
+- Project 임베딩(#135)은 지우기 전에 이전 벡터를 읽어 두고, 글자가 바뀐 프로젝트만 OpenAI로 새로 만든다 (.env의 OPENAI_API_KEY)
 - 공용 그래프에 다시 적재할 때는 팀에 먼저 알린다
 """
 import argparse
@@ -19,7 +20,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import date
 
-from graph_load import rules
+from graph_load import embed, rules
 from graph_load.compare import save, to_file
 from graph_load.rds import TABLES, read_csv_dir
 
@@ -31,6 +32,7 @@ SCHEMA = [
     *[f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE" for label in rules.LABELS],
     "CREATE INDEX participated_in_pid IF NOT EXISTS FOR ()-[r:PARTICIPATED_IN]-() ON (r.participation_id)",
     "CREATE INDEX pre_hire_pid IF NOT EXISTS FOR ()-[r:PRE_HIRE_SERVED]-() ON (r.participation_id)",
+    embed.INDEX_SCHEMA,
 ]
 
 
@@ -90,7 +92,8 @@ def replace(tx, graph, info):
     for n in graph["nodes"]:
         by_label[n["label"]].append(n["props"])
     for label in rules.LABELS:
-        run_batches(tx, f"UNWIND $rows AS r CREATE (n:{label}) SET n = r", by_label[label])
+        run_batches(tx, f"UNWIND $rows AS r CREATE (n:{label}) SET n = r", by_label[label],
+                    embed.BATCH if label == "Project" else BATCH)
 
     label_of = {n["props"]["id"]: n["label"] for n in graph["nodes"]}
     by_type = defaultdict(list)  # 양 끝 라벨을 적어야 id 색인으로 찾는다
@@ -106,9 +109,9 @@ def replace(tx, graph, info):
            "m.loaded_at = datetime()", info=info).consume()
 
 
-def run_batches(tx, cypher, rows):
-    for i in range(0, len(rows), BATCH):
-        tx.run(cypher, rows=rows[i:i + BATCH]).consume()
+def run_batches(tx, cypher, rows, size=BATCH):
+    for i in range(0, len(rows), size):
+        tx.run(cypher, rows=rows[i:i + size]).consume()
 
 
 def main():
@@ -146,7 +149,10 @@ def main():
     load_dotenv(ROOT / ".env")
     driver = GraphDatabase.driver(args.uri, auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
     with driver.session(database=os.environ.get("NEO4J_DATABASE", "neo4j")) as session:
-        write(session, graph, info)
+        found, made = embed.vectors(embed.table_texts(tables), embed.existing(session))
+        embed.attach(graph, found)
+        print(f"Project 임베딩 {len(found)}개, 새로 임베딩 {made}개")
+        write(session, graph, {**info, "embedding_model": embed.EMBED_MODEL})
         counts = session.run("MATCH (n) RETURN labels(n)[0] AS l, count(*) AS n ORDER BY l").data()
         print("적재 후", counts)
     driver.close()

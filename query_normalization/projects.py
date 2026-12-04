@@ -4,24 +4,24 @@
 J1 choice(사업 + 단일 후보) → 사업이면 J2 noul(전체인지) → 아니면 J3 noul(소속 프로젝트마다).
 master에서 사업을 바로 찾았으면 J1을 건너뛰고 J2부터 한다.
 """
-import array
-import hashlib
-import os
+import logging
 import re
-import threading
 from functools import cache
-from operator import mul
+
+from neo4j.exceptions import ClientError
 
 from query_normalization import jev
-from query_normalization.data import ROOT, read
+from query_normalization.data import read
 from query_normalization.decompose import default_client
 
 EMBED_MODEL = "text-embedding-3-large"
 DIMENSIONS = 3072  # EMBED_MODEL 기본 길이
-CACHE_LOCK = threading.Lock()
+INDEX = "project_embedding"  # Project.embedding 벡터 색인. 적재 때 만든다 (graph_load/embed.py, #135)
+CANDIDATES = 100  # 색인에서 받는 수. 사업 밖 상위 TOP_K개가 차도록 넉넉히
 THRESHOLD = 0.5  # J2, J3 (예/아니오라 답이 양쪽으로 갈린다)
 J1_THRESHOLD = 0.55  # 보기 중 고르는 거라 확률이 나뉜다. 가상 질의 평가에서 0.5보다 엉뚱한 선택만 줄었다
 TOP_K = 20
+log = logging.getLogger(__name__)
 TASK = "Link the project mentioned in a talent search question to the company's project list"
 J1_INSTRUCTIONS = (
     "state.project_text is how a person searching for talent referred to a project. Choose the program or the single "
@@ -66,33 +66,20 @@ def embed(texts):
     return vectors
 
 
-@cache
-def vectors():
-    """프로젝트 ID → 임베딩("고객사명 프로젝트명"). 처음 한 번 만들어 data/에 둔다. master가 바뀌면 파일 이름이 바뀐다.
-    첫 요청 여러 개가 같이 와도 한 번만 만들고, 다 쓴 파일만 제자리에 둔다. 크기가 안 맞는 파일은 다시 만든다."""
-    projects, _, clients, _ = masters()
-    texts = [f"{clients[p['client_id']]} {p['name']}" for p in projects.values()]
-    digest = hashlib.sha256("\n".join(texts).encode()).hexdigest()[:12]
-    path = ROOT / "data" / f"project_embeddings_{digest}.f32"
-    size = len(texts) * DIMENSIONS * array.array("f").itemsize
-    with CACHE_LOCK:
-        if not path.exists() or path.stat().st_size != size:
-            data = array.array("f", [x for vector in embed(texts) for x in vector]).tobytes()
-            if len(data) != size:
-                raise RuntimeError(f"프로젝트 임베딩 크기가 맞지 않다: {len(data)} != {size}")
-            path.parent.mkdir(exist_ok=True)
-            temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-            temporary.write_bytes(data)
-            temporary.replace(path)
-    flat = array.array("f", path.read_bytes())
-    return {pid: flat[i * DIMENSIONS:(i + 1) * DIMENSIONS] for i, pid in enumerate(projects)}
-
-
 def ranked(text, client=None):
-    """프로젝트 ID를 질의("고객사명 표현")와 가까운 순으로. 임베딩 길이가 1이라 내적이 코사인 유사도다."""
+    """프로젝트 ID를 질의("고객사명 표현")와 가까운 순으로. 질의만 임베딩하고 후보는 Neo4j 벡터 색인에서 읽는다.
+    n_master에 없는 ID는 뺀다 (보기를 n_master로 만들어서, 그래프에만 있는 프로젝트가 오면 KeyError. #134 전까지).
+    색인이 없으면 후보 없이 돌려 그 표현만 못 찾음으로 끝낸다. 검색 전체를 실패로 만들지 않는다."""
+    from cypher_conversion.run import run_cypher  # 맨 위에서 부르면 순환 import
     query = embed([f"{client} {text}" if client else text])[0]
-    table = vectors()
-    return sorted(table, key=lambda pid: -sum(map(mul, query, table[pid])))
+    try:
+        rows = run_cypher(f"CALL db.index.vector.queryNodes('{INDEX}', $k, $vector) YIELD node, score "
+                          "RETURN node.id AS id ORDER BY score DESC", {"k": CANDIDATES, "vector": query})
+    except ClientError as error:
+        log.error("프로젝트 벡터 색인을 읽지 못함 (%s): graph_load.embed로 채웠는지 확인", error.code)
+        return []
+    known = masters()[0]
+    return [r["id"] for r in rows if r["id"] in known]
 
 
 def day(text):
