@@ -262,6 +262,35 @@ def test_check_shared(blocks, preset, first, fallback):
     assert got["blocks"][0]["type"] == first and got["fallback"] == fallback
 
 
+PM_OR = {"type": "participation", "role": {"match": "any", "texts": ["PM"]}, "or_group": 1}
+SKT_OR = {**SKT, "or_group": 1}
+LONGEST = {"type": "top_n", "n": 3, "by": "days"}
+
+
+@pytest.mark.parametrize("blocks, shape, preset, fallback", [
+    ([SKT_OR, PM_OR], LONGEST, None, {"reason": "AGG"}),
+    ([SKT_OR, PM_OR], {"type": "group_count", "by": "role"}, None, {"reason": "AGG"}),
+    ([SKT_OR, PM_OR], {"type": "aggregate", "func": "avg", "field": "days"}, None, {"reason": "AGG"}),
+    ([SKT_OR, PM_OR], {"type": "find"}, None, None),  # 찾기, 세기는 블록으로 OR을 그대로 검색한다
+    ([SKT, PM_OR], LONGEST, None, None),  # 번호가 혼자면 묶음이 아니다
+    ([SKT_OR, PM_OR], LONGEST, {"reason": "ORDER"}, {"reason": "ORDER"}),
+])
+def test_check_or_measure(blocks, shape, preset, fallback):
+    """"또는" 묶음 순위, 항목별 세기, 계산은 Cypher 변환이 막으므로 Text2Cypher로 넘긴다 (#142)."""
+    got = output(*blocks, fallback=preset, shape=shape)
+    pipeline.check_or_measure(got)
+    assert got["fallback"] == fallback
+
+
+def test_or_measure_reaches_text2cypher(model):
+    """변환 검사 실패로 다시 분해하다 끝나지 않고 fallback으로 넘어간다."""
+    _, outputs = model
+    outputs.append(output(SKT_OR, PM_OR, shape=LONGEST))
+    got = pipeline.ask("SKT나 PM 제일 오래 한 3명")
+    assert got["status"] == "ready" and got["result"]["fallback"] == {"reason": "AGG"}
+    assert [b.get("or_group") for b in got["result"]["blocks"]] == [1, 1]
+
+
 def test_shared_without_partner_falls_back(model):
     _, outputs = model
     outputs.append(output(SKT, shape=SHARED))

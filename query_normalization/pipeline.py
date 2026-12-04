@@ -2,7 +2,7 @@ import copy
 import uuid
 from collections import defaultdict
 
-from cypher_conversion.build import check_query
+from cypher_conversion.build import MEASURED_SHAPES, check_query, or_groups
 from query_normalization import jev, projects
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (MASTER_FIELDS, Unsupported, find_name, has_person, lookup_key, match,
@@ -86,6 +86,7 @@ def interpret(question, previous, decided, lost, today):
     if got["mode"] != "continue":
         decided = []
     check_shared(got)
+    check_or_measure(got)
     if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
         missing = ", ".join(fallback.get("missing") or ["그"])
         raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
@@ -276,4 +277,11 @@ def check_shared(got):
     if partner := next((b for b in blocks if b["type"] == "worked_with" and not b.get("negate")), None):
         blocks.insert(0, blocks.pop(blocks.index(partner)))
     else:
+        got["fallback"] = {"reason": "AGG"}
+
+
+def check_or_measure(got):
+    """"또는" 묶음(#142)이 있는 순위, 항목별 세기, 계산은 Cypher 변환이 받지 않아 AGG로 Text2Cypher에 넘긴다.
+    여기서 넘기지 않으면 변환 검사 실패를 분해 실패로 보고 다시 분해하다가 검색 없이 끝난다."""
+    if not got["fallback"] and got["answer_shape"]["type"] in MEASURED_SHAPES and or_groups(got["blocks"]):
         got["fallback"] = {"reason": "AGG"}
