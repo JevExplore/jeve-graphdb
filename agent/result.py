@@ -1,4 +1,6 @@
-"""ready 응답에 붙는 context, people, evidence (#77). 칸 뜻은 jeve-server docs/search-agent-api.md 2절."""
+"""ready 응답에 붙는 context, people, evidence, follow_ups (#77). 칸 뜻은 jeve-server docs/search-agent-api.md 2절."""
+from collections import Counter
+
 from neo4j.exceptions import ClientError
 
 from cypher_conversion.build import months
@@ -10,6 +12,10 @@ from text2cypher.answer import query_failure
 
 TRUNCATED = "결과가 많아 관계 그래프는 일부만 보여 드려요."
 TIMED_OUT = "관계 그래프를 불러오는 데 시간이 너무 오래 걸려 사람만 보여 드려요."
+ROLE_QUESTION = "이 중 {} 역할을 맡은 사람"
+SKILL_QUESTION = "이 중 {} 기술을 보유한 사람"
+HISTORY_BLOCKS = {"participation", "pre_hire", "program_all_stages"}
+NO_ROLE_QUESTION = {"role", "min_count", "min_years", "max_years"}  # 역할을 더하면 그대로거나 "PL로 5번 이상"처럼 너무 좁아지는 조건
 
 # 프로젝트가 하나뿐인 사업은 단계가 없는 것으로 본다
 PROGRAM_WORK = """MATCH (p:Person)-[r:PARTICIPATED_IN]->(:Project)-[s:IN_PROGRAM]->(g:Program {id: $program}) WHERE p.id IN $ids
@@ -18,11 +24,12 @@ RETURN p.id AS id, COLLECT { MATCH (o:Role) WHERE o.id IN r.role_ids RETURN o.na
 
 
 def details(result, ids, today):
-    """(context, people, evidence, 안내). ids는 답에 나온 사람. 사람이 없는 답이면 people과 evidence는 비어 있다."""
+    """({context, people, evidence, follow_ups}, 안내). ids는 답에 나온 사람. 사람이 없는 답이면 context 말고는 비어 있다."""
     found = context(result, today)
     evidence, notes = related(result, ids, today) if ids else (empty(), [])
     del evidence["truncated"]
-    return {"context": found, "people": people(ids, evidence, found["program"]), "evidence": evidence}, notes
+    return {"context": found, "people": people(ids, evidence, found["program"]), "evidence": evidence,
+            "follow_ups": follow_ups(result, evidence) if ids else []}, notes
 
 
 def related(result, ids, today, excluded=()):
@@ -87,3 +94,27 @@ def person(node, roles, phases):
             "roles": list(dict.fromkeys(roles)), "phases": list(dict.fromkeys(phases)),
             "skills": [s["name"] for s in attrs["top_skills"]],
             "project_count": attrs["project_count"], "colleague_count": attrs["colleague_count"]}
+
+
+def follow_ups(result, evidence):
+    """결과를 좁히는 질문. 조건에 맞은 이력의 역할 하나와 보유 기술 둘로 만든다.
+    이력 조건이 여럿이면 역할이 어느 이력에 붙을지 몰라 0명이 나올 수 있어서 기술로만 만든다.
+    top_n은 조건을 더하면 순위를 다시 매겨 결과에 없던 사람이 나와서 만들지 않는다."""
+    if result["answer_shape"]["type"] != "find":
+        return []
+    asked = {code for _, value in value_objects(result["blocks"]) for code in value["codes"]}
+    edges = {e["id"]: e["attrs"] for e in evidence["edges"]}
+    persons = [n for n in evidence["nodes"] if n["id"] in evidence["paths"]]
+    roles = [[r for edge in evidence["paths"][n["id"]] for r in edges[edge].get("roles", [])] for n in persons]
+    skills = [n["attrs"]["top_skills"] for n in persons]
+    history = [b for b in result["blocks"] if b["type"] in HISTORY_BLOCKS]
+    by_role = dividing(roles, asked)[:1] if len(history) == 1 and not NO_ROLE_QUESTION & history[0].keys() else []
+    return ([ROLE_QUESTION.format(name) for name in by_role]
+            + [SKILL_QUESTION.format(name) for name in dividing(skills, asked)[:2]])
+
+
+def dividing(refs, asked):
+    """사람별 {id, name} 목록에서 일부만 가진 것의 이름. 사람을 반으로 나누는 것에 가까운 순. 질문에 나온 코드는 뺀다."""
+    names = {r["id"]: r["name"] for found in refs for r in found if r["name"]}
+    counts = Counter(code for found in refs for code in {r["id"] for r in found} & names.keys() - asked)
+    return [names[code] for code in sorted(counts, key=lambda c: (abs(2 * counts[c] - len(refs)), c)) if counts[code] < len(refs)]
