@@ -70,3 +70,16 @@ def test_master_from_neo4j_after_reload(monkeypatch, tmp_path):
     finally:
         data.version.reset(token)
         data.master.cache_clear()
+
+
+def test_dictionary_alias_of_missing_client(monkeypatch):
+    """목록에서 없어진 고객사는 표기 사전에 별칭이 남아 있어도 찾지 않는다."""
+    entries = [{"id": "C9001", "aliases": ["가나"]}, {"id": "C9002", "aliases": ["다라"]}]
+    monkeypatch.setattr(matching, "master", lambda kind: [{"id": "C9001"}] if kind == "client" else [])
+    monkeypatch.setattr(matching, "read", lambda _: {"entries": entries})
+    monkeypatch.setattr(matching, "program_aliases", lambda *_: {})
+    matching.name_index.cache_clear()
+    try:
+        assert matching.name_index()["client"] == {"가나": {"C9001": "dictionary"}}
+    finally:
+        matching.name_index.cache_clear()
