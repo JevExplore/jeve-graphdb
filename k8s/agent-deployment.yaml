@@ -32,11 +32,8 @@ spec:
           args:
             - |
               # --delete: initContainer가 다시 돌 때 emptyDir에 남은 옛 파일이 검사를 통과하지 않게 S3 기준으로 맞춘다
-              for d in n_master nor_dict; do
-                aws s3 sync "s3://${S3_BUCKET}/n_data/$d" "/data/$d" --delete --only-show-errors
-              done
-              for f in n_master/client n_master/domain n_master/program n_master/project_master n_master/role n_master/tech \
-                       nor_dict/client nor_dict/role nor_dict/tech; do
+              aws s3 sync "s3://${S3_BUCKET}/n_data/nor_dict" /data/nor_dict --delete --only-show-errors
+              for f in nor_dict/client nor_dict/role nor_dict/tech; do
                 [ -s "/data/$f.json" ] || { echo "s3 n_data/$f.json 없음"; exit 1; }
               done
           envFrom:
@@ -54,10 +51,10 @@ spec:
           args:
             - |
               : "${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN이 비어 있음}"
-              # 데이터 파일을 앱 로더로 한 번 읽어 본다. JSON이 깨졌거나 필요한 칸이 없으면 트래픽 받기 전에 여기서 멈춘다
-              python -c 'from query_normalization.matching import MASTER_FIELDS, indexes, name_index
-              from query_normalization.projects import masters
-              [indexes(kind) for kind in MASTER_FIELDS]; name_index(); masters()'
+              # 표기 사전을 앱 로더로 한 번 읽어 본다. JSON이 깨졌거나 필요한 칸이 없으면 트래픽 받기 전에 여기서 멈춘다
+              python -c 'from query_normalization.data import read
+              [(e["id"], *e["aliases"]) for kind in ("client", "role", "tech") for e in read(f"nor_dict/{kind}.json")["entries"]]
+              read("nor_dict/role.json")["lookup"].get("no_answer")'
               exec uvicorn agent.server:app --host 0.0.0.0 --port 8000
           ports:
             - name: http

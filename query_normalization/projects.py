@@ -6,12 +6,11 @@ master에서 사업을 바로 찾았으면 J1을 건너뛰고 J2부터 한다.
 """
 import logging
 import re
-from functools import cache
 
 from neo4j.exceptions import ClientError
 
 from query_normalization import jev
-from query_normalization.data import read
+from query_normalization.data import cached, master
 from query_normalization.decompose import default_client
 
 EMBED_MODEL = "text-embedding-3-large"
@@ -49,12 +48,12 @@ J3_INSTRUCTIONS = (
 )
 
 
-@cache
+@cached
 def masters():
     """(프로젝트 {ID: 프로젝트}, 사업 {ID: 사업}, 고객사 이름 {ID: 이름}, 사업 소속 프로젝트 ID → 사업 ID)."""
-    projects = {p["id"]: p for p in read("n_master/project_master.json")}
-    programs = {g["id"]: g for g in read("n_master/program.json")}
-    clients = {c["id"]: c["name"] for c in read("n_master/client.json")}
+    projects = {p["id"]: p for p in master("project_master")}
+    programs = {g["id"]: g for g in master("program")}
+    clients = {c["id"]: c["name"] for c in master("client")}
     return projects, programs, clients, {pid: g["id"] for g in programs.values() for pid in g["project_ids"]}
 
 
@@ -68,9 +67,9 @@ def embed(texts):
 
 def ranked(text, client=None):
     """프로젝트 ID를 질의("고객사명 표현")와 가까운 순으로. 질의만 임베딩하고 후보는 Neo4j 벡터 색인에서 읽는다.
-    n_master에 없는 ID는 뺀다 (보기를 n_master로 만들어서, 그래프에만 있는 프로젝트가 오면 KeyError. #134 전까지).
+    masters()에 없는 ID는 뺀다 (보기를 masters()로 만들어서 안 빼면 KeyError. 고객사 없는 프로젝트, 로컬 n_master에 없는 프로젝트).
     받는 수는 사업 소속 전체 + 사업 밖 TOP_K개 + 여유. 사업 소속이 전부 위에 와도 사업 밖 단일 보기 TOP_K개가 남는다.
-    n_master에 없는 ID가 많이 섞여 단일 보기가 모자라면 색인이 바닥날 때까지 두 배씩 더 받는다.
+    목록에 없는 ID가 많이 섞여 단일 보기가 모자라면 색인이 바닥날 때까지 두 배씩 더 받는다.
     색인은 근사(양자화)라 순서가 조금 흔들려서, 받은 후보는 정확한 코사인으로 다시 줄 세운다 (예전 파일 캐시와 같은 순서).
     색인을 못 읽으면 None. 그 표현만 못 찾음으로 끝내고 검색 전체를 실패로 만들지 않는다."""
     from cypher_conversion.run import run_cypher  # 맨 위에서 부르면 순환 import

@@ -2,10 +2,9 @@ import copy
 import re
 import unicodedata
 from collections import defaultdict
-from functools import cache
 from itertools import chain
 
-from query_normalization.data import people, read
+from query_normalization.data import cached, master, people, read
 
 NAME_FIELDS = ["person", "client", "program", "project"]
 MASTER_FIELDS = {"domain": ["name"], "tech": ["name"], "role": ["name", "full_name", "ko_name"]}
@@ -50,10 +49,10 @@ def unique_index(entries, excluded=()):
     return {key: hit for key, hit in index.items() if key not in ambiguous}
 
 
-@cache
+@cached
 def indexes(kind):
     """master 칸은 일치한 칸 이름(name, full_name, ko_name)을 방법으로 남긴다."""
-    names = [(e[f], e["id"], f) for e in read(f"n_master/{kind}.json") for f in MASTER_FIELDS[kind] if e.get(f)]
+    names = [(e[f], e["id"], f) for e in master(kind) for f in MASTER_FIELDS[kind] if e.get(f)]
     found = {"master": unique_index((lookup_key(n), code, f) for n, code, f in names)}
     if kind == "domain":
         return found
@@ -65,7 +64,7 @@ def indexes(kind):
         found["loose"] = unique_index((loose_key(n), code, "loose") for n, code, _ in names)
     if kind == "role":
         found["no_answer"] = {lookup_key(t) for t in dictionary["lookup"].get("no_answer") or []}
-        roles = read("n_master/role.json")
+        roles = master("role")
         found["groups"] = defaultdict(list)
         for r in roles:
             found["groups"][r.get("group")].append(r["id"])
@@ -88,9 +87,9 @@ def program_aliases(programs, projects):
     return aliases
 
 
-@cache
+@cached
 def person_index():
-    """사람 이름 조회 키 → {코드: 방법}. 배포 시작 검사가 부르는 name_index()가 Neo4j를 읽지 않게 따로 둔다."""
+    """사람 이름 조회 키 → {코드: 방법}."""
     index = defaultdict(dict)
     for person in people():
         if name := person["person_name"]:
@@ -98,7 +97,7 @@ def person_index():
     return index
 
 
-@cache
+@cached
 def name_index():
     """고객사·사업·프로젝트 → {조회 키: {코드: 방법}}. 먼저 넣은 방법이 남는다."""
     index = defaultdict(lambda: defaultdict(dict))
@@ -107,12 +106,15 @@ def name_index():
         for name in filter(None, names):
             index[kind][key(name)].setdefault(code, method)
 
-    for client in read("n_master/client.json"):
+    clients = master("client")
+    for client in clients:
         for field in ("name", "display_name", "abbr"):
             add("client", client["id"], [client.get(field)], field, client_key)
+    client_ids = {client["id"] for client in clients}
     for entry in read("nor_dict/client.json")["entries"]:
-        add("client", entry["id"], entry["aliases"], "dictionary", client_key)
-    programs, projects = read("n_master/program.json"), read("n_master/project_master.json")
+        if entry["id"] in client_ids:
+            add("client", entry["id"], entry["aliases"], "dictionary", client_key)
+    programs, projects = master("program"), master("project_master")
     aliases = program_aliases(programs, projects)
     for program in programs:
         add("program", program["id"], [program["name"]], "name")
@@ -135,7 +137,7 @@ def given_name(text):
     return {code: "given_name" for name, codes in person_index().items() if name.endswith(key) for code in codes}
 
 
-@cache
+@cached
 def mention_index():
     """질문에서 찾을 이름 → 코드 (#91). 사람(전체 이름), 고객사, 사업, 프로젝트, 기술(master, 사전)."""
     index = defaultdict(set)
@@ -188,7 +190,7 @@ def role_group(text):
 def domain_group(text):
     """이름에 그 말이 들어간 도메인 코드 ("금융" → 제1금융, 제2금융)."""
     key = DOMAIN_SUFFIX.sub("", lookup_key(text))
-    return [d["id"] for d in read("n_master/domain.json") if len(key) > 1 and spans(d["name"], key)]
+    return [d["id"] for d in master("domain") if len(key) > 1 and spans(d["name"], key)]
 
 
 def resolve(kind, text):

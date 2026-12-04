@@ -32,7 +32,7 @@ from agent.result import details, related
 from cypher_conversion.build import build_cypher
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
-from query_normalization import pipeline
+from query_normalization import data, pipeline
 from query_normalization.data import ROOT
 from query_normalization.matching import FIELDS
 from text2cypher.answer import answer, count_total
@@ -430,8 +430,10 @@ def replayed(body):
 
 
 def base_date():
-    """그래프 Meta의 데이터 기준일('YYYY-MM-DD'). 없으면 None이라 실제 오늘로 계산한다."""
-    rows = run_cypher("MATCH (m:Meta) RETURN m.base_date AS day LIMIT 1", {})
+    """그래프 Meta의 데이터 기준일('YYYY-MM-DD'). 없으면 None이라 실제 오늘로 계산한다.
+    그래프가 다시 적재됐으면 이름 목록도 새로 읽게 한다."""
+    rows = run_cypher("MATCH (m:Meta) RETURN m.base_date AS day, m.loaded_at AS loaded_at LIMIT 1", {})
+    data.version.set(str(rows))
     return str(rows[0]["day"]) if rows and rows[0]["day"] else None
 
 
