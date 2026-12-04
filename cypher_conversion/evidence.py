@@ -30,8 +30,8 @@ from datetime import date
 
 from neo4j import READ_ACCESS
 
-from cypher_conversion.build import (SIDES, STARTED, Params, block_condition, codes, in_house_conditions, or_groups,
-                                     pre_hire_conditions, skill_edge, tech_codes)
+from cypher_conversion.build import (SIDES, STARTED, Params, block_condition, codes, in_house_conditions, measured_anchor,
+                                     or_groups, pre_hire_conditions, skill_edge, tech_codes)
 from cypher_conversion.graph_format import edge_id, raw, subgraph
 from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS
@@ -115,11 +115,13 @@ def evidence_queries(query, ids, today=None):
     params = Params()
     cyphers = []
     grouped = or_groups(query["blocks"])
+    measured = measured_anchor(query)
     for block in query["blocks"]:
         make = PATHS.get(block["type"])
         if make is None or block.get("negate"):
             continue
-        made = make(block, params)
+        # 순위의 기준 블록은 입사 전 이력도 재고 그것만으로도 후보가 되니 근거에 넣는다 (#150)
+        made = history(block, params, True) if block is measured else make(block, params)
         made = made if isinstance(made, list) else [made]
         if block.get("or_group") in grouped:
             met = f"MATCH (p:Person) WHERE p.id IN $ids AND {block_condition(block, params)}\n"

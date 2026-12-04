@@ -86,6 +86,14 @@ def test_compare_shows_both_sides():
     assert len(cyphers) == 4 and all("r.start <= date($today)" in c for c in cyphers)  # days는 기간 합에 든 줄만
 
 
+def test_ranking_anchor_shows_pre_hire_history():
+    """순위의 기준 참여 블록은 입사 전 이력도 재고 그것만으로 후보가 되니 근거에 넣는다 (#150). 일반 검색은 사내 이력만."""
+    cyphers, _ = evidence_queries(CASES["입사 전에만 쓴 기술도 순위 후보"], ["V0001"])
+    assert len(cyphers) == 2 and "PRE_HIRE_SERVED" in cyphers[1]
+    cyphers, _ = evidence_queries(CASES["일반 검색은 사내 이력만"], ["V0001"])
+    assert len(cyphers) == 1
+
+
 # ---------------------------------------------------------------- Neo4j에서 실행
 
 @pytest.fixture(scope="module")
