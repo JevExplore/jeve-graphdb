@@ -172,11 +172,15 @@ def test_group_count_legacy_needs_matching_kind_and_count(by, rows):
         shaped(rows, {"type": "group_count", "by": by}, total=1)
 
 
-@pytest.mark.parametrize("by", [["role"], {"role": 1}, None, 3])
-def test_group_count_broken_by_is_bad_shape(by):
-    """손상된 기록의 by가 목록, dict여도 TypeError(500) 대신 BadShape(409)로 멈춘다 (#145)."""
+@pytest.mark.parametrize("by", [["role"], {"role": 1}, None, 3, "season"])
+@pytest.mark.parametrize("rows", [
+    [{"role_id": "R0001", "role_name": "PM", "count": 3}],                       # 예전 칸
+    [{"group_id": "R0001", "group_name": "PM", "count": 3}],                     # 지금 칸
+])
+def test_group_count_broken_by_is_bad_shape(by, rows):
+    """손상된 기록의 by가 목록, dict, 모르는 기준이면 칸 모양과 상관없이 TypeError(500) 대신 BadShape(409) (#145)."""
     with pytest.raises(BadShape):
-        shaped([{"role_id": "R0001", "role_name": "PM", "count": 3}], {"type": "group_count", "by": by}, total=1)
+        shaped(rows, {"type": "group_count", "by": by}, total=1)
 
 
 TOP = {"type": "top_n", "n": 3, "by": "days"}
