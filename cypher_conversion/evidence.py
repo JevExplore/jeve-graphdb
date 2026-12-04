@@ -8,7 +8,7 @@
 | participation | 사람 → PARTICIPATED_IN → 프로젝트 (+ 그 프로젝트의 고객사, 도메인, 사업) |
 | pre_hire | 사람 → PRE_HIRE_SERVED → 고객사 |
 | has_skill | 사람 → HAS_SKILL → 기술 |
-| worked_with | 사람 ↔ WORKED_WITH ↔ 사람 |
+| worked_with | 사람 ↔ WORKED_WITH ↔ 사람. 같이 일한 곳이 있으면 그 곳에서 같이 한 프로젝트로 가는 두 사람의 참여 선도 (#144) |
 | program_all_stages | 사람 → PARTICIPATED_IN → 프로젝트 → IN_PROGRAM → 사업 |
 | compare | left, right 쪽마다 participation처럼 (입사 전 이력 포함) |
 | person, hire_period | 없음 (사람 노드만) |
@@ -31,7 +31,7 @@ from datetime import date
 from neo4j import READ_ACCESS
 
 from cypher_conversion.build import (SIDES, STARTED, Params, block_condition, codes, in_house_conditions, or_groups,
-                                     pre_hire_conditions, skill_edge, tech_codes)
+                                     partner_conditions, pre_hire_conditions, shared_scope, skill_edge, tech_codes)
 from cypher_conversion.graph_format import edge_id, raw, subgraph
 from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS
@@ -84,10 +84,14 @@ def has_skill(block, params):
 
 
 def worked_with(block, params):
-    conditions = [f"o.id IN {params.add(codes(block['person']))}"]
-    if block.get("min_shared_projects") is not None:
-        conditions.append(f"w.shared_project_count >= {params.add(block['min_shared_projects'])}")
-    return f"MATCH path = (p:Person)-[w:WORKED_WITH]-(o:Person) WHERE p.id IN $ids{also(conditions)}\nRETURN [path] AS paths"
+    """함께 일함 선. 같이 일한 곳이 있으면(#144) 그 곳에서 같이 한 프로젝트와 두 사람의 참여 선도 그린다."""
+    conditions = partner_conditions(block, params)
+    pair = f"MATCH (p:Person)-[w:WORKED_WITH]-(o:Person) WHERE p.id IN $ids{also(conditions)}"
+    out = [f"MATCH path = (p:Person)-[w:WORKED_WITH]-(o:Person) WHERE p.id IN $ids{also(conditions)}\nRETURN [path] AS paths"]
+    if scope := shared_scope(block, params):
+        out.append(f"{pair}\nMATCH (pj:Project) WHERE pj.id IN w.project_ids{also(scope)}\n"
+                   f"MATCH path = (p)-[:PARTICIPATED_IN]->(pj)<-[:PARTICIPATED_IN]-(o)\n{AROUND}\nRETURN [path] + around AS paths")
+    return out
 
 
 def program_all_stages(block, params):
