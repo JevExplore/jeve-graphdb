@@ -399,3 +399,15 @@ def test_retry_program_asks_j2_without_client(monkeypatch):
     assert [q for q, _ in states] == [["target"], ["target"], ["whole"]]
     assert "client" not in states[2][1]
     assert block["program"]["codes"] == ["B0001"] and block["client"]["values"][0]["codes"] == ["C0002"]
+
+
+def test_program_all_stages_hands_program_to_same_name(monkeypatch):
+    """사업 전 단계 블록이 벡터로 정한 사업은 같은 표현의 Text2Cypher names에도 그대로 쓴다 (names를 따로 정하지 않음)."""
+    def resolve(question, block):
+        assert block.get("type") == "program_all_stages", "names는 따로 정하면 안 됨"
+        block["program"] = {"text": "A 사업", "codes": ["B0001"], "status": "confirmed", "method": "jev"}
+    monkeypatch.setattr(projects, "resolve", resolve)
+    name = {"project": {"text": "A 사업", "codes": [], "status": "not_found"}}
+    result = {"blocks": [all_stages()], "names": [name]}
+    pipeline.resolve_projects("A 사업 전 단계를 다 하고 끝나자마자 다른 프로젝트에 투입된 사람", result, {}, {})
+    assert name == {"program": {"text": "A 사업", "codes": ["B0001"], "status": "confirmed", "method": "jev"}}
