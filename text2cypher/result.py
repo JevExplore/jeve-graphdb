@@ -42,9 +42,16 @@ def legacy_group_table(columns):
     return bool(m) and m[1] in KINDS - {"person"} and columns[1:2] == [f"{m[1]}_name"] and len(columns) > 2
 
 
+def legacy_aggregate_table(columns, rows):
+    """#142 전에 저장된 평균·합계 표: 항목별 표에 인원수(people) 말고 계산값 칸(모든 줄이 수나 null)이 있다."""
+    return legacy_group_table(columns) and any(
+        c != "people" and all(r[c] is None or (type(r[c]) in (int, float) and math.isfinite(r[c])) for r in rows)
+        for c in columns[2:])
+
+
 def shape_of(columns, rows, answer_shape, saved=False):
     """칸 목록이 약속한 모양인지 보고 shape를 돌려준다. 안 맞으면 BadShape.
-    saved는 저장된 검색 다시 열기. 그 기록을 저장할 때 없던 검사(top_n 순위값, #145)는 하지 않는다."""
+    saved는 저장된 검색 다시 열기. 예전 모양(#142 전 평균·합계 표)을 받고, 저장할 때 없던 검사(top_n 순위값)는 하지 않는다 (#145)."""
     if (answer_shape or {}).get("type") == "count":
         if columns != ["count"] or len(rows) != 1:
             raise BadShape(f"count는 count 한 칸, 한 줄이어야 한다: {columns}, {len(rows)}줄")
@@ -52,9 +59,9 @@ def shape_of(columns, rows, answer_shape, saved=False):
         if type(count) is not int or count < 0:  # bool도 int라 type으로 본다. 0은 정상 답
             raise BadShape(f"count는 0 이상의 정수여야 한다: {count!r}")
         return {"type": "value"}
-    if (answer_shape or {}).get("type") == "aggregate" and not legacy_group_table(columns):
+    if (answer_shape or {}).get("type") == "aggregate" and not (saved and legacy_aggregate_table(columns, rows)):
         # "또는" 묶음 평균, 합계가 넘어온다 (#142). 블록 변환과 같은 모양.
-        # #142 전에 저장된 항목별 계산 표(role_id, role_name, avg_days)는 아래 표 검사로 받아 다시 열 수 있게 한다 (#145)
+        # 다시 열기만 #142 전에 저장된 항목별 계산 표(role_id, role_name, avg_days)를 아래 표 검사로 받는다 (#145)
         if columns != ["value", "people"] or len(rows) != 1:
             raise BadShape(f"aggregate는 value, people 두 칸, 한 줄이어야 한다: {columns}, {len(rows)}줄")
         value, people = rows[0]["value"], rows[0]["people"]
