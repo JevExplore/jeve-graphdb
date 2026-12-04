@@ -89,10 +89,10 @@ def shape_of(columns, rows, answer_shape, saved=False):
         raise BadShape(f"앞 두 칸은 종류_id, 종류_name이어야 한다: {columns}")
     if any(blank(r[columns[0]]) for r in rows):  # 모든 줄이 비었으면 no_answer로 먼저 거른다
         raise BadShape(f"{columns[0]}가 빈 줄이 있다")
-    if (answer_shape or {}).get("type") == "top_n" and rows and not saved and not any(ranked(rows, c) for c in columns[2:]):
+    if (answer_shape or {}).get("type") == "top_n" and rows and not saved and not ("value" in columns[2:] and ranked(rows, "value")):
         # "또는" 순위 질문이 넘어온다 (#142). 순위값 없이 사람 목록만 오면 무엇으로 순위를 매겼는지 알 수 없다 (#145).
-        # 칸 이름은 프롬프트에서 value로 정했지만 그 전에 저장된 기록(days, project_count 등)도 받게 이름은 보지 않는다
-        raise BadShape(f"top_n은 앞 두 칸 뒤에 순위를 매긴 값(수) 칸이 있어야 한다: {columns}")
+        # 새 검색은 프롬프트대로 value 칸만 본다 (다른 수 칸이 빈 순위값을 가리지 않게). 그 전에 저장된 기록은 saved라 검사하지 않는다
+        raise BadShape(f"top_n은 앞 두 칸 뒤에 순위를 매긴 값 value(수) 칸이 있어야 한다: {columns}")
     return {"type": "table", "kind": m[1]}
 
 
