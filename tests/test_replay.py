@@ -211,6 +211,32 @@ def test_replay_rejects_bad_or_group(replay_env, monkeypatch, group):
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 
+@pytest.mark.parametrize("group", [[], {}, "1", 0])
+def test_replay_rejects_bad_or_group_in_decomposed(replay_env, monkeypatch, group):
+    """분해 결과는 새 세션에 그대로 저장되어 이어 묻기 때 다시 정규화된다. 거기만 잘못된 번호가 있어도 조회 전에 409."""
+    def no_query(*_, **__):
+        raise AssertionError("검증 전에 조회하면 안 된다")
+    monkeypatch.setattr(server, "run_checked", no_query)
+    monkeypatch.setattr(server, "run_cypher", no_query)
+    params = stored_params(fallback={"reason": "AGG"})
+    params["session"]["decomposed"]["blocks"] = [{**b, "or_group": group} for b in params["session"]["decomposed"]["blocks"] * 2]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=params, user_id="u1")
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
+def test_replay_keeps_good_or_group_in_decomposed(replay_env, monkeypatch):
+    """번호가 맞으면(1 이상 정수) 그대로 다시 연다."""
+    monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
+        [{"person_id": "V0001", "person_name": "김민수"}], False, ["person_id", "person_name"]))
+    params = stored_params(fallback={"reason": "AGG"})
+    params["session"]["decomposed"]["blocks"] = [{**b, "or_group": 1} for b in params["session"]["decomposed"]["blocks"] * 2]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=params, user_id="u1")
+    status, got = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200 and got["status"] == "ready"
+
+
 def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay_env, monkeypatch):
     redis = replay_env
 
