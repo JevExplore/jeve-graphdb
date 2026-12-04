@@ -3,7 +3,7 @@ import pytest
 
 from cypher_conversion.build import build_cypher
 from cypher_conversion.evidence import cut, empty, evidence_queries, graph
-from tests.test_cypher import CASES, any_of, block, part, query, v
+from tests.test_cypher import CASES, all_of, any_of, block, grouped, part, query, v
 from text2cypher.guard import check_cypher
 from text2cypher.result import SHOW_ROWS
 
@@ -52,6 +52,19 @@ def test_cut_before_formatting():
 def test_participation_shows_project_surroundings():
     cyphers, _ = evidence_queries(query(part(client=any_of(v(SKT)))), ["V0001"])
     assert len(cyphers) == 1 and "FOR_CLIENT|IN_DOMAIN|IN_PROGRAM" in cyphers[0]
+
+
+JAVA, PYTHON = "S0036", "S0037"
+# (Java, Python 둘 다 보유) 또는 SKT 3번 이상. 한쪽으로만 답이 된 사람은 다른 쪽에 일부만 맞는 이력이 있을 수 있다
+EITHER = query(grouped(1, block("has_skill", tech=all_of(v(JAVA), v(PYTHON)))),
+               grouped(1, part(client=any_of(v(SKT)), min_count=3)))
+
+
+def test_or_group_paths_check_whole_block():
+    """"또는" 묶음 블록의 근거는 그 블록 전체 조건에 맞는 사람만 찾는다 (#142). 묶음 밖 블록은 답인 사람이 이미 다 맞는다."""
+    cyphers, _ = evidence_queries(query(part(role=any_of(v("R0001"))), *EITHER["blocks"]), ["V0001"])
+    assert not cyphers[0].startswith("MATCH (p:Person) WHERE")
+    assert all(c.startswith("MATCH (p:Person) WHERE p.id IN $ids AND (") for c in cyphers[1:])
 
 
 def test_counted_participation_adds_pre_hire():
@@ -108,6 +121,19 @@ def test_client_block_reaches_client(run_cypher):
     assert {e["source"] for e in joined} == set(ids)
     for person in ids:  # 사람마다 자기 참여 선이 경로에 있다
         assert any(i.startswith(f"{person}-PARTICIPATED_IN-") for i in got["paths"][person])
+
+
+def test_or_branch_paths_only_from_met_block(run_cypher):
+    """한쪽 블록으로만 답이 된 사람에게 다른 쪽 블록의 일부만 맞는 이력(기술 하나, 횟수 미달)을 근거로 그리지 않는다."""
+    ids = answer_ids(run_cypher, None, EITHER)
+    skill_ok, skt_ok = ({r["person_id"] for r in run_cypher(*build_cypher(query(b)))} for b in EITHER["blocks"])
+    assert set(ids) - skill_ok and set(ids) - skt_ok  # 양쪽 모두 한쪽으로만 답이 된 사람이 있어야 확인이 된다
+    got = graph(EITHER, ids)
+    types = {e["id"]: e["type"] for e in got["edges"]}
+    for person, found in got["paths"].items():
+        kinds = {types[i] for i in found}
+        assert "HAS_SKILL" not in kinds or person in skill_ok
+        assert not kinds & {"PARTICIPATED_IN", "PRE_HIRE_SERVED"} or person in skt_ok
 
 
 def test_person_only_block_gives_person_nodes(run_cypher):
