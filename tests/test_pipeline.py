@@ -291,6 +291,20 @@ def test_or_measure_reaches_text2cypher(model):
     assert [b.get("or_group") for b in got["result"]["blocks"]] == [1, 1]
 
 
+SPLIT_OR = [{"type": "participation", "client": {"match": "all", "texts": ["SOFA", "KEPLA"]}, "or_group": 1},
+            {"type": "has_skill", "tech": {"match": "all", "texts": ["자바"]}, "or_group": 1}]
+
+
+def test_continue_after_earlier_blocks_cannot_split(model):
+    """앞 검색 조건이 지금은 "또는" 묶음 블록을 나눠야 하는 모양이어도(그래프 갱신) 이어 묻기가 500으로 끝나지 않는다 (#142)."""
+    _, outputs = model
+    outputs.append(output(SKT))
+    first = pipeline.ask("SKT 프로젝트 한 사람")
+    pipeline.SESSIONS[first["session"]]["decomposed"] = output(*copy.deepcopy(SPLIT_OR))  # 다시 열기로 저장된 앞 분해 결과
+    outputs.append(output({**SKT, "role": {"match": "any", "texts": ["PL"]}}, mode="continue"))
+    assert pipeline.ask("그중에 PL만", previous_id=first["session"])["status"] == "ready"
+
+
 def test_shared_without_partner_falls_back(model):
     _, outputs = model
     outputs.append(output(SKT, shape=SHARED))
