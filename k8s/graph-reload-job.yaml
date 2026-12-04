@@ -14,8 +14,11 @@
 #   kubectl -n p2-3 get jobs -l app=jeve-graph-reload -o custom-columns=NAME:.metadata.name,ACTIVE:.status.active
 #
 # 필요한 Secret: graph-load-rds (키 PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD, PGSSLMODE). 값은 Secret에만 둔다.
-# 전용 읽기 계정이 아직 없으면 jev가 쓰는 rds-credentials에서 PG* 키만 복사해 만든다. 코드는 읽기 전용 트랜잭션으로만 읽고
-# RDS는 SSL이 필요해서 PGSSLMODE(require)까지 복사한다. 읽기 전용 계정이 생기면 이 Secret의 값만 바꾼다:
+# RDS 전용 읽기 계정(SELECT만)으로 만든다. 계정 만드는 SQL은 docs/graph_load_standard.md. 읽기 트랜잭션은 이 연결에만 걸려서
+# 계정 권한이 읽기 전용이어야 이 Job이 RDS를 바꿀 수 없다:
+#   kubectl -n p2-3 create secret generic graph-load-rds --from-env-file=graph-load-rds.env   # 파일은 레포 밖에 두고 만든 뒤 지운다
+# 전용 계정이 생기기 전에 첫 --dry-run 확인만 해 볼 때는 jev의 rds-credentials에서 PG* 키를 복사해 임시로 쓸 수 있다.
+# 이 계정은 쓰기 권한이 있으니 확인이 끝나면 Secret을 지우거나 전용 계정 값으로 바꾼다 (CronJob은 켜지 않는다):
 #   kubectl -n p2-3 get secret rds-credentials -o json | jq '{apiVersion:"v1",kind:"Secret",metadata:{name:"graph-load-rds",namespace:"p2-3"},data:(.data|{PGHOST,PGPORT,PGDATABASE,PGUSER,PGPASSWORD,PGSSLMODE})}' | kubectl apply -f -
 apiVersion: batch/v1
 kind: Job

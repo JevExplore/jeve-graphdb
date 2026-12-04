@@ -32,6 +32,9 @@ spec:
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
   jobTemplate:
+    metadata:
+      labels:
+        app: jeve-graph-reload       # Job에도 붙여야 `get jobs -l app=jeve-graph-reload`로 돌고 있는 Job을 찾는다 (아래 template은 Pod 라벨)
     spec:
       backoffLimit: 0                # 실패해도 그래프는 한 트랜잭션이라 원래대로 남음. 다음 주기에 다시 시도
       activeDeadlineSeconds: 900

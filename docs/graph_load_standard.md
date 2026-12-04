@@ -106,9 +106,19 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 - 변경이 없으면 매 주기 "변경 없음"으로 끝나 그래프를 건드리지 않는다. 변경이 있으면 다음 주기(최대 5분)에 반영된다
 - `--base-date`는 jev의 `JEVE_AS_OF`와 같은 날짜로 맞춘다. 두 매니페스트와 jev 배포(`k8s/deployment.yaml`)에 각각 적혀 있어서 기준일을 바꿀 때 같이 고친다. jev는 `20261201`, 여기는 `2026-12-01` 형식인데, `--base-date`는 둘 다 받아 `YYYY-MM-DD`로 통일해 저장한다 (Meta와 비교가 어긋나 매번 재적재되는 일이 없다)
 - 필수 표(`person`, 마스터 6개, `participation`)가 하나라도 비어 있으면 적재하지 않는다. 접속 정보가 빈 DB나 게시가 덜 끝난 DB를 가리켜도 공용 그래프를 비우지 않게 하는 안전장치다. `--live`는 `--dry-run`에서도 같은 검사를 해서 첫 확인 때 바로 드러난다
-- 표는 한 스냅샷이지만 jev가 `final.participation`과 `final.person_tech`를 다른 트랜잭션으로 게시하면 한 주기 동안 둘이 어긋날 수 있다. `data_version`에 두 표가 다 들어 있어서 다음 주기에 바로잡힌다
+- 표는 한 스냅샷(`REPEATABLE READ`)이고, jev는 한 사람의 `final.participation`과 `final.person_tech`를 같은 연결(`rds_sync.sync_final_participations`)에서 반영해서 한 사람 안에서 둘이 어긋나지 않는다. 사람마다 따로 반영되므로 스냅샷에 일부 사람만 새 값일 수 있는데, 다음 주기에 `data_version`이 바뀌어 바로잡힌다
 - Neo4j 데이터베이스는 `NEO4J_DATABASE`가 있으면 그것을, 없으면 드라이버 기본값을 쓴다. 검색 에이전트(`cypher_conversion/run.py`)도 `database`를 지정하지 않아 같은 곳을 읽고 쓴다
-- Secret `graph-load-rds`에는 `PGSSLMODE`도 넣는다. 만드는 법은 `k8s/graph-reload-job.yaml` 상단
+- Secret `graph-load-rds`에는 `PGSSLMODE`도 넣는다. RDS 읽기 트랜잭션은 이 연결에만 걸려서, 이 Secret의 계정에 쓰기 권한이 있으면 Job이 RDS를 바꿀 수도 있다. 그래서 **전용 읽기 계정**을 만들어 쓴다 (관리자 계정으로 `psql`에서 한 번):
+
+  ```sql
+  CREATE ROLE graph_reader LOGIN PASSWORD '<비밀번호는 Secret에만>';
+  GRANT USAGE ON SCHEMA identity, master, final TO graph_reader;
+  GRANT SELECT ON identity.person, master.project, master.client, master.domain, master.program, master.tech, master.role,
+                  final.participation, final.participation_segment, final.segment_role, final.segment_tech, final.person_tech
+    TO graph_reader;
+  ```
+
+  `TABLES`가 읽는 12개 표만 준다. Secret 만드는 법과 첫 `--dry-run` 확인용 임시 방법은 `k8s/graph-reload-job.yaml` 상단
 
 ## 기준값 (2026-12-03 RDS)
 
