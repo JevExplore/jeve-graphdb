@@ -79,8 +79,11 @@ def test_compare_shows_both_sides():
     assert len(cyphers) == 4 and ["PRE_HIRE_SERVED" in c for c in cyphers] == [False, True, False, True]
     sides = [c for c in cyphers if "PARTICIPATED_IN" in c]
     assert "R0001" not in str(sides)  # 코드는 파라미터로
+    assert not any("r.start <= date($today)" in c for c in cyphers)  # count는 예정 이력도 센다
     cyphers, _ = evidence_queries(CASES["비교: 사업끼리 (입사 전 없음)"], ["V0001"])
     assert len(cyphers) == 2 and not any("PRE_HIRE_SERVED" in c for c in cyphers)  # 사업 조건은 입사 전 이력에 없다
+    cyphers, _ = evidence_queries(CASES["비교: 통신 기간이 금융보다 긴 (T23, 입사 전 포함)"], ["V0001"])
+    assert len(cyphers) == 4 and all("r.start <= date($today)" in c for c in cyphers)  # days는 기간 합에 든 줄만
 
 
 # ---------------------------------------------------------------- Neo4j에서 실행

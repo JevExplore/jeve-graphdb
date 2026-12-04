@@ -30,7 +30,7 @@ from datetime import date
 
 from neo4j import READ_ACCESS
 
-from cypher_conversion.build import (SIDES, Params, block_condition, codes, in_house_conditions, or_groups,
+from cypher_conversion.build import (SIDES, STARTED, Params, block_condition, codes, in_house_conditions, or_groups,
                                      pre_hire_conditions, skill_edge, tech_codes)
 from cypher_conversion.graph_format import edge_id, raw, subgraph
 from cypher_conversion.run import driver
@@ -52,19 +52,23 @@ def participation(block, params):
     return history(block, params, counted)
 
 
-def history(block, params, with_pre_hire):
-    """조건에 맞는 사내 이력. with_pre_hire면 입사 전 이력도 (횟수, 기간을 셀 때는 입사 전 이력도 들어가서)."""
-    out = [f"MATCH path = (p:Person)-[r:PARTICIPATED_IN]->(pj:Project) WHERE p.id IN $ids{also(in_house_conditions(block, params))}\n"
-           f"{AROUND}\nRETURN [path] + around AS paths"]
+def history(block, params, with_pre_hire, started_only=False):
+    """조건에 맞는 사내 이력. with_pre_hire면 입사 전 이력도 (횟수, 기간을 셀 때는 입사 전 이력도 들어가서).
+    started_only면 기간 합에 들어가는 줄(시작일이 기준일이나 그 전)만."""
+    started = [STARTED] if started_only else []
+    out = [f"MATCH path = (p:Person)-[r:PARTICIPATED_IN]->(pj:Project) "
+           f"WHERE p.id IN $ids{also([*in_house_conditions(block, params), *started])}\n{AROUND}\nRETURN [path] + around AS paths"]
     pre = pre_hire_conditions(block, params)
     if with_pre_hire and pre is not None:
-        out.append(pre_hire(block, params, pre))
+        out.append(pre_hire(block, params, [*pre, *started]))
     return out
 
 
 def compare(block, params):
-    """두 쪽을 견준 근거라 left, right 이력을 둘 다 그린다. right 이력이 없는 사람은 left만 나온다."""
-    return [cypher for side in SIDES for cypher in history(block[side], params, True)]
+    """두 쪽을 견준 근거라 left, right 이력을 둘 다 그린다. right 이력이 없는 사람은 left만 나온다.
+    days는 시작 안 한 예정 이력과 시작일 없는 이력을 세지 않아서 근거에서도 뺀다 (count는 센다)."""
+    days = block["metric"] == "days"
+    return [cypher for side in SIDES for cypher in history(block[side], params, True, started_only=days)]
 
 
 def pre_hire(block, params, conditions=None):
