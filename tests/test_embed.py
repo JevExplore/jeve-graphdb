@@ -21,13 +21,14 @@ def test_key_follows_model_and_text(monkeypatch):
     assert embed.key("SK하이닉스 KEPLA 1차") != before
 
 
-def test_table_texts_use_display_name():
+def test_table_texts_use_formal_client_name():
     tables = {"client": [{"client_id": "C0001", "name": "에스케이브로드밴드", "display_name": "SK브로드밴드"},
                          {"client_id": "C0002", "name": "KT", "display_name": ""}],
               "project": [{"project_id": "P0001", "name": "IPTV 고도화 ", "client_id": "C0001"},
                           {"project_id": "P0002", "name": "NOVA 1차", "client_id": "C0002"},
                           {"project_id": "P0003", "name": "사내 과제", "client_id": ""}]}
-    assert embed.table_texts(tables) == {"P0001": "SK브로드밴드 IPTV 고도화", "P0002": "KT NOVA 1차", "P0003": "사내 과제"}
+    # n_master/client.json의 name과 같은 정식 이름. 에이전트가 질의 앞에 붙이는 이름도 이것
+    assert embed.table_texts(tables) == {"P0001": "에스케이브로드밴드 IPTV 고도화", "P0002": "KT NOVA 1차", "P0003": "사내 과제"}
 
 
 def test_only_changed_texts_are_embedded():
@@ -83,10 +84,31 @@ def test_ranked_reads_index_and_drops_unknown(index):
     asked = index(["P0002", "P9999", "P0001"])
     assert projects.ranked("NOVA 1차", "SKT") == ["P0002", "P0001"]
     cypher, params = asked[0]
-    assert f"'{projects.INDEX}'" in cypher and params["k"] == projects.CANDIDATES
+    assert f"'{projects.INDEX}'" in cypher
     assert len(params["vector"]) == projects.DIMENSIONS
 
 
 def test_ranked_without_index_finds_nothing(index):
     index(error=ClientError("There is no such vector schema index"))
     assert projects.ranked("NOVA 1차") == []
+
+
+def test_ranked_keeps_single_projects_when_programs_rank_first(index, monkeypatch):
+    """사업 소속이 전부 위에 와도 사업 밖 단일 프로젝트 TOP_K개가 보기에 남는다 (k를 사업 소속 수만큼 늘림)."""
+    members = [f"P{i:04d}" for i in range(1, 151)]
+    singles = [f"P{i:04d}" for i in range(151, 401)]
+    known = {pid: {} for pid in members + singles}
+    monkeypatch.setattr(projects, "masters", lambda: (known, {}, {}, {pid: "B0001" for pid in members}))
+    asked = index(members + singles)
+    order = projects.ranked("주문 고도화")
+    assert asked[0][1]["k"] == len(members) + projects.TOP_K + projects.SPARE
+    ranked_singles = [pid for pid in order[:asked[0][1]["k"]] if pid not in members]
+    assert len(ranked_singles) >= projects.TOP_K
+
+
+def test_compare_ignores_embedding():
+    from graph_load.compare import keyed
+    plain = {"nodes": [{"label": "Project", "props": {"id": "P0001", "name": "A"}}], "edges": []}
+    loaded = {"nodes": [{"label": "Project", "props": {"id": "P0001", "name": "A", "embedding": [0.1], "embedding_key": "k"}}],
+              "edges": []}
+    assert keyed(plain)[0] == keyed(loaded)[0]
