@@ -143,6 +143,8 @@ def main():
         return
     if not args.uri or not args.yes:
         sys.exit("적재하려면 --uri와 --yes를 같이 준다 (대상 그래프의 이 라벨들을 지움)")
+    if broken := rules.missing_ends(graph):  # write()도 막지만, 그 전에 임베딩(OpenAI 비용)부터 쓰지 않게 먼저 멈춘다
+        raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
 
     from dotenv import load_dotenv
     from neo4j import GraphDatabase
