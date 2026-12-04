@@ -9,6 +9,7 @@
   그 그래프와 이어진 선이 있으면 멈춘다
 - 양 끝 노드가 없는 선이 있으면 적재하지 않는다 (표를 받는 사이 RDS가 바뀌었을 수 있음)
 - 지우기부터 Meta까지 한 트랜잭션이라 중간에 실패해도 원래 그래프가 남는다
+- 프로젝트 임베딩(#135, ProjectEmbedding)은 글자가 바뀐 프로젝트만 OpenAI로 새로 만들어 같은 트랜잭션에서 맞춘다 (.env의 OPENAI_API_KEY)
 - 공용 그래프에 다시 적재할 때는 팀에 먼저 알린다
 """
 import argparse
@@ -19,7 +20,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import date
 
-from graph_load import rules
+from graph_load import embed, rules
 from graph_load.compare import save, to_file
 from graph_load.rds import TABLES, read_csv_dir
 
@@ -31,6 +32,7 @@ SCHEMA = [
     *[f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE" for label in rules.LABELS],
     "CREATE INDEX participated_in_pid IF NOT EXISTS FOR ()-[r:PARTICIPATED_IN]-() ON (r.participation_id)",
     "CREATE INDEX pre_hire_pid IF NOT EXISTS FOR ()-[r:PRE_HIRE_SERVED]-() ON (r.participation_id)",
+    *embed.SCHEMA,
 ]
 
 
@@ -66,16 +68,18 @@ class Broken(ValueError):
 MINE = "size(labels({0})) = 1 AND labels({0})[0] IN $managed"  # 라벨이 이 그래프 것 하나뿐인 노드
 
 
-def write(session, graph, info):
-    """제약, 색인을 먼저 만들고, 지우기부터 Meta까지는 한 트랜잭션. 중간에 실패하면 원래 그래프가 그대로 남는다."""
+def write(session, graph, info, embeddings):
+    """제약, 색인을 먼저 만들고, 지우기부터 Meta까지는 한 트랜잭션. 중간에 실패하면 원래 그래프가 그대로 남는다.
+    embeddings는 embed.prepare의 {ID: (key, 벡터)}. 기본값이 없어서 빠뜨리면 TypeError다 (빠뜨린 채 적재하면
+    오류 없이 새 프로젝트 벡터만 빠져서 검색에서 못 찾는다). 임베딩을 안 건드리려면 None을 직접 준다. (쓴 수, 지운 수) 또는 None."""
     if broken := rules.missing_ends(graph):
         raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
     for stmt in SCHEMA:
         session.run(stmt).consume()
-    session.execute_write(replace, graph, info)
+    return session.execute_write(replace, graph, info, embeddings)
 
 
-def replace(tx, graph, info):
+def replace(tx, graph, info, embeddings=None):
     managed = [*rules.LABELS, "Meta"]
     crossing = tx.run(f"MATCH (n)--(o) WHERE {MINE.format('n')} AND NOT ({MINE.format('o')}) RETURN count(*) AS n",
                       managed=managed).single()["n"]
@@ -102,8 +106,11 @@ def replace(tx, graph, info):
             MATCH (a:{a} {{id: r.source}}), (b:{b} {{id: r.target}})
             CREATE (a)-[e:{type_}]->(b) SET e = r.props""", rows)
 
+    # 그래프를 지운 뒤(노드 잠금을 잡은 뒤) 그때 색인과 비교한다. 겹친 적재가 먼저 커밋했어도 이 그래프에 맞춘다
+    counts = embed.apply(tx, embeddings) if embeddings is not None else None
     tx.run("CREATE (m:Meta {id: 'graph'}) SET m = $info, m.id = 'graph', m.base_date = date($info.base_date), "
            "m.loaded_at = datetime()", info=info).consume()
+    return counts
 
 
 def run_batches(tx, cypher, rows):
@@ -138,6 +145,8 @@ def main():
         return
     if not args.uri or not args.yes:
         sys.exit("적재하려면 --uri와 --yes를 같이 준다 (대상 그래프의 이 라벨들을 지움)")
+    if broken := rules.missing_ends(graph):  # write()도 막지만, 그 전에 임베딩(OpenAI 비용)부터 쓰지 않게 먼저 멈춘다
+        raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
 
     from dotenv import load_dotenv
     from neo4j import GraphDatabase
@@ -146,7 +155,9 @@ def main():
     load_dotenv(ROOT / ".env")
     driver = GraphDatabase.driver(args.uri, auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
     with driver.session(database=os.environ.get("NEO4J_DATABASE", "neo4j")) as session:
-        write(session, graph, info)
+        found, made = embed.prepare(session, embed.table_texts(tables))
+        wrote, removed = write(session, graph, {**info, "embedding_model": embed.EMBED_MODEL}, found)
+        print(f"임베딩 씀 {wrote}개, 지움 {removed}개, 새로 임베딩 {made}개")
         counts = session.run("MATCH (n) RETURN labels(n)[0] AS l, count(*) AS n ORDER BY l").data()
         print("적재 후", counts)
     driver.close()

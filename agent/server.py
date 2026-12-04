@@ -32,7 +32,7 @@ from agent.result import details, related
 from cypher_conversion.build import build_cypher
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
-from query_normalization import pipeline
+from query_normalization import data, pipeline
 from query_normalization.data import ROOT
 from query_normalization.matching import FIELDS
 from text2cypher.answer import answer, count_total
@@ -338,6 +338,12 @@ def _valid_decided_item(item):
     return isinstance(clients, (list, tuple)) and all(isinstance(c, str) for c in clients)
 
 
+def _valid_or_group(block):
+    """"또는" 묶음 번호 (#142). Text2Cypher 기록은 check_block을 거치지 않아 여기서 본다 (리스트면 묶음을 만들다 TypeError)."""
+    group = block.get("or_group")
+    return group is None or (type(group) is int and group >= 1)
+
+
 def _validate_replay_metadata(result, session):
     """저장된 result·session의 중첩 필드를 DB 실행 전에 검증해 손상된 기록이 500으로 새지 않게 한다."""
     if not isinstance(result, dict) or not isinstance(session, dict):
@@ -361,7 +367,13 @@ def _validate_replay_metadata(result, session):
                 return False
         if (per := b.get("period")) is not None and not _valid_period(per):
             return False
+        if not _valid_or_group(b):
+            return False
     if not isinstance(session.get("question"), str) or not isinstance(session.get("decomposed"), dict):
+        return False
+    # 분해 결과는 새 세션에 그대로 저장되어 이어 묻기 때 다시 정규화된다 (matching.match가 or_group으로 묶음을 만든다)
+    earlier = session["decomposed"].get("blocks", [])
+    if not isinstance(earlier, list) or not all(isinstance(b, dict) and _valid_or_group(b) for b in earlier):
         return False
     decided = session.get("decided", [])
     return isinstance(decided, list) and all(_valid_decided_item(item) for item in decided)
@@ -430,8 +442,10 @@ def replayed(body):
 
 
 def base_date():
-    """그래프 Meta의 데이터 기준일('YYYY-MM-DD'). 없으면 None이라 실제 오늘로 계산한다."""
-    rows = run_cypher("MATCH (m:Meta) RETURN m.base_date AS day LIMIT 1", {})
+    """그래프 Meta의 데이터 기준일('YYYY-MM-DD'). 없으면 None이라 실제 오늘로 계산한다.
+    그래프가 다시 적재됐으면 이름 목록도 새로 읽게 한다."""
+    rows = run_cypher("MATCH (m:Meta) RETURN m.base_date AS day, m.loaded_at AS loaded_at LIMIT 1", {})
+    data.version.set(str(rows))
     return str(rows[0]["day"]) if rows and rows[0]["day"] else None
 
 

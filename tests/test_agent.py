@@ -186,6 +186,12 @@ def clients(*codes):
      {"program": {"code": "B0001", "name": "이름"}, "criteria": "collab"}),
     ([block("program_all_stages", program=value("B0001"))], {"program": {"code": "B0001", "name": "이름"}, "criteria": "program"}),
     ([block("hire_period", period={"kind": "recent_years", "value": 3})], {}),
+    # "또는" 묶음(#142)은 사람마다 맞은 쪽이 달라 빼고, 묶음 밖 조건만 본다
+    ([{**block(client=clients("C0001")), "or_group": 1}, {**block(domain=clients("D0006")), "or_group": 1}], {}),
+    ([block(client=clients("C0001")), {**block(program=value("B0001")), "or_group": 1},
+      {**block("has_skill", tech=clients("S0001")), "or_group": 1}], {"client": {"code": "C0001", "name": "이름"}}),
+    ([{**block("worked_with", person=value("V0001")), "or_group": 1}, {**block(client=clients("C0001")), "or_group": 1}], {}),
+    ([{**block(client=clients("C0001")), "or_group": 2}], {"client": {"code": "C0001", "name": "이름"}}),  # 혼자인 번호는 묶음 아님
 ])
 def test_context(agent, blocks, expected):
     none = dict.fromkeys(("program", "client", "criteria", "period"))
@@ -224,6 +230,52 @@ def test_people_skips_missing_node():
     found = evidence(["V0001", "V0002"])
     del found["nodes"][0]
     assert [p["person_id"] for p in result.people(["V0001", "V0002"], found, None)] == ["V0002"]
+
+
+def ref(code):
+    return {"id": code, "name": code}
+
+
+@pytest.mark.parametrize("shape, blocks, expected", [
+    ("find", [block(client=clients("C0001"))],
+     ["이 중 R0001 역할을 맡은 사람", "이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
+    ("find", [block(client=clients("C0001"), min_count=5)], ["이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
+    ("find", [block(role=clients("R0002"))], ["이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
+    ("find", [block(client=clients("C0001")), block(client=clients("C0002"))],
+     ["이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
+    ("find", [block(client=clients("C0001")), block("has_skill", tech=clients("S0001")), block("hire_period", min_years=3)],
+     ["이 중 R0001 역할을 맡은 사람", "이 중 S0002 기술을 보유한 사람", "이 중 S0003 기술을 보유한 사람"]),
+    ("top_n", [block(client=clients("C0001"))], []),
+    # 이력이 "또는" 묶음에 들면 역할 질문은 만들지 않는다 (#142)
+    ("find", [{**block(client=clients("C0001")), "or_group": 1}, {**block("has_skill", tech=clients("S0001")), "or_group": 1}],
+     ["이 중 S0002 기술을 보유한 사람", "이 중 S0003 기술을 보유한 사람"]),
+    ("find", [block(client=clients("C0001")), {**block("has_skill", tech=clients("S0002")), "or_group": 1},
+              {**block("has_skill", tech=clients("S0003")), "or_group": 1}],
+     ["이 중 R0001 역할을 맡은 사람", "이 중 S0001 기술을 보유한 사람"]),
+])
+def test_follow_ups(shape, blocks, expected):
+    """절반에 가깝게 나누는 것부터. 모두 가진 것(S0009), 질문에 나온 것, 결과에 없는 사람(V0009)의 것, 이름이 없는 것은 뺀다."""
+    skills = {"V0001": ["S0009", "S0001", "S0002"], "V0002": ["S0009", "S0001", "S0002"],
+              "V0003": ["S0009", "S0003"], "V0004": ["S0009"], "V0009": ["S0008"]}
+    edges = [{"id": f"{i}-PARTICIPATED_IN-P0001", "source": i, "attrs": {"roles": [ref("R0001")] if i < "V0003" else []}}
+             for i in skills]
+    found = evidence(skills, edges)
+    found["nodes"] = [{"id": i, "attrs": {"top_skills": [ref(s) for s in held]}} for i, held in skills.items()]
+    found["nodes"][0]["attrs"]["top_skills"].append({"id": "S0000", "name": None})
+    del found["paths"]["V0009"]
+    assert result.follow_ups({"blocks": blocks, "answer_shape": {"type": shape}}, found) == expected
+
+
+def test_ready_has_follow_ups(agent, monkeypatch):
+    """사람이 없는 답이면 빈 배열."""
+    _, outputs, rows = agent
+    outputs += [output(SKT), output(SKT)]
+    assert question("SKT 프로젝트 한 사람")[1]["follow_ups"] == []
+    rows += [{"person_id": i, "person_name": "이름"} for i in ("V0001", "V0002")]
+    found = evidence(["V0001", "V0002"])
+    found["nodes"][1] = {**found["nodes"][1], "attrs": {**found["nodes"][1]["attrs"], "top_skills": []}}
+    monkeypatch.setattr(result, "graph", lambda *_: found)
+    assert question("SKT 프로젝트 한 사람")[1]["follow_ups"] == ["이 중 Java 기술을 보유한 사람"]
 
 
 @pytest.mark.parametrize("found, day", [([{"day": Date(2026, 12, 1)}], "2026-12-01"), ([{"day": None}], None), ([], None)])

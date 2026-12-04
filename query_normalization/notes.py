@@ -1,5 +1,5 @@
 from query_normalization import projects
-from query_normalization.data import people, read
+from query_normalization.data import master, people
 from query_normalization.matching import NAME_FIELDS, value_objects
 
 COUNTS = {2: "두 ", 3: "세 ", 4: "네 "}
@@ -14,7 +14,7 @@ SCOPE_MESSAGE = "{} 사업에 '{}'에 맞는 프로젝트가 없어서 검색할
 
 
 def found_notes(blocks):
-    """후보나 역할 묶음을 모두 넣었거나, 성을 뺀 이름이나 Jev로 고객사·사업·프로젝트를 찾은 값을 알리는 문장. 같은 값은 한 번만."""
+    """후보나 묶음을 모두 넣었거나, 성을 뺀 이름이나 Jev로 이름·분야를 찾은 값을 알리는 문장. 같은 값은 한 번만."""
     full = {p["person_id"]: p["person_name"] for p in people()}
     notes = {}
     for kind, value in value_objects(blocks):
@@ -27,10 +27,13 @@ def found_notes(blocks):
                 what, names = f"프로젝트 {n}개를", f"{names} 외 {n - SHOWN}개"
             notes[f"{said}에 맞는 {what} 찾았어요: {names}"] = None
         elif value.get("method") == "jev" and kind == "client":
-            name = next(c["display_name"] for c in read("n_master/client.json") if c["id"] in value["codes"])
+            name = next(c["display_name"] for c in master("client") if c["id"] in value["codes"])
             notes[f"'{text}'에 맞는 고객사를 찾았어요: {name}"] = None
+        elif value.get("method") in ("jev", "group") and kind == "domain":
+            names = ", ".join(d["name"] for d in master("domain") if d["id"] in value["codes"])
+            notes[f"'{text}'에 맞는 분야를 찾았어요: {names}"] = None
         elif value.get("method") == "group":
-            names = ", ".join(r["name"] for r in read("n_master/role.json") if r["id"] in value["codes"])
+            names = ", ".join(r["name"] for r in master("role") if r["id"] in value["codes"])
             notes[f"'{text}'에 맞는 역할을 모두 조건에 넣었어요: {names}"] = None
         elif value.get("method") == "all_candidates":
             notes[f"'{text}'님이 {COUNTS.get(n, n)}명이라 모두 조건에 넣었어요." if kind == "person"

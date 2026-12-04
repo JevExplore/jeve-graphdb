@@ -262,6 +262,61 @@ def test_check_shared(blocks, preset, first, fallback):
     assert got["blocks"][0]["type"] == first and got["fallback"] == fallback
 
 
+PM_OR = {"type": "participation", "role": {"match": "any", "texts": ["PM"]}, "or_group": 1}
+SKT_OR = {**SKT, "or_group": 1}
+LONGEST = {"type": "top_n", "n": 3, "by": "days"}
+
+
+@pytest.mark.parametrize("blocks, shape, preset, fallback", [
+    ([SKT_OR, PM_OR], LONGEST, None, {"reason": "AGG"}),
+    ([SKT_OR, PM_OR], {"type": "group_count", "by": "role"}, None, {"reason": "AGG"}),
+    ([SKT_OR, PM_OR], {"type": "aggregate", "func": "avg", "field": "days"}, None, {"reason": "AGG"}),
+    ([SKT_OR, PM_OR], {"type": "find"}, None, None),  # 찾기, 세기는 블록으로 OR을 그대로 검색한다
+    ([SKT, PM_OR], LONGEST, None, None),  # 번호가 혼자면 묶음이 아니다
+    ([SKT_OR, PM_OR], LONGEST, {"reason": "ORDER"}, {"reason": "ORDER"}),
+])
+def test_check_or_measure(blocks, shape, preset, fallback):
+    """"또는" 묶음 순위, 항목별 세기, 계산은 Cypher 변환이 막으므로 Text2Cypher로 넘긴다 (#142)."""
+    got = output(*blocks, fallback=preset, shape=shape)
+    pipeline.check_or_measure(got)
+    assert got["fallback"] == fallback
+
+
+def test_or_measure_reaches_text2cypher(model):
+    """변환 검사 실패로 다시 분해하다 끝나지 않고 fallback으로 넘어간다."""
+    _, outputs = model
+    outputs.append(output(SKT_OR, PM_OR, shape=LONGEST))
+    got = pipeline.ask("SKT나 PM 제일 오래 한 3명")
+    assert got["status"] == "ready" and got["result"]["fallback"] == {"reason": "AGG"}
+    assert [b.get("or_group") for b in got["result"]["blocks"]] == [1, 1]
+
+
+SPLIT_OR = [{"type": "participation", "client": {"match": "all", "texts": ["SOFA", "KEPLA"]}, "or_group": 1},
+            {"type": "has_skill", "tech": {"match": "all", "texts": ["자바"]}, "or_group": 1}]
+
+
+def test_continue_after_earlier_blocks_cannot_split(model):
+    """앞 검색 조건이 지금은 "또는" 묶음 블록을 나눠야 하는 모양이어도(그래프 갱신) 이어 묻기가 500으로 끝나지 않는다 (#142)."""
+    _, outputs = model
+    outputs.append(output(SKT))
+    first = pipeline.ask("SKT 프로젝트 한 사람")
+    pipeline.SESSIONS[first["session"]]["decomposed"] = output(*copy.deepcopy(SPLIT_OR))  # 다시 열기로 저장된 앞 분해 결과
+    outputs.append(output({**SKT, "role": {"match": "any", "texts": ["PL"]}}, mode="continue"))
+    assert pipeline.ask("그중에 PL만", previous_id=first["session"])["status"] == "ready"
+
+
+def test_continue_keeps_earlier_names_when_blocks_split(model):
+    """앞 조건(SOFA, KEPLA)을 빼는 이어 묻기는 앞 질문 문장에 그 이름이 없어도 빠진 이름으로 보지 않는다.
+    분해를 한 번만 부르고(다시 분해하지 않고) ready로 끝나야 한다."""
+    calls, outputs = model
+    outputs.append(output(SKT))
+    first = pipeline.ask("그중 PM만")
+    pipeline.SESSIONS[first["session"]]["decomposed"] = output(*copy.deepcopy(SPLIT_OR))
+    outputs.append(output({"type": "has_skill", "tech": {"match": "all", "texts": ["자바"]}}, mode="continue"))
+    got = pipeline.ask("SOFA랑 KEPLA 조건은 빼고 자바만", previous_id=first["session"])
+    assert got["status"] == "ready" and len(calls) == 2
+
+
 def test_shared_without_partner_falls_back(model):
     _, outputs = model
     outputs.append(output(SKT, shape=SHARED))
@@ -411,12 +466,12 @@ def test_jev_undecided_ends(model, judge, answer):
 
 def test_jev_failures_end_together(model, judge):
     (_, outputs), (_, answers) = model, judge
-    outputs.append(output({**MONGO, "domain": {"match": "any", "texts": ["금융"]}}))
+    outputs.append(output({**MONGO, "domain": {"match": "any", "texts": ["반도체"]}}))
     answers += [{"choice": jev.UNSURE_LABEL, "probabilities": {jev.UNSURE_LABEL: 0.9}},
                 {"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.7}}]
-    got = pipeline.ask("SKT 금융 프로젝트에서 몽고 쓴 사람")
-    assert got["message"] == "'금융', '몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요."
-    assert [(f["field"], f["text"]) for f in got["not_found"]] == [("domain", "금융"), ("tech", "몽고")]
+    got = pipeline.ask("SKT 반도체 프로젝트에서 몽고 쓴 사람")
+    assert got["message"] == "'반도체', '몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요."
+    assert [(f["field"], f["text"]) for f in got["not_found"]] == [("domain", "반도체"), ("tech", "몽고")]
 
 
 @pytest.mark.parametrize("question, text, found", [
@@ -553,6 +608,78 @@ def test_missing_name_decomposes_again(model):
     outputs += [output(JAVA, names=[{"field": "client", "text": "SKT"}]), output({**SKT, **JAVA})]
     got = pipeline.ask("SKT 프로젝트에서 Java 쓴 사람")
     assert got["status"] == "ready" and calls[1] == ("SKT 프로젝트에서 Java 쓴 사람", None, ["SKT"])
+
+
+@pytest.mark.parametrize("question, block, left", [
+    ("SK쉴더스 무인 경비 앱 이관 지원 한 사람",
+     {"client": {"match": "any", "texts": ["SK쉴더스"]}, "project": {"text": "무인 경비 앱 이관"}}, {}),
+    ("SK쉴더스 2018년 IDC 인프라 운영 한 사람",
+     {"client": {"match": "any", "texts": ["SK쉴더스"]}, "project": {"text": "IDC 인프라", "conditions": "2018년"},
+      "role": {"match": "any", "texts": ["운영"]}, "period": {"kind": "range", "from": "2018-01-01", "to": "2018-12-31"}}, {}),
+    ("2020년 이후 방위사업청 방산 계약 관리 시스템 PMO 지원에서 PMO 한 사람",
+     {"client": {"match": "any", "texts": ["방위사업청"]}, "project": {"text": "방산 계약 관리 시스템"},
+      "role": {"match": "any", "texts": ["PMO"]}, "period": {"kind": "range", "from": "2020-01-01"}},
+     {"role": ["PMO"], "period": {"kind": "range", "from": "2020-01-01"}}),
+    ("2018-07-01 이후 SK쉴더스 2018년 IDC 인프라 운영 한 사람",
+     {"project": {"text": "IDC 인프라 운영"}, "period": {"kind": "range", "from": "2018-07-01"}},
+     {"period": {"kind": "range", "from": "2018-07-01"}}),
+    ("세스코 고객 포털 PoC 한 사람, 세스코 고객포털 POC",
+     {"client": {"match": "any", "texts": ["세스코"]}, "project": {"text": "고객 포털 PoC"}}, {}),
+])
+def test_split_project_name_joined(model, question, block, left):
+    """나뉘어 온 프로젝트 이름은 전체 이름으로 찾고, 이름 속 말은 조건에서 뺀다. 이름 밖에도 나온 말은 남긴다."""
+    calls, outputs = model
+    outputs.append(output({"type": "participation", **block}))
+    (got,) = pipeline.ask(question)["result"]["blocks"]
+    assert len(calls) == 1 and got.pop("project")["text"] in question and got.pop("type") == "participation"
+    assert {k: [v["text"] for v in x["values"]] if "values" in x else x for k, x in got.items()} == left
+
+
+@pytest.mark.parametrize("names", [
+    [{"field": "client", "text": "SK쉴더스"}, {"field": "project", "text": "무인 경비 앱 이관 지원"}],
+    [{"field": "client", "text": "SK쉴더스 무인 경비 앱 이관 지원"}],
+])
+def test_split_project_name_joined_in_names(model, names):
+    _, outputs = model
+    outputs.append(output(fallback={"reason": "ORDER"}, names=names))
+    got = pipeline.ask("SK쉴더스 무인 경비 앱 이관 지원 끝나고 바로 다른 프로젝트 한 사람")["result"]["names"]
+    assert [(n["field"], n["text"]) for n in got] == [("project", "SK쉴더스 무인 경비 앱 이관 지원")]
+
+
+def test_dropped_project_name_still_ends(model):
+    """고객사만 오고 프로젝트가 빠졌으면 되돌리지 않는다."""
+    _, outputs = model
+    outputs += [output({"type": "participation", "client": {"match": "any", "texts": ["SK쉴더스"]}})] * 2
+    assert pipeline.ask("SK쉴더스 무인 경비 앱 이관 지원 한 사람")["status"] == "end"
+
+
+def test_continue_keeps_earlier_conditions(model):
+    """앞 검색에서 이어 온 역할, 기간은 새 프로젝트 이름에 들어 있어도 남긴다."""
+    _, outputs = model
+    pmo = {"type": "participation", "role": {"match": "any", "texts": ["PMO"]}}
+    year = {"type": "participation", "period": {"kind": "range", "from": "2026-01-01", "to": "2026-12-31"}}
+    outputs += [output(pmo), output({**pmo, "project": {"text": "방산 계약 관리 시스템"}}, mode="continue"),
+                output(year), output({**year, "project": {"text": "정유 공정 시스템 운영"}}, mode="continue")]
+    first = pipeline.ask("PMO 한 사람")
+    second = pipeline.ask("그중 방위사업청 방산 계약 관리 시스템 PMO 지원 한 사람", previous_id=first["session"])
+    (block,) = second["result"]["blocks"]
+    assert block["project"]["codes"] == ["P0469"] and block["role"]["values"][0]["text"] == "PMO"
+    first = pipeline.ask("올해 프로젝트 한 사람")
+    second = pipeline.ask("그중 SK에너지 2026년 정유 공정 시스템 운영 한 사람", previous_id=first["session"])
+    (block,) = second["result"]["blocks"]
+    assert block["project"]["codes"] == ["P0989"] and block["period"] == year["period"]
+
+
+def test_continue_ignores_words_in_earlier_name(model):
+    """앞 프로젝트 이름에 든 말("운영")은 이어 온 조건이 아니다."""
+    _, outputs = model
+    before = {"type": "participation", "project": {"text": "SK쉴더스 2018년 IDC 인프라 운영"}}
+    added = {"type": "participation", "project": {"text": "정유 공정 시스템"}, "role": {"match": "any", "texts": ["운영"]}}
+    outputs += [output(before), output(before, added, mode="continue")]
+    first = pipeline.ask("SK쉴더스 2018년 IDC 인프라 운영 한 사람")
+    second = pipeline.ask("그중 SK에너지 2026년 정유 공정 시스템 운영도 한 사람", previous_id=first["session"])
+    assert [b["project"]["codes"] for b in second["result"]["blocks"]] == [["P0455"], ["P0989"]]
+    assert "role" not in second["result"]["blocks"][1]
 
 
 def test_missing_name_twice_ends(model):

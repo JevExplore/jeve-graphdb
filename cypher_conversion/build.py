@@ -299,7 +299,7 @@ FIELDS = {
     "person": {"person"},
     "hire_period": {"basis", "period", "min_years", "max_years"},
 }
-COMMON_FIELDS = {"type", "negate"}
+COMMON_FIELDS = {"type", "negate", "or_group"}
 REQUIRED = {"worked_with": {"person"}, "program_all_stages": {"program"}, "person": {"person"}}
 
 ONE_VALUE = {"project", "program", "person"}           # 값 객체 하나
@@ -371,6 +371,9 @@ def check_block(block):
     # 문자열 "false"는 참으로 읽혀 조건이 조용히 뒤집힌다
     if "negate" in block and not isinstance(block["negate"], bool):
         raise ValueError(f"negate는 true/false여야 한다: {block['negate']!r}")
+    group = block.get("or_group")
+    if group is not None and (not isinstance(group, int) or isinstance(group, bool) or group < 1):
+        raise ValueError(f"or_group은 1 이상의 정수여야 한다: {group!r}")
     for name, field in block.items():
         if field is None or name in COMMON_FIELDS:
             continue
@@ -437,14 +440,52 @@ def check_query(query):
     for b in query["blocks"]:
         check_block(b)
     check_shape(query)
+    # 재는 블록(anchor)이 "또는" 묶음에 들면, 묶음의 다른 블록으로 답이 된 사람도 그 블록 기준으로 잰다
+    if query["answer_shape"]["type"] in MEASURED_SHAPES and or_groups(query["blocks"]):
+        raise ValueError(f"\"또는\" 묶음이 있는 {query['answer_shape']['type']} 질문은 Text2Cypher로 처리한다")
 
 
 # ---------------------------------------------------------------- 조합과 결과 형태
+#
+# 블록끼리는 AND다. or_group 번호가 같은 블록끼리만 OR로 묶는다 (#142).
+# "SKT 해본 사람 중에 PM이나 자바" → SKT(번호 없음), PM(1), 자바(1) → SKT AND (PM OR 자바)
+# 번호가 같은 블록이 하나뿐이면 묶을 게 없어 AND로 본다.
+
+MEASURED_SHAPES = {"top_n", "group_count", "aggregate"}
+
+
+def or_groups(blocks):
+    """{or_group 번호: 블록 목록}. 블록이 둘 이상인 묶음만."""
+    groups = {}
+    for b in blocks:
+        if b.get("or_group") is not None:
+            groups.setdefault(b["or_group"], []).append(b)
+    return {k: g for k, g in groups.items() if len(g) > 1}
+
+
+def and_blocks(blocks):
+    """답인 사람 모두에게 맞는 블록. "또는" 묶음에 든 블록은 뺀다."""
+    grouped = or_groups(blocks)
+    return [b for b in blocks if b.get("or_group") not in grouped]
+
 
 def block_condition(block, params):
     """블록 하나 → 조건식. 블록 검사는 build_cypher의 check_query가 먼저 한다."""
     condition = BLOCKS[block["type"]](block, params)
     return f"NOT ({condition})" if block.get("negate") else f"({condition})"
+
+
+def combined_conditions(blocks, params):
+    """블록 순서대로 조건식 목록. "또는" 묶음은 처음 나온 자리에 OR로 묶은 식 하나로 들어간다."""
+    grouped, out, done = or_groups(blocks), [], set()
+    for b in blocks:
+        group = b.get("or_group")
+        if group not in grouped:
+            out.append(block_condition(b, params))
+        elif group not in done:
+            done.add(group)
+            out.append("(" + " OR ".join(block_condition(g, params) for g in grouped[group]) + ")")
+    return out
 
 
 # ---------------------------------------------------------------- 결과 형태
@@ -602,7 +643,7 @@ def build_cypher(query, today=None):
     check_query(query)
     shape = query["answer_shape"]["type"]
     params = Params()
-    conditions = [block_condition(b, params) for b in query["blocks"]]
+    conditions = combined_conditions(query["blocks"], params)
     lines = ["MATCH (p:Person)"]
     if conditions:
         lines.append("WHERE " + "\n  AND ".join(conditions))

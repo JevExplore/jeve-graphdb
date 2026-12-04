@@ -199,6 +199,64 @@ def test_replay_rejects_unsafe_fallback_cypher_before_neo4j(replay_env, monkeypa
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 
+@pytest.mark.parametrize("group", [[], {}, "1", 0, True, 1.0])
+def test_replay_rejects_bad_or_group(replay_env, monkeypatch, group):
+    """Text2Cypher 기록은 check_block을 거치지 않는다. 잘못된 or_group이 조회 뒤 context()에서 500으로 새지 않고 409 (#142)."""
+    monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
+        [{"person_id": "V0001", "person_name": "김민수"}], False, ["person_id", "person_name"]))
+    params = stored_params(fallback={"reason": "AGG"})
+    params["result"]["blocks"] = [{**b, "or_group": group} for b in params["result"]["blocks"] * 2]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=params, user_id="u1")
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
+@pytest.mark.parametrize("group", [[], {}, "1", 0])
+def test_replay_rejects_bad_or_group_in_decomposed(replay_env, monkeypatch, group):
+    """분해 결과는 새 세션에 그대로 저장되어 이어 묻기 때 다시 정규화된다. 거기만 잘못된 번호가 있어도 조회 전에 409."""
+    def no_query(*_, **__):
+        raise AssertionError("검증 전에 조회하면 안 된다")
+    monkeypatch.setattr(server, "run_checked", no_query)
+    monkeypatch.setattr(server, "run_cypher", no_query)
+    params = stored_params(fallback={"reason": "AGG"})
+    params["session"]["decomposed"]["blocks"] = [{**b, "or_group": group} for b in params["session"]["decomposed"]["blocks"] * 2]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=params, user_id="u1")
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
+def test_replay_opens_legacy_group_count(replay_env, monkeypatch):
+    """#142 전에 저장된 Text2Cypher 항목별 세기(role_id, role_name, count)는 다시 열린다. 사람 목록은 409."""
+    params = stored_params(fallback={"reason": "AGG"})
+    params["result"]["answer_shape"] = {"type": "group_count", "by": "role"}
+    body = server.Replay(questions=["q"], cypher="MATCH (r:Role) RETURN r.id AS role_id, r.name AS role_name, 1 AS count",
+                         cypher_params=params, user_id="u1")
+    monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
+        [{"role_id": "R0001", "role_name": "PM", "count": 3}], False, ["role_id", "role_name", "count"]))
+    status, got = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200 and got["shape"] == {"type": "table", "kind": "role"}
+    for rows in ([{"role_id": "R0001", "role_name": "PM", "person_count": 3}], []):  # 인원수 칸 이름이 다른 기록, 지금은 0행
+        monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False, rows=rows: (
+            rows, False, ["role_id", "role_name", "person_count"]))
+        status, got = call_result(server.post_replay(body, x_internal_token=None))
+        assert status == 200 and got["shape"] == {"type": "table", "kind": "role"} and got["total"] == len(rows)
+    monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
+        [{"person_id": "V0001", "person_name": "김민수"}], False, ["person_id", "person_name"]))
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
+def test_replay_keeps_good_or_group_in_decomposed(replay_env, monkeypatch):
+    """번호가 맞으면(1 이상 정수) 그대로 다시 연다."""
+    monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
+        [{"person_id": "V0001", "person_name": "김민수"}], False, ["person_id", "person_name"]))
+    params = stored_params(fallback={"reason": "AGG"})
+    params["session"]["decomposed"]["blocks"] = [{**b, "or_group": 1} for b in params["session"]["decomposed"]["blocks"] * 2]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=params, user_id="u1")
+    status, got = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200 and got["status"] == "ready"
+
+
 def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay_env, monkeypatch):
     redis = replay_env
 

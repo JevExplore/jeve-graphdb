@@ -42,6 +42,19 @@ def test_role_group(text, codes, method):
     assert (value["codes"], value.get("method")) == (codes, method)
 
 
+@pytest.mark.parametrize("text, codes", [
+    ("금융", ["D0007", "D0008"]),
+    ("금융권", ["D0007", "D0008"]),
+    ("제조업", ["D0002", "D0004", "D0005"]),
+    ("물류", ["D0003"]),
+    ("반도체", []),
+    ("업", []),
+    ("BA", []),
+])
+def test_domain_group(text, codes):
+    assert term_value("domain", text)["codes"] == codes
+
+
 @pytest.mark.parametrize("text", ["관리", "관리 역할"])
 def test_role_group_keeps_no_answer(monkeypatch, text):
     monkeypatch.setitem(indexes("role"), "no_answer", {"관리"})
@@ -106,6 +119,32 @@ def test_two_programs_split():
     assert [b["program"]["codes"] for b in blocks] == [["B0011"], ["B0012"]]
     assert [[v["codes"] for v in b["role"]["values"]] for b in blocks] == [[["R0001"]], [["R0001"]]]
     assert not any("client" in b for b in blocks)
+
+
+def participated(*names, match_="all", **extra):
+    return {"type": "participation", "negate": False, "client": {"match": match_, "texts": list(names)}, **extra}
+
+
+def java_held(**extra):
+    return {"type": "has_skill", "negate": False, "tech": {"match": "all", "texts": ["자바"]}, **extra}
+
+
+def test_split_block_in_or_group_unsupported():
+    """(SOFA 그리고 KEPLA) 또는 자바: 나눈 사업 블록에 같은 번호가 붙으면 SOFA 또는 KEPLA 또는 자바가 된다 (#142)."""
+    with pytest.raises(Unsupported, match="또는"):
+        match({"blocks": [participated("SOFA", "KEPLA", or_group=1), java_held(or_group=1)]})
+
+
+def test_split_block_with_lone_number_stays_and():
+    """번호가 혼자면 묶음이 아니라서 나누되, 나눈 블록끼리 묶이지 않게 번호를 뗀다."""
+    blocks = match({"blocks": [participated("SOFA", "KEPLA", or_group=1), java_held()]})["blocks"]
+    assert [b.get("program", {}).get("codes") for b in blocks] == [["B0011"], ["B0012"], None]
+    assert not any("or_group" in b for b in blocks)
+
+
+def test_or_group_kept_when_not_split():
+    blocks = match({"blocks": [java_held(or_group=1), participated("SKT", match_="any", or_group=1)]})["blocks"]
+    assert [b.get("or_group") for b in blocks] == [1, 1]
 
 
 @pytest.mark.parametrize("texts", [["SKT", "SOFA"], ["SOFA", "KEPLA"]])

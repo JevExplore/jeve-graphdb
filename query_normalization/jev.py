@@ -8,9 +8,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from dotenv import load_dotenv
 
-from query_normalization.data import ROOT, read
+from query_normalization.data import ROOT, cached, master
 
 AUTO_THRESHOLD = 0.85
+DOMAIN_THRESHOLD = 0.7  # 보기가 10개뿐이고 0.7을 넘은 답은 맞아서 낮춘다 (#130)
 NONE_LABEL, UNSURE_LABEL = "해당 없음", "판단 불가"
 RETRY_STATUS, ATTEMPTS, TIMEOUT = (429, 529), 2, 10
 TASK = "인재 검색 질문 속 표현을 회사 표준 목록에 연결한다"
@@ -35,7 +36,7 @@ SPEC = {
     ),
     "domain": (
         "검색 질문 속 분야 표현 「{}」는 어느 도메인인가? ",
-        "도메인은 고객사가 속한 산업 분야다. 표현이 여러 도메인에 걸치면 하나로 정하지 않는다.",
+        "도메인은 고객사가 속한 산업 분야다. 업종 표현은 그 업종의 고객사가 있는 도메인으로 본다. 표현이 여러 도메인에 걸치면 하나로 정하지 않는다.",
         "산업 분야가 아니거나 위 목록에 없는 분야",
         "여러 도메인 중 어느 것인지 표현만으로 정할 수 없음",
     ),
@@ -48,7 +49,8 @@ SPEC = {
         "여러 회사 중 어느 것인지 표현만으로 정할 수 없음",
     ),
 }
-DESCRIBE = {"tech": lambda e: e["category"], "role": lambda e: f"{e['full_name']}, {e['ko_name']}", "domain": lambda e: None,
+DESCRIBE = {"tech": lambda e: e["category"], "role": lambda e: f"{e['full_name']}, {e['ko_name']}",
+            "domain": lambda e: "고객사 예: " + ", ".join(c["display_name"] for c in master("client") if c["domain_id"] == e["id"]),
             "client": lambda e: ", ".join(dict.fromkeys(filter(None, [e["display_name"], e["abbr"]])))}
 
 
@@ -74,10 +76,10 @@ def settings():
     return f"{base}/v1/systemone", key, os.getenv("JEV_MODEL") or "jev-latest"
 
 
-@cache
+@cached
 def criteria(kind):
     _, _, none, unsure = SPEC[kind]
-    options = {f"{e['id']} {e['name']}": DESCRIBE[kind](e) for e in read(f"n_master/{kind}.json")}
+    options = {f"{e['id']} {e['name']}": DESCRIBE[kind](e) for e in master(kind)}
     return {**options, NONE_LABEL: none, UNSURE_LABEL: unsure}
 
 
@@ -112,4 +114,4 @@ def chosen(answer, options, threshold):
 
 
 def decided(kind, answer):
-    return chosen(answer, criteria(kind), AUTO_THRESHOLD)
+    return chosen(answer, criteria(kind), DOMAIN_THRESHOLD if kind == "domain" else AUTO_THRESHOLD)
