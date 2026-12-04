@@ -293,7 +293,7 @@ def test_retry_without_client_when_first_try_finds_nothing(monkeypatch):
     """고객사를 붙인 첫 시도가 해당 없음이면 한 번만 고객사 없이 다시. 두 번째 후보에서 정답(사업 밖 프로젝트 P0002)을 찾는다."""
     monkeypatch.setattr(projects, "masters", lambda: MASTERS)
     calls = []
-    monkeypatch.setattr(projects, "ranked", lambda text, client=None: calls.append(client) or (["B0001"] if client else ["P0002", "B0001"]))
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None, whole_only=False: calls.append(client) or (["B0001"] if client else ["P0002", "B0001"]))
     asked = stub_jev(monkeypatch, projects.jev.NONE_LABEL, "P0002")
     block = single_project_block("C0001")  # 질의 고객사는 SK텔레콤인데 정답 프로젝트는 SK하이닉스 소속
     projects.resolve("SK텔레콤 B 구축 참여자", block)
@@ -305,7 +305,7 @@ def test_retry_without_client_when_first_try_finds_nothing(monkeypatch):
 def test_no_retry_when_first_try_succeeds_or_no_client(monkeypatch):
     monkeypatch.setattr(projects, "masters", lambda: MASTERS)
     calls = []
-    monkeypatch.setattr(projects, "ranked", lambda text, client=None: calls.append(client) or ["P0002", "B0001"])
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None, whole_only=False: calls.append(client) or ["P0002", "B0001"])
     stub_jev(monkeypatch, "P0002")
     block = single_project_block("C0002")
     projects.resolve("SK하이닉스 B 구축", block)  # 첫 시도가 맞음
@@ -319,7 +319,7 @@ def test_no_retry_when_first_try_succeeds_or_no_client(monkeypatch):
 
 def test_no_second_j1_when_retry_gives_same_candidates(monkeypatch):
     monkeypatch.setattr(projects, "masters", lambda: MASTERS)
-    monkeypatch.setattr(projects, "ranked", lambda text, client=None: ["P0002"])
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None, whole_only=False: ["P0002"])
     asked = stub_jev(monkeypatch, projects.jev.NONE_LABEL)
     block = single_project_block("C0002")
     projects.resolve("SK하이닉스 B 구축", block)
@@ -346,7 +346,7 @@ def test_no_retry_when_first_try_is_unsure_or_below_threshold(monkeypatch, first
     다른 고객사 프로젝트로 확정하지 않는다 (fit_client가 고객사 조건을 빼 버린다)."""
     monkeypatch.setattr(projects, "masters", lambda: MASTERS)
     calls = []
-    monkeypatch.setattr(projects, "ranked", lambda text, client=None: calls.append(client) or (["B0001"] if client else ["P0002", "B0001"]))
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None, whole_only=False: calls.append(client) or (["B0001"] if client else ["P0002", "B0001"]))
     asked = stub_jev(monkeypatch, first, "P0002", prob=prob)
     block = single_project_block("C0001")
     projects.resolve("SK텔레콤 B 구축 참여자", block)
@@ -374,7 +374,7 @@ def test_program_all_stages_keeps_program_behind_many_single_projects(index, mon
 def test_no_second_j1_when_retry_only_reorders_candidates(monkeypatch):
     """다시 뽑은 후보가 순서만 달라 J1 보기가 같으면 다시 묻지 않는다."""
     monkeypatch.setattr(projects, "masters", lambda: MASTERS)
-    monkeypatch.setattr(projects, "ranked", lambda text, client=None: ["P0002", "B0001"] if client else ["B0001", "P0002"])
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None, whole_only=False: ["P0002", "B0001"] if client else ["B0001", "P0002"])
     asked = stub_jev(monkeypatch, projects.jev.NONE_LABEL)
     projects.resolve("SK하이닉스 B 구축", single_project_block("C0002"))
     assert len(asked) == 1
@@ -383,7 +383,7 @@ def test_no_second_j1_when_retry_only_reorders_candidates(monkeypatch):
 def test_retry_program_asks_j2_without_client(monkeypatch):
     """고객사 없이 다시 뽑아 사업을 골랐으면 J2(전체인지)도 고객사 없이 묻는다. 고객사 조건은 블록에 남는다."""
     monkeypatch.setattr(projects, "masters", lambda: MASTERS)
-    monkeypatch.setattr(projects, "ranked", lambda text, client=None: ["P0002"] if client else ["B0001"])
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None, whole_only=False: ["P0002"] if client else ["B0001"])
     states = []
 
     def ask(state, questions):
@@ -411,3 +411,12 @@ def test_program_all_stages_hands_program_to_same_name(monkeypatch):
     result = {"blocks": [all_stages()], "names": [name]}
     pipeline.resolve_projects("A 사업 전 단계를 다 하고 끝나자마자 다른 프로젝트에 투입된 사람", result, {}, {})
     assert name == {"program": {"text": "A 사업", "codes": ["B0001"], "status": "confirmed", "method": "jev"}}
+
+
+def test_ranked_for_all_stages_reads_until_programs(index, monkeypatch):
+    """사업 전 단계는 첫 조회 범위가 단독 프로젝트로 차서 사업이 하나도 없으면 더 받는다 (보기가 사업뿐이라 끝 보기만 남지 않게)."""
+    singles = [f"P1{i:03}" for i in range(60)]
+    monkeypatch.setattr(projects, "masters", lambda: ({**{p: {} for p in singles}, "P0001": {}}, {"B0001": {}}, {}, {"P0001": "B0001"}))
+    asked = index([*singles, "B0001"])
+    assert "B0001" not in projects.ranked("A 사업")  # 일반 참여는 단일 보기 TOP_K개면 멈춘다
+    assert "B0001" in projects.ranked("A 사업", whole_only=True) and asked[-1][1]["k"] > asked[0][1]["k"]

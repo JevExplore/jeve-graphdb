@@ -65,14 +65,15 @@ def embed(texts):
     return vectors
 
 
-def ranked(text, client=None):
+def ranked(text, client=None, whole_only=False):
     """프로젝트·사업 ID를 질의("고객사명 표현")와 가까운 순으로. 질의만 임베딩하고 후보는 Neo4j 벡터 색인에서 읽는다.
     masters()에 없는 ID는 뺀다 (보기를 masters()로 만들어서 안 빼면 KeyError. 고객사 없는 프로젝트, 로컬 n_master에 없는 프로젝트).
     받는 수는 사업 전체 + 사업 소속 전체 + 사업 밖 TOP_K개 + 여유. 사업과 소속이 전부 위에 와도 사업 밖 단일 보기 TOP_K개가 남는다.
     목록에 없는 ID가 많이 섞여 단일 보기가 모자라면 색인이 바닥날 때까지 두 배씩 더 받는다.
     색인은 근사(양자화)라 순서가 조금 흔들려서, 받은 후보는 정확한 코사인으로 다시 줄 세운다 (예전 파일 캐시와 같은 순서).
     색인을 못 읽거나(없음 등), 비었거나, 받은 후보가 모두 마스터에 없으면 오류로 올린다 (시간 초과도 같다). 에이전트가 502 UPSTREAM_FAILED로 알린다.
-    못 찾음으로 두면 질문 전체가 "찾지 못해 검색할 수 없어요"로 끝나서 이름이 틀린 것과 구분이 안 된다 (다른 조건이 다 확정돼도 같다)."""
+    못 찾음으로 두면 질문 전체가 "찾지 못해 검색할 수 없어요"로 끝나서 이름이 틀린 것과 구분이 안 된다 (다른 조건이 다 확정돼도 같다).
+    whole_only(사업 전 단계)는 보기가 사업뿐이라, 단일 보기 대신 후보 사업(소속 프로젝트는 그 사업)이 TOP_K개(사업이 더 적으면 전부) 모일 때까지 받는다."""
     from cypher_conversion.run import run_cypher  # 맨 위에서 부르면 순환 import
     projects, programs, _, program_of = masters()
     query = embed([f"{client} {text}" if client else text])[0]
@@ -88,7 +89,11 @@ def ranked(text, client=None):
             log.error("프로젝트 벡터 색인을 읽지 못함 (%s): graph_load.embed로 채웠는지 확인", error.code)
             raise
         order = [r["id"] for r in rows if r["id"] in projects or r["id"] in programs]
-        if len(rows) < k or sum(pid in projects and pid not in program_of for pid in order) >= TOP_K:
+        if whole_only:
+            enough = len({pid if pid in programs else program_of.get(pid) for pid in order} & programs.keys()) >= min(TOP_K, len(programs))
+        else:
+            enough = sum(pid in projects and pid not in program_of for pid in order) >= TOP_K
+        if len(rows) < k or enough:
             if not order:  # 색인이 비었거나 받은 후보가 모두 마스터에 없다. 고객사 사업만 남은 보기로 고르지 않게 색인을 못 읽을 때와 같이 오류로 올린다
                 log.error("프로젝트 벡터 색인이 비어 있거나 마스터와 맞는 후보가 없음: graph_load.embed로 채웠는지 확인")
                 raise RuntimeError("프로젝트 벡터 색인이 비어 있거나 마스터와 맞는 후보가 없다")
@@ -185,13 +190,13 @@ def resolve(question, block):
         code = value["codes"][0]
     else:
         # 색인을 못 읽으면 오류로 올라간다 (못 찾음으로 두지 않는다)
-        options = j1_options(ranked(value["text"], client), client_ids, whole_only)
+        options = j1_options(ranked(value["text"], client, whole_only), client_ids, whole_only)
         code, none = pick(state, options)
         if none and client:
             # 질의에는 해석된 고객사(모회사 등)의 이름을, 적재 텍스트에는 프로젝트의 실제 고객사 이름을 붙여서 둘이 다르면
             # 정답이 보기 밖으로 밀릴 수 있다. 첫 시도가 해당 없음일 때만 한 번 고객사 없이 다시 뽑는다 (첫 시도가 맞는 질문은 그대로).
             # 판단 불가, 기준 미달은 고객사 사업 중에 후보가 있었다는 뜻이라 다시 뽑으면 다른 고객사 프로젝트로 확정될 수 있다
-            plain = j1_options(ranked(value["text"], None), client_ids, whole_only)
+            plain = j1_options(ranked(value["text"], None, whole_only), client_ids, whole_only)
             if plain != options:  # 보기가 같으면(후보 순서만 다른 경우 포함) 같은 질문을 다시 하지 않는다
                 retry = {k: v for k, v in state.items() if k != "client"}
                 code, _ = pick(retry, plain)
