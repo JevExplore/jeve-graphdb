@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from agent import graph
 from agent.response import End, Ready
 from agent.result import details, related
-from cypher_conversion.build import build_cypher
+from cypher_conversion.build import build_cypher, check_block
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
 from query_normalization import data, pipeline
@@ -344,6 +344,15 @@ def _valid_or_group(block):
     return group is None or (type(group) is int and group >= 1)
 
 
+def _valid_compare(block):
+    """비교 블록 (#129). Text2Cypher 기록은 check_block을 거치지 않아 left, right가 깨져 있으면 조회 뒤 context()에서 500이 난다."""
+    try:
+        check_block(block)
+    except ValueError:
+        return False
+    return True
+
+
 def _validate_replay_metadata(result, session):
     """저장된 result·session의 중첩 필드를 DB 실행 전에 검증해 손상된 기록이 500으로 새지 않게 한다."""
     if not isinstance(result, dict) or not isinstance(session, dict):
@@ -368,6 +377,8 @@ def _validate_replay_metadata(result, session):
         if (per := b.get("period")) is not None and not _valid_period(per):
             return False
         if not _valid_or_group(b):
+            return False
+        if b["type"] == "compare" and not _valid_compare(b):
             return False
     if not isinstance(session.get("question"), str) or not isinstance(session.get("decomposed"), dict):
         return False

@@ -526,6 +526,18 @@ def test_invalid_shape_twice_ends(model):
 
 
 JAVA = {"type": "participation", "tech": {"match": "all", "texts": ["Java"]}}
+COMPARE_EMPTY_LEFT = {"type": "compare", "negate": False, "metric": "days", "left": {"tech": None},
+                      "right": {"tech": {"match": "all", "texts": ["Java"]}}}
+COMPARE = {**COMPARE_EMPTY_LEFT, "left": {"tech": {"match": "all", "texts": ["Python"]}}}
+
+
+def test_fallback_with_broken_compare_retries(model):
+    """Text2Cypher로 가는 질문도 비교 블록(#129)이 깨져 있으면 다시 분해한다. 그대로 가면 조회 뒤 화면 표시에서 오류가 난다."""
+    calls, outputs = model
+    outputs += [output(COMPARE_EMPTY_LEFT, fallback={"reason": "ORDER"}), output(COMPARE, fallback={"reason": "ORDER"})]
+    got = pipeline.ask("둘 중에 더 오래 한 사람을 입사 순서대로")  # 질문에 이름이 있으면 빠진 이름 때문에 다시 분해해서 확인이 안 됨
+    assert got["status"] == "ready" and len(calls) == 2
+    assert got["result"]["blocks"][0]["left"]["tech"]["values"][0]["codes"]
 
 
 def test_fallback_names_in_question_order(model):

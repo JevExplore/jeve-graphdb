@@ -2,7 +2,7 @@ import copy
 import uuid
 from collections import defaultdict
 
-from cypher_conversion.build import MEASURED_SHAPES, check_query, or_groups
+from cypher_conversion.build import MEASURED_SHAPES, check_block, check_query, or_groups
 from query_normalization import jev, projects
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (MASTER_FIELDS, Unsupported, find_name, has_person, lookup_key, match,
@@ -47,7 +47,7 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
                 lost, result = missing.texts, None
                 continue
             lost = []
-            if result and (not_found(result) or result["fallback"] or valid(result)):
+            if result and (not_found(result) or valid(result)):
                 break
         else:
             names = ", ".join(f"'{text}'" for text in lost)
@@ -270,8 +270,14 @@ def not_found(result):
 
 
 def valid(result):
+    """Cypher 변환이 받는 모양인지. fallback이면 Text2Cypher로 가서 블록 검사를 안 하지만, 비교 블록(#129)은
+    left, right가 빠지거나 비면 화면 표시(context)가 조회 뒤에 깨져서 본다."""
     try:
-        check_query(result)
+        if not result["fallback"]:
+            check_query(result)
+        for block in result["blocks"]:
+            if block.get("type") == "compare":
+                check_block(block)
     except ValueError:
         return False
     return True
