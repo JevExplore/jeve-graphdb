@@ -336,6 +336,12 @@ BAD_QUERIES = {
     "or_group 문자열": query(grouped("1", part(client=SKT_ANY)), grouped("1", part(role=any_of(v(PM))))),
     "or_group True": query(grouped(True, part(client=SKT_ANY))),
     "or_group 소수": query(grouped(1.0, part(client=SKT_ANY))),
+    "또는 묶음 + top_n": query(grouped(1, part(role=any_of(v(PM)))), grouped(1, part(tech=all_of(v(JAVA)))),
+                           shape="top_n", n=3, by="days"),
+    "또는 묶음 + group_count": query(grouped(1, part(role=any_of(v(PM)))), grouped(1, part(tech=all_of(v(JAVA)))),
+                                 shape="group_count", by="client"),
+    "또는 묶음 + aggregate": query(grouped(1, part(role=any_of(v(PM)))), grouped(1, part(tech=all_of(v(JAVA)))),
+                               shape="aggregate", func="avg", field="days"),
 }
 
 
