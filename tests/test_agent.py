@@ -12,7 +12,8 @@ from pydantic import TypeAdapter
 
 from agent import result, server
 from agent.response import End, Ready
-from query_normalization import pipeline
+import cypher_conversion.run
+from query_normalization import pipeline, projects
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}
 TTL = 1800
@@ -344,6 +345,22 @@ def test_fallback_rows_become_plain(agent, monkeypatch):
     assert got["columns"] == found["columns"] and got["total"] == 1
     assert got["people"] == [] and got["evidence"] == {"nodes": [], "edges": [], "paths": {}}
     assert got["cypher"] == "MATCH" and got["cypher_params"]["today"] == "2026-12-01" and "b1_client_1" in got["cypher_params"]
+
+
+@pytest.mark.needs_data
+def test_vector_index_failure_is_upstream_failed(agent, monkeypatch):
+    """마스터에 없는 사업·프로젝트 이름은 벡터 색인에서 후보를 찾는데, 색인을 못 읽으면 "찾지 못해 검색할 수 없어요"(200 end)가 아니라
+    502로 알린다. 다른 조건(SKT)이 확정돼 있어도 같다 (#154)."""
+    redis, outputs, _ = agent
+    outputs.append(output({**SKT, "project": {"text": "존재하지 않는 사업 1차"}}))
+    monkeypatch.setattr(projects, "embed", lambda texts: [[0.1] * projects.DIMENSIONS for _ in texts])
+
+    def no_index(cypher, params):
+        raise ClientError("There is no such vector schema index")
+
+    monkeypatch.setattr(cypher_conversion.run, "run_cypher", no_index)
+    assert question("SKT 존재하지 않는 사업 1차 참여자") == (502, {"error": "UPSTREAM_FAILED"})
+    assert redis.data == {}
 
 
 def test_upstream_failure_keeps_nothing(agent, monkeypatch):

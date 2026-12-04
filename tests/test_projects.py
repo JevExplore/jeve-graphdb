@@ -24,7 +24,7 @@ def judge(monkeypatch):
         return answers.pop(0)
 
     monkeypatch.setattr(jev, "ask", fake)
-    monkeypatch.setattr(projects, "ranked", lambda text, client=None: order("P0521", "P0768", "P0897"))
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None, whole_only=False: order("P0521", "P0768", "P0897"))
     return judged, answers
 
 

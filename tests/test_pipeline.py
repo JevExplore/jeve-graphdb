@@ -331,7 +331,7 @@ def test_worked_with_project_is_resolved(monkeypatch):
     asked = []
     monkeypatch.setattr(pipeline.projects, "resolve", lambda question, block: asked.append(block["type"]))
     pipeline.resolve_projects("이서연님이랑 KEPLA 2차 같이 한 사람", {"blocks": blocks, "names": []}, {}, {})
-    assert asked == ["worked_with"]
+    assert asked == ["worked_with", "program_all_stages"]  # 사업 전 단계도 벡터 후보 조회를 탄다 (#154)
 
 
 def test_shared_without_partner_falls_back(model):
