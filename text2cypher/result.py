@@ -39,8 +39,9 @@ def legacy_group_table(columns):
     return bool(m) and m[1] in KINDS - {"person"} and columns[1:2] == [f"{m[1]}_name"] and len(columns) > 2
 
 
-def shape_of(columns, rows, answer_shape):
-    """칸 목록이 약속한 모양인지 보고 shape를 돌려준다. 안 맞으면 BadShape."""
+def shape_of(columns, rows, answer_shape, saved=False):
+    """칸 목록이 약속한 모양인지 보고 shape를 돌려준다. 안 맞으면 BadShape.
+    saved는 저장된 검색 다시 열기. 그 기록을 저장할 때 없던 검사(top_n 순위값, #145)는 하지 않는다."""
     if (answer_shape or {}).get("type") == "count":
         if columns != ["count"] or len(rows) != 1:
             raise BadShape(f"count는 count 한 칸, 한 줄이어야 한다: {columns}, {len(rows)}줄")
@@ -76,13 +77,22 @@ def shape_of(columns, rows, answer_shape):
         raise BadShape(f"앞 두 칸은 종류_id, 종류_name이어야 한다: {columns}")
     if any(blank(r[columns[0]]) for r in rows):  # 모든 줄이 비었으면 no_answer로 먼저 거른다
         raise BadShape(f"{columns[0]}가 빈 줄이 있다")
+    if (answer_shape or {}).get("type") == "top_n" and rows and not saved and not any(ranked(rows, c) for c in columns[2:]):
+        # "또는" 순위 질문이 넘어온다 (#142). 순위값 없이 사람 목록만 오면 무엇으로 순위를 매겼는지 알 수 없다 (#145).
+        # 칸 이름은 프롬프트에서 value로 정했지만 그 전에 저장된 기록(days, project_count 등)도 받게 이름은 보지 않는다
+        raise BadShape(f"top_n은 앞 두 칸 뒤에 순위를 매긴 값(수) 칸이 있어야 한다: {columns}")
     return {"type": "table", "kind": m[1]}
 
 
-def shaped(rows, answer_shape, total):
+def ranked(rows, column):
+    """모든 줄의 값이 수인 칸 (순위값). bool은 수로 보지 않는다."""
+    return all(type(r[column]) in (int, float) and math.isfinite(r[column]) for r in rows)
+
+
+def shaped(rows, answer_shape, total, saved=False):
     columns = columns_of(rows)
     return {
-        "shape": shape_of(columns, rows, answer_shape),
+        "shape": shape_of(columns, rows, answer_shape, saved),
         "columns": columns,
         "rows": rows[:SHOW_ROWS],
         "total": total,
