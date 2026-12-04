@@ -3,7 +3,7 @@ from collections import Counter
 
 from neo4j.exceptions import ClientError
 
-from cypher_conversion.build import months
+from cypher_conversion.build import and_blocks, months
 from cypher_conversion.evidence import empty, graph
 from cypher_conversion.graph_format import as_date, nodes, ym
 from cypher_conversion.run import run_cypher
@@ -44,7 +44,8 @@ def related(result, ids, today, excluded=()):
 
 
 def context(result, today):
-    blocks = [b for b in result["blocks"] if not b.get("negate")]
+    """답인 사람 모두에게 맞는 조건만 본다. "또는" 묶음(#142)은 사람마다 맞은 쪽이 달라 뺀다."""
+    blocks = [b for b in and_blocks(result["blocks"]) if not b.get("negate")]
     together = any(b["type"] == "worked_with" for b in blocks)
     codes = {field: only({c for kind, v in value_objects(blocks) if kind == field for c in v["codes"]})
              for field in ("program", "client")}
@@ -108,7 +109,9 @@ def follow_ups(result, evidence):
     roles = [[r for edge in evidence["paths"][n["id"]] for r in edges[edge].get("roles", [])] for n in persons]
     skills = [n["attrs"]["top_skills"] for n in persons]
     history = [b for b in result["blocks"] if b["type"] in HISTORY_BLOCKS]
-    by_role = dividing(roles, asked)[:1] if len(history) == 1 and not NO_ROLE_QUESTION & history[0].keys() else []
+    # "또는" 묶음 안 이력에 역할을 더하면, 묶음의 다른 쪽으로 답한 사람은 역할과 상관없이 남아서 만들지 않는다
+    one = len(history) == 1 and history[0] in and_blocks(result["blocks"]) and not NO_ROLE_QUESTION & history[0].keys()
+    by_role = dividing(roles, asked)[:1] if one else []
     return ([ROLE_QUESTION.format(name) for name in by_role]
             + [SKILL_QUESTION.format(name) for name in dividing(skills, asked)[:2]])
 
