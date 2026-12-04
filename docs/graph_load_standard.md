@@ -98,13 +98,14 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 
 - `--live`는 CSV 대신 RDS를 읽는다. 접속 정보는 libpq 환경변수(`PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`)로만 받고, 하나의 `REPEATABLE READ` 읽기 전용 트랜잭션이라 jev 워커가 쓰는 중에도 표끼리 시점이 같다
 - DB 값은 CSV 경로와 같은 글자로 바꿔서(`stringify`: NULL은 빈 글자, boolean은 `t`/`f`, 날짜는 `YYYY-MM-DD`) 같은 데이터면 CSV든 live든 같은 `data_version`이 나온다
-- 적재 전에 지금 그래프의 `Meta`(`data_version`, `master_version`, `base_date`)와 비교해 셋이 같으면 건너뛴다. `data_version`은 표 내용 해시라 RDS가 안 바뀌면 그래프를 건드리지 않는다. `base_date`는 해시에 안 들어가서 따로 비교한다. `--force`로 무시할 수 있다
+- 적재 전에 지금 그래프의 `Meta`(`data_version`, `master_version`, `base_date`, `embedding_model`)와 비교해 모두 같으면 건너뛴다. 임베딩 도입 전에 적재한 그래프는 `embedding_model`이 없어서 한 번은 다시 적재된다. `data_version`은 표 내용 해시라 RDS가 안 바뀌면 그래프를 건드리지 않는다. `base_date`는 해시에 안 들어가서 따로 비교한다. `--force`로 무시할 수 있다
 - 이벤트(`ops.outbox`)를 읽지 않는다. outbox에는 participation, person_tech만 있고 person, project, master 변경이 없으며 `WORKED_WITH`, `IN_PROGRAM.order`는 파생값이라 전체 교체가 안전하다. RDS 쓰기 권한도 필요 없다
 - 클러스터에서는 두 가지. 둘 다 deploy.yml이 적용하지 않는 수동 적용 매니페스트
-  - `k8s/graph-reload-job.yaml`: 수동 Job. 첫 검증과 일회성 재적재용
+  - `k8s/graph-reload-job.yaml`: 수동 Job. 첫 검증과 일회성 재적재용. 첫 실행은 매니페스트 상단의 `--dry-run` 명령으로 건수부터 본다. CronJob을 켜 둔 상태에서 수동 Job을 돌리면 겹칠 수 있어서(`Forbid`는 CronJob끼리만 막음) 먼저 CronJob을 끈다
   - `k8s/graph-reload-cronjob.yaml`: 5분 주기 CronJob(`concurrencyPolicy: Forbid`, 실패해도 그래프는 한 트랜잭션이라 유지). **일시정지(`suspend: true`)로 만들어지므로** 수동 Job으로 건수를 확인한 뒤 `kubectl patch`로 켠다. 데이터를 올리는 동안에는 다시 끌 수 있다
 - 변경이 없으면 매 주기 "변경 없음"으로 끝나 그래프를 건드리지 않는다. 변경이 있으면 다음 주기(최대 5분)에 반영된다
-- `--base-date`는 jev의 `JEVE_AS_OF`와 같은 날짜로 맞춘다
+- `--base-date`는 jev의 `JEVE_AS_OF`와 같은 날짜로 맞춘다 (두 매니페스트와 jev에 각각 적혀 있어서 기준일을 바꿀 때 같이 고친다)
+- RDS의 `identity.person`이 비어 있으면 적재하지 않는다. 접속 정보가 빈 DB를 가리켜도 공용 그래프를 비우지 않게 하는 안전장치다
 
 ## 기준값 (2026-12-03 RDS)
 
