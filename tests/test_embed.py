@@ -76,7 +76,7 @@ def index(monkeypatch):
             asked.append((cypher, params))
             if error:
                 raise error
-            return [{"id": pid} for pid in rows]
+            return [{"id": pid} for pid in rows][:params["k"]]
         monkeypatch.setattr(cypher_conversion.run, "run_cypher", run)
         return asked
     return use
@@ -106,3 +106,16 @@ def test_ranked_keeps_single_projects_when_programs_rank_first(index, monkeypatc
     assert asked[0][1]["k"] == len(members) + projects.TOP_K + projects.SPARE
     ranked_singles = [pid for pid in order[:asked[0][1]["k"]] if pid not in members]
     assert len(ranked_singles) >= projects.TOP_K
+
+
+def test_ranked_asks_more_when_unknown_ids_push_singles_out(index, monkeypatch):
+    """사업 소속과 n_master에 없는 ID(그래프에만 있는 새 프로젝트)가 위를 채우면 더 받아서 단일 보기 TOP_K개를 채운다."""
+    members = [f"P{i:04d}" for i in range(1, 151)]
+    unknown = [f"N{i:04d}" for i in range(1, 60)]
+    singles = [f"P{i:04d}" for i in range(151, 401)]
+    known = {pid: {} for pid in members + singles}
+    monkeypatch.setattr(projects, "masters", lambda: (known, {}, {}, {pid: "B0001" for pid in members}))
+    asked = index(members + unknown + singles)
+    order = projects.ranked("주문 고도화")
+    assert len(asked) == 2 and asked[1][1]["k"] == 2 * asked[0][1]["k"]
+    assert len([pid for pid in order if pid not in members]) >= projects.TOP_K and not any(p.startswith("N") for p in order)

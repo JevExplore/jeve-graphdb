@@ -20,7 +20,7 @@ INDEX = "project_vector"  # ProjectEmbedding.embedding 벡터 색인. 적재 때
 THRESHOLD = 0.5  # J2, J3 (예/아니오라 답이 양쪽으로 갈린다)
 J1_THRESHOLD = 0.55  # 보기 중 고르는 거라 확률이 나뉜다. 가상 질의 평가에서 0.5보다 엉뚱한 선택만 줄었다
 TOP_K = 20
-SPARE = TOP_K  # 색인에서 사업 소속 수 + 사업 밖 TOP_K개보다 더 받는 여유 (n_master에 없는 ID가 빠질 자리)
+SPARE = TOP_K  # 색인에서 사업 소속 수 + 사업 밖 TOP_K개보다 더 받는 여유 (n_master에 없는 ID가 빠질 자리). 모자라면 두 배씩 더 받는다
 log = logging.getLogger(__name__)
 TASK = "Link the project mentioned in a talent search question to the company's project list"
 J1_INSTRUCTIONS = (
@@ -70,18 +70,23 @@ def ranked(text, client=None):
     """프로젝트 ID를 질의("고객사명 표현")와 가까운 순으로. 질의만 임베딩하고 후보는 Neo4j 벡터 색인에서 읽는다.
     n_master에 없는 ID는 뺀다 (보기를 n_master로 만들어서, 그래프에만 있는 프로젝트가 오면 KeyError. #134 전까지).
     받는 수는 사업 소속 전체 + 사업 밖 TOP_K개 + 여유. 사업 소속이 전부 위에 와도 사업 밖 단일 보기 TOP_K개가 남는다.
+    n_master에 없는 ID가 많이 섞여 단일 보기가 모자라면 색인이 바닥날 때까지 두 배씩 더 받는다.
     색인이 없으면 후보 없이 돌려 그 표현만 못 찾음으로 끝낸다. 검색 전체를 실패로 만들지 않는다."""
     from cypher_conversion.run import run_cypher  # 맨 위에서 부르면 순환 import
     known, _, _, program_of = masters()
     query = embed([f"{client} {text}" if client else text])[0]
-    try:
-        rows = run_cypher(f"CALL db.index.vector.queryNodes('{INDEX}', $k, $vector) YIELD node, score "
-                          "RETURN node.id AS id ORDER BY score DESC",
-                          {"k": len(program_of) + TOP_K + SPARE, "vector": query})
-    except ClientError as error:
-        log.error("프로젝트 벡터 색인을 읽지 못함 (%s): graph_load.embed로 채웠는지 확인", error.code)
-        return []
-    return [r["id"] for r in rows if r["id"] in known]
+    k = len(program_of) + TOP_K + SPARE
+    while True:
+        try:
+            rows = run_cypher(f"CALL db.index.vector.queryNodes('{INDEX}', $k, $vector) YIELD node, score "
+                              "RETURN node.id AS id ORDER BY score DESC", {"k": k, "vector": query})
+        except ClientError as error:
+            log.error("프로젝트 벡터 색인을 읽지 못함 (%s): graph_load.embed로 채웠는지 확인", error.code)
+            return []
+        order = [r["id"] for r in rows if r["id"] in known]
+        if len(rows) < k or sum(pid not in program_of for pid in order) >= TOP_K:
+            return order
+        k *= 2
 
 
 def day(text):
