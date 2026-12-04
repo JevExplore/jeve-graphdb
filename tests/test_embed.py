@@ -92,7 +92,24 @@ def test_ranked_reads_index_and_drops_unknown(index):
 
 def test_ranked_without_index_finds_nothing(index):
     index(error=ClientError("There is no such vector schema index"))
-    assert projects.ranked("NOVA 1차") == []
+    assert projects.ranked("NOVA 1차") is None
+
+
+def test_resolve_skips_j1_without_index(index, monkeypatch):
+    """색인을 못 읽으면 고객사 사업만 남은 보기로 J1을 부르지 않고 못 찾음으로 둔다."""
+    index(error=ClientError("There is no such vector schema index"))
+    monkeypatch.setattr(projects, "masters", lambda: ({}, {}, {"C0001": "에스케이텔레콤"}, {}))
+    monkeypatch.setattr(projects.jev, "ask", lambda *a: pytest.fail("J1을 부르면 안 됨"))
+    block = {"type": "participation", "project": {"text": "NOVA 1차", "codes": [], "status": "not_found"},
+             "client": {"match": "any", "values": [{"text": "SKT", "codes": ["C0001"], "status": "confirmed"}]}}
+    projects.resolve("SKT NOVA 1차 참여자", block)
+    assert block["project"] == {"text": "NOVA 1차", "codes": [], "status": "not_found"}
+
+
+def test_project_text_same_for_csv_and_graph():
+    assert embed.project_text("A 구축", "") == embed.project_text("A 구축", None) == "A 구축"
+    assert embed.project_text("", "SKT") == embed.project_text(None, "SKT") == "SKT"
+    assert embed.project_text(" A 구축 ", " SKT ") == "SKT A 구축" and embed.project_text(None, None) == ""
 
 
 def test_ranked_keeps_single_projects_when_programs_rank_first(index, monkeypatch):
