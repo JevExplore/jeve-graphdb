@@ -9,10 +9,13 @@
 import math
 import re
 
+from cypher_conversion.build import GROUP_KEYS
+
 SHOW_ROWS = 100
 KINDS = {"person", "project", "client", "program", "domain", "skill", "role"}
 ID_COLUMN = re.compile(r"([a-z]+)_id")
-GROUP_KINDS = {"role": "role", "client": "client", "domain": "domain", "tech": "skill", "program": "program"}  # group_count by → 노드 종류
+# group_count by → 노드 종류 (tech → skill). 블록 변환의 묶는 기준에서 읽어서 기준이 늘면 같이 늘어난다 (#145)
+GROUP_KINDS = {by: label.lower() for by, (*_, label) in GROUP_KEYS.items()}
 
 
 class BadShape(ValueError):
