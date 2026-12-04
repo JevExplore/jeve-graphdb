@@ -3,6 +3,7 @@
 - 표 (shape.type "table"): 앞 두 칸은 답 노드의 `종류_id`, `종류_name` (person_id, person_name 등)
 - 값 (shape.type "value"): 답 모양이 count면 `count` 한 칸, 한 줄
 - 계산 (답 모양 그대로): 답 모양이 aggregate면 `value`, `people` 두 칸, 한 줄. 블록 변환의 aggregate와 같은 모양 (#142)
+- 항목별 세기 (답 모양 그대로): 답 모양이 group_count면 `group_id`, `group_name`, `count` 세 칸. 블록 변환과 같은 모양 (#142)
 - 화면에는 SHOW_ROWS줄까지 넘기고, 전체 수는 total로 따로 넘긴다
 """
 import math
@@ -48,6 +49,13 @@ def shape_of(columns, rows, answer_shape):
             raise BadShape(f"people은 0 이상의 정수여야 한다: {people!r}")
         if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):  # 사람이 없으면 null
             raise BadShape(f"value는 수나 null이어야 한다: {value!r}")
+        return dict(answer_shape)
+    if (answer_shape or {}).get("type") == "group_count":  # "또는" 묶음 항목별 세기 (#142). 블록 변환의 group_tail과 같은 칸
+        if columns != ["group_id", "group_name", "count"]:
+            raise BadShape(f"group_count는 group_id, group_name, count 세 칸이어야 한다: {columns}")
+        for row in rows:  # group_name은 그래프에 이름이 없으면 null일 수 있다
+            if blank(row["group_id"]) or type(row["count"]) is not int or row["count"] < 0:
+                raise BadShape(f"group_count 줄의 항목 코드나 인원수가 잘못됐다: {row!r}")
         return dict(answer_shape)
     m = ID_COLUMN.fullmatch(columns[0]) if columns else None
     if not m or m[1] not in KINDS or columns[1:2] != [f"{m[1]}_name"]:
