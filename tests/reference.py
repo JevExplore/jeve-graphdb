@@ -243,6 +243,18 @@ def hire_period(block, person):
     return True
 
 
+def compare(block, person):
+    """두 경험 비교 (#129). 한쪽 크기는 min_years(days), min_count(count)와 같은 기준. 이력이 없으면 0."""
+    _, rows = data()
+    mine = [r for r in rows if r["person"] == person]
+
+    def size(side):
+        got = [r for r in mine if row_ok(side, r)]
+        return count_projects(got) if block["metric"] == "count" else merged_days(spans(got))
+
+    return size(block["left"]) > size(block["right"])
+
+
 BLOCKS = {
     "participation": participation,
     "has_skill": has_skill,
@@ -251,6 +263,7 @@ BLOCKS = {
     "pre_hire": pre_hire,
     "person": person_block,
     "hire_period": hire_period,
+    "compare": compare,
 }
 
 
