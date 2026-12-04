@@ -67,7 +67,8 @@ def shape_of(columns, rows, answer_shape):
             return dict(answer_shape)
         # #142 전에 Text2Cypher가 쓰던 칸 이름(role_id, role_name, 인원수 칸 이름은 자유)은 전처럼 표로 받는다.
         # 저장된 검색을 다시 열 수 있게. 묶은 항목이 아닌 표(사람 목록 등)나 인원수 칸이 없는 표는 받지 않는다
-        kind = GROUP_KINDS.get(answer_shape.get("by"))
+        by = answer_shape.get("by")
+        kind = GROUP_KINDS.get(by) if isinstance(by, str) else None  # 손상된 기록의 by가 목록이어도 TypeError 대신 BadShape (#145)
         if not (kind and columns[:2] == [f"{kind}_id", f"{kind}_name"] and len(columns) > 2):
             raise BadShape(f"group_count는 group_id, group_name, count 세 칸이어야 한다: {columns}")
     m = ID_COLUMN.fullmatch(columns[0]) if columns else None
