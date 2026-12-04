@@ -1,6 +1,6 @@
 # RDS → Neo4j 재적재 Job (graphdb #132). deploy.yml이 적용하지 않는 수동 실행용 매니페스트
 #
-# 공용 그래프를 교체하므로 실행 전에 팀에 알린다. RDS가 안 바뀌었으면 Meta 버전이 같아 "변경 없음"으로 끝난다.
+# 주기 실행은 graph-reload-cronjob.yaml. 공용 그래프를 교체하므로 실행 전에 팀에 알린다. RDS가 안 바뀌었으면 Meta 버전이 같아 "변경 없음"으로 끝난다.
 #
 #   IMAGE=$(kubectl -n p2-3 get deployment jeve-search-agent -o jsonpath='{.spec.template.spec.containers[0].image}')
 #   sed "s|__IMAGE__|${IMAGE}|g" k8s/graph-reload-job.yaml | kubectl -n p2-3 create -f -

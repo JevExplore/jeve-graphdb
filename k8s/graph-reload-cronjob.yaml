@@ -1,0 +1,74 @@
+# RDS → Neo4j 주기 재적재 CronJob (graphdb #132). deploy.yml이 적용하지 않는 수동 적용 매니페스트
+#
+# RDS가 안 바뀌었으면 Meta 버전(data_version, master_version, base_date)이 같아 "변경 없음"으로 끝나서 그래프를 건드리지 않는다.
+# 바뀌었을 때만 공용 그래프를 한 트랜잭션으로 교체한다 (검색은 교체 중에도 이전 스냅샷을 읽는다).
+#
+# 처음에는 일시정지(suspend: true)로 만든다. 수동 Job(k8s/graph-reload-job.yaml)을 한 번 돌려 건수를 확인한 뒤에 켠다.
+#
+#   IMAGE=$(kubectl -n p2-3 get deployment jeve-search-agent -o jsonpath='{.spec.template.spec.containers[0].image}')
+#   sed "s|__IMAGE__|${IMAGE}|g" k8s/graph-reload-cronjob.yaml | kubectl -n p2-3 apply -f -
+#   kubectl -n p2-3 patch cronjob jeve-graph-reload -p '{"spec":{"suspend":false}}'    # 켜기
+#   kubectl -n p2-3 patch cronjob jeve-graph-reload -p '{"spec":{"suspend":true}}'     # 끄기 (데이터 올리는 동안 등)
+#
+# 에이전트를 새로 배포한 뒤 이미지를 맞출 때 (graph_load 코드가 바뀐 배포일 때만 필요):
+#   kubectl -n p2-3 set image cronjob/jeve-graph-reload graph-reload="${IMAGE}"
+#
+# 필요한 Secret: graph-load-rds (PGHOST, PGDATABASE, PGUSER, PGPASSWORD). 값은 Secret에만 둔다.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: jeve-graph-reload
+  namespace: p2-3
+  labels:
+    app: jeve-graph-reload
+spec:
+  schedule: "*/5 * * * *"
+  timeZone: "Asia/Seoul"
+  suspend: true
+  concurrencyPolicy: Forbid          # 이전 실행이 안 끝났으면 건너뜀 (교체가 겹치지 않게)
+  startingDeadlineSeconds: 120       # 늦게 시작되면 그 회차는 건너뜀 (밀린 실행이 몰리지 않게)
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0                # 실패해도 그래프는 한 트랜잭션이라 원래대로 남음. 다음 주기에 다시 시도
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app: jeve-graph-reload
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+          containers:
+            - name: graph-reload
+              image: __IMAGE__
+              command: ["sh", "-ec"]
+              args:
+                - |
+                  : "${BASE_DATE:?BASE_DATE가 비어 있음}"
+                  : "${PGHOST:?graph-load-rds Secret이 없음}"
+                  python -m graph_load.load --live --base-date "$BASE_DATE" --uri "$NEO4J_URI" --yes
+              env:
+                # 검색 기준일. jev의 JEVE_AS_OF(k8s/deployment.yaml)와 같은 날짜로 맞춘다 (yyyy-mm-dd)
+                - name: BASE_DATE
+                  value: "2026-12-01"
+                - name: NEO4J_URI
+                  valueFrom:
+                    secretKeyRef: { name: app-secrets, key: NEO4J_URI }
+                - name: NEO4J_USER
+                  valueFrom:
+                    secretKeyRef: { name: app-secrets, key: NEO4J_USERNAME }
+                - name: NEO4J_PASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: app-secrets, key: NEO4J_PASSWORD }
+              envFrom:
+                - secretRef: { name: graph-load-rds }
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests: { cpu: 100m, memory: 256Mi }
+                limits:   { cpu: 500m, memory: 512Mi }
