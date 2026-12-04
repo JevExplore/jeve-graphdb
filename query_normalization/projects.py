@@ -154,11 +154,13 @@ def block_clients(block):
 
 
 def pick(state, options):
-    """J1: 보기 중 Jev가 고른 코드(못 고르면 None)와 '해당 없음'을 골랐는지.
-    판단 불가, 기준 미달은 해당 없음이 아니다 (고객사 없이 다시 뽑지 않는다)."""
+    """J1: 보기 중 Jev가 고른 코드(못 고르면 None)와 '해당 없음'을 기준(J1_THRESHOLD) 이상으로 골랐는지.
+    판단 불가, 기준 미달(해당 없음 포함)은 해당 없음이 아니다 (고객사 없이 다시 뽑지 않는다)."""
     answer = jev.ask(state, {"target": {"type": "choice", "instructions": J1_INSTRUCTIONS, "criteria": options}})
     answer = answer.get("target", {})
-    return jev.chosen(answer, options, J1_THRESHOLD), answer.get("choice") == jev.NONE_LABEL
+    none = (answer.get("choice") == jev.NONE_LABEL
+            and ((answer.get("probabilities") or {}).get(jev.NONE_LABEL) or 0) >= J1_THRESHOLD)
+    return jev.chosen(answer, options, J1_THRESHOLD), none
 
 
 def resolve(question, block):

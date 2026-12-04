@@ -340,7 +340,7 @@ def test_compare_sides_without_type_are_resolved(monkeypatch):
     assert side["project"]["codes"] == ["P0001"]
 
 
-@pytest.mark.parametrize("first, prob", [(projects.jev.UNSURE_LABEL, 0.96), ("B0001", 0.54)])
+@pytest.mark.parametrize("first, prob", [(projects.jev.UNSURE_LABEL, 0.96), ("B0001", 0.54), (projects.jev.NONE_LABEL, 0.40)])
 def test_no_retry_when_first_try_is_unsure_or_below_threshold(monkeypatch, first, prob):
     """판단 불가, 기준 미달은 해당 없음이 아니다. 고객사 사업 중에 후보가 있었으니 고객사 없이 다시 뽑아
     다른 고객사 프로젝트로 확정하지 않는다 (fit_client가 고객사 조건을 빼 버린다)."""
