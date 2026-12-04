@@ -92,7 +92,7 @@ def test_worked_with_place_adds_shared_project_paths():
     assert len(cyphers) == 1
     cyphers, _ = evidence_queries(CASES["함께 일함 + 고객사 (하이닉스에서 같이)"], ["V0002"])
     assert len(cyphers) == 2 and "pj.id IN w.project_ids" in cyphers[1]
-    assert "(p)-[:PARTICIPATED_IN]->(pj)<-[:PARTICIPATED_IN]-(o)" in cyphers[1]
+    assert "(p)-[r:PARTICIPATED_IN]->(pj:Project)<-[:PARTICIPATED_IN]-(o)" in cyphers[1]
 
 
 # ---------------------------------------------------------------- Neo4j에서 실행

@@ -415,7 +415,8 @@ def test_worked_with_place_counts_shared_projects_there():
     """"OO님이랑 하이닉스에서 같이 일한"(#144): 같이 한 프로젝트(w.project_ids) 중 하이닉스 프로젝트가 하나 이상.
     곳이 없으면 지금처럼 선의 shared_project_count를 그대로 본다."""
     cypher, params = build_cypher(CASES["함께 일함 + 고객사 (하이닉스에서 같이)"])
-    assert "COUNT { MATCH (pj:Project) WHERE pj.id IN w.project_ids AND EXISTS { (pj)-[:FOR_CLIENT]->" in cypher
+    assert ("size(COLLECT { MATCH (p)-[r:PARTICIPATED_IN]->(pj:Project) WHERE pj.id IN w.project_ids "
+            "AND EXISTS { (pj)-[:FOR_CLIENT]->") in cypher and "RETURN DISTINCT pj.id" in cypher
     assert ["C0007"] in params.values()
     cypher, _ = build_cypher(CASES["함께 일함 + 고객사 2번 이상"])
     assert "w.shared_project_count" not in cypher
@@ -423,6 +424,14 @@ def test_worked_with_place_counts_shared_projects_there():
     assert "w.shared_project_count >= " in cypher and "pj.id IN w.project_ids" not in cypher
     cypher, _ = build_cypher(CASES["고객사에서 같이 제일 많이 한 3명"])
     assert cypher.count("pj.id IN w.project_ids") == 2  # 거르기와 순위 모두 그 고객사 프로젝트만
+
+
+def test_worked_with_tech_is_on_searched_persons_shared_project():
+    """"박서준이랑 자바 프로젝트 같이 한"(#144): 같이 한 프로젝트 중 찾는 사람이 자바를 쓴 프로젝트가 하나 이상.
+    기술은 찾는 사람의 참여 선(r)에 있어서 선부터 잇는다."""
+    cypher, params = build_cypher(query(block("worked_with", person=v("V0001"), tech=all_of(v("T0001")))))
+    assert "MATCH (p)-[r:PARTICIPATED_IN]->(pj:Project) WHERE pj.id IN w.project_ids AND " in cypher
+    assert "r.tech_ids" in cypher and ["T0001"] in params.values()
 
 
 @pytest.mark.parametrize("name", BAD_QUERIES)

@@ -89,8 +89,9 @@ def worked_with(block, params):
     pair = f"MATCH (p:Person)-[w:WORKED_WITH]-(o:Person) WHERE p.id IN $ids{also(conditions)}"
     out = [f"MATCH path = (p:Person)-[w:WORKED_WITH]-(o:Person) WHERE p.id IN $ids{also(conditions)}\nRETURN [path] AS paths"]
     if scope := shared_scope(block, params):
-        out.append(f"{pair}\nMATCH (pj:Project) WHERE pj.id IN w.project_ids{also(scope)}\n"
-                   f"MATCH path = (p)-[:PARTICIPATED_IN]->(pj)<-[:PARTICIPATED_IN]-(o)\n{AROUND}\nRETURN [path] + around AS paths")
+        # 기술 조건은 찾는 사람의 참여 선(r)을 보므로, 그 조건에 맞는 선을 그린다
+        out.append(f"{pair}\nMATCH path = (p)-[r:PARTICIPATED_IN]->(pj:Project)<-[:PARTICIPATED_IN]-(o) "
+                   f"WHERE pj.id IN w.project_ids{also(scope)}\n{AROUND}\nRETURN [path] + around AS paths")
     return out
 
 
