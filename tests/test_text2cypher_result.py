@@ -72,3 +72,29 @@ def test_bad_count_shape(rows):
     assert not no_answer(rows)
     with pytest.raises(BadShape):
         shaped(rows, {"type": "count"}, total=1)
+
+
+AVG = {"type": "aggregate", "func": "avg", "field": "days"}
+
+
+@pytest.mark.parametrize("rows", [[{"value": 365.5, "people": 12}], [{"value": 400, "people": 3}], [{"value": None, "people": 0}]])
+def test_aggregate_value(rows):
+    """"또는" 묶음 평균, 합계는 Text2Cypher로 온다 (#142). 블록 변환과 같은 value, people 한 줄이고 shape는 답 모양 그대로."""
+    out = shaped(rows, AVG, total=1)
+    assert out["shape"] == AVG and out["columns"] == ["value", "people"] and out["rows"] == rows
+
+
+@pytest.mark.parametrize("rows", [
+    [{"avg_days": 365.5, "people": 12}],                              # 칸 이름이 다름
+    [{"value": 365.5}],                                               # people 없음
+    [{"value": 1, "people": 1}, {"value": 2, "people": 1}],           # 두 줄
+    [{"value": "365", "people": 1}],
+    [{"value": float("nan"), "people": 1}],
+    [{"value": True, "people": 1}],
+    [{"value": 1.0, "people": -1}],
+    [{"value": 1.0, "people": 1.5}],
+    [{"person_id": "V0001", "person_name": "이름", "value": 1.0}],     # 사람 표로 답함
+])
+def test_bad_aggregate_shape(rows):
+    with pytest.raises(BadShape):
+        shaped(rows, AVG, total=1)
