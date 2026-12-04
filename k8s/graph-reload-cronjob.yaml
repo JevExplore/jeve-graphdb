@@ -9,11 +9,13 @@
 #   sed "s|__IMAGE__|${IMAGE}|g" k8s/graph-reload-cronjob.yaml | kubectl -n p2-3 apply -f -
 #   kubectl -n p2-3 patch cronjob jeve-graph-reload -p '{"spec":{"suspend":false}}'    # 켜기
 #   kubectl -n p2-3 patch cronjob jeve-graph-reload -p '{"spec":{"suspend":true}}'     # 끄기 (데이터 올리는 동안 등)
+#   끈 뒤에도 이미 돌던 Job은 계속 돈다. 수동 Job을 돌리기 전에 끝났는지 확인:
+#   kubectl -n p2-3 get jobs -l app=jeve-graph-reload -o custom-columns=NAME:.metadata.name,ACTIVE:.status.active
 #
 # 에이전트를 새로 배포한 뒤 이미지를 맞출 때 (graph_load 코드가 바뀐 배포일 때만 필요):
 #   kubectl -n p2-3 set image cronjob/jeve-graph-reload graph-reload="${IMAGE}"
 #
-# 필요한 Secret: graph-load-rds (PGHOST, PGDATABASE, PGUSER, PGPASSWORD). 값은 Secret에만 둔다.
+# 필요한 Secret: graph-load-rds (PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD, PGSSLMODE). 만드는 법은 graph-reload-job.yaml 상단.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

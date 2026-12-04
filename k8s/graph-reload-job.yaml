@@ -8,10 +8,15 @@
 #
 # 첫 실행 전에 건수만 보려면 (Neo4j는 건드리지 않고 RDS만 읽음. 로그의 노드·선 수를 기준값과 비교):
 #   sed "s|__IMAGE__|${IMAGE}|g; s|--uri \"\$NEO4J_URI\" --yes|--dry-run|" k8s/graph-reload-job.yaml | kubectl -n p2-3 create -f -
-# CronJob을 켜 둔 상태에서 수동 Job을 돌리면 둘이 겹칠 수 있다(Forbid는 CronJob끼리만 막음). 먼저 CronJob을 끈다:
+# CronJob을 켜 둔 상태에서 수동 Job을 돌리면 둘이 겹칠 수 있다(Forbid는 CronJob끼리만 막음). 먼저 CronJob을 끄고,
+# 이미 시작된 Job이 끝났는지(ACTIVE가 <none>) 확인한 뒤에 돌린다. 끈 뒤에도 이미 돌던 Job은 계속 돈다:
 #   kubectl -n p2-3 patch cronjob jeve-graph-reload -p '{"spec":{"suspend":true}}'
+#   kubectl -n p2-3 get jobs -l app=jeve-graph-reload -o custom-columns=NAME:.metadata.name,ACTIVE:.status.active
 #
-# 필요한 Secret: graph-load-rds (키 PGHOST, PGDATABASE, PGUSER, PGPASSWORD). RDS 읽기 전용 계정으로 만들고 값은 Secret에만 둔다.
+# 필요한 Secret: graph-load-rds (키 PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD, PGSSLMODE). 값은 Secret에만 둔다.
+# 전용 읽기 계정이 아직 없으면 jev가 쓰는 rds-credentials에서 PG* 키만 복사해 만든다. 코드는 읽기 전용 트랜잭션으로만 읽고
+# RDS는 SSL이 필요해서 PGSSLMODE(require)까지 복사한다. 읽기 전용 계정이 생기면 이 Secret의 값만 바꾼다:
+#   kubectl -n p2-3 get secret rds-credentials -o json | jq '{apiVersion:"v1",kind:"Secret",metadata:{name:"graph-load-rds",namespace:"p2-3"},data:(.data|{PGHOST,PGPORT,PGDATABASE,PGUSER,PGPASSWORD,PGSSLMODE})}' | kubectl apply -f -
 apiVersion: batch/v1
 kind: Job
 metadata:
