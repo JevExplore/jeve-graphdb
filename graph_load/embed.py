@@ -34,7 +34,8 @@ WAIT_SECONDS = 300
 
 
 def project_text(name, client=None):
-    return f"{client} {name}" if client else name
+    """"고객사 프로젝트명". 빈 칸은 뺀다 (적재 CSV는 빈 글자, 그래프는 None으로 와서 둘을 같게)."""
+    return " ".join(filter(None, ((client or "").strip(), (name or "").strip())))
 
 
 def key(text):
@@ -44,7 +45,7 @@ def key(text):
 def table_texts(tables):
     """RDS 표 → {프로젝트 ID: 글자}. 고객사는 정식 이름(name). 화면 이름(display_name)과 21곳이 달라서 쓰지 않는다."""
     clients = {c["client_id"]: (c.get("name") or "").strip() for c in tables["client"]}
-    return {p["project_id"]: project_text(p["name"].strip(), clients.get((p.get("client_id") or "").strip()))
+    return {p["project_id"]: project_text(p["name"], clients.get((p.get("client_id") or "").strip()))
             for p in tables["project"]}
 
 
@@ -97,7 +98,7 @@ def sync(tx, rows, gone):
 def prepare(session, texts):
     """임베딩을 만들어 (쓸 줄, 지울 ID, 새로 임베딩한 수)로. 그래프에 쓰기 전에 부른다 (OpenAI가 실패하면 아무것도 안 바뀜)."""
     stored, pool = existing(session)
-    found, made = vectors(texts, pool)
+    found, made = vectors({pid: text for pid, text in texts.items() if text}, pool)  # 이름, 고객사 둘 다 없으면 안 넣음
     rows, gone = changes(found, stored)
     return rows, gone, made
 
