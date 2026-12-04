@@ -68,9 +68,10 @@ class Broken(ValueError):
 MINE = "size(labels({0})) = 1 AND labels({0})[0] IN $managed"  # 라벨이 이 그래프 것 하나뿐인 노드
 
 
-def write(session, graph, info, embeddings=None):
+def write(session, graph, info, embeddings):
     """제약, 색인을 먼저 만들고, 지우기부터 Meta까지는 한 트랜잭션. 중간에 실패하면 원래 그래프가 그대로 남는다.
-    embeddings는 embed.prepare의 {ID: (key, 벡터)}. 없으면 임베딩은 건드리지 않는다. (쓴 수, 지운 수) 또는 None."""
+    embeddings는 embed.prepare의 {ID: (key, 벡터)}. 기본값이 없어서 빠뜨리면 TypeError다 (빠뜨린 채 적재하면
+    오류 없이 새 프로젝트 벡터만 빠져서 검색에서 못 찾는다). 임베딩을 안 건드리려면 None을 직접 준다. (쓴 수, 지운 수) 또는 None."""
     if broken := rules.missing_ends(graph):
         raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
     for stmt in SCHEMA:

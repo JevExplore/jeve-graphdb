@@ -168,10 +168,16 @@ def test_write_replaces_in_one_transaction():
     tx = FakeTx()
     session = FakeSession(tx)
     graph = {"nodes": [rules.domain({"domain_id": "D0001", "name": "통신"})], "edges": []}
-    load.write(session, graph, {"base_date": "2026-12-01"})
+    load.write(session, graph, {"base_date": "2026-12-01"}, None)
     assert session.cyphers == load.SCHEMA  # 세션에서 바로 도는 건 제약, 색인뿐
     assert "DELETE r" in tx.cyphers[1] and "DELETE n" in tx.cyphers[2] and "CREATE (m:Meta" in tx.cyphers[-1]
     assert not any("DETACH" in c for c in tx.cyphers)  # 남은 선이 있으면 노드 삭제가 실패해 롤백되게
+
+
+def test_write_needs_embeddings_argument():
+    """임베딩을 빠뜨린 호출은 바로 실패한다. 조용히 적재되면 새 프로젝트를 벡터로 못 찾는다 (#135)."""
+    with pytest.raises(TypeError):
+        load.write(FakeSession(FakeTx()), {"nodes": [], "edges": []}, {"base_date": "2026-12-01"})
 
 
 def test_write_stops_on_edge_without_node():
@@ -179,14 +185,14 @@ def test_write_stops_on_edge_without_node():
     graph = {"nodes": [rules.person({"person_id": "V0001", "person_name": "가", "start_year": "", "ax_start_year": ""})],
              "edges": [rules.edge("PARTICIPATED_IN", "V0001", "P9999")]}
     with pytest.raises(load.Broken):
-        load.write(FakeSession(tx), graph, {"base_date": "2026-12-01"})
+        load.write(FakeSession(tx), graph, {"base_date": "2026-12-01"}, None)
     assert tx.cyphers == []
 
 
 def test_write_stops_when_other_graph_is_attached():
     tx = FakeTx(crossing=3)
     with pytest.raises(load.Crossing):
-        load.write(FakeSession(tx), {"nodes": [], "edges": []}, {"base_date": "2026-12-01"})
+        load.write(FakeSession(tx), {"nodes": [], "edges": []}, {"base_date": "2026-12-01"}, None)
     assert not any("DELETE" in c for c in tx.cyphers)
 
 
