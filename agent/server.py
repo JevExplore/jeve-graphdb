@@ -429,7 +429,7 @@ def replayed(body):
             counting = (answer_shape or {}).get("type") == "count"
             # 0건 ready는 표만. count는 늘 한 줄이 와야 해서 0행이면 shaped()가 BadShape로 거절한다 (answer()와 같은 검사)
             if not counting and (not rows or (not cut and no_answer(rows))):
-                searched = {"shape": shape_of(columns, [], answer_shape), "columns": columns, "rows": [], "total": 0}
+                searched = {"shape": shape_of(columns, [], answer_shape, saved=True), "columns": columns, "rows": [], "total": 0}
             else:
                 out = shaped(rows, answer_shape, total=None, saved=True)
                 out["total"] = count_total(body.cypher, params, deadline - monotonic()) if cut else len(rows)

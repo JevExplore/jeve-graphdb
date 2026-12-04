@@ -105,18 +105,22 @@ def test_bad_aggregate_shape(rows):
     [{"domain_id": "D0001", "domain_name": "통신", "median_days": 365, "people": 4}],
 ])
 def test_aggregate_legacy_group_table(rows):
-    """#142 전에 저장된 Text2Cypher 평균·합계(항목별 계산 표)는 전처럼 표로 받아 다시 열 수 있다 (#145)."""
-    out = shaped(rows, AVG, total=1)
+    """#142 전에 저장된 Text2Cypher 평균·합계(항목별 계산 표)는 다시 열 때만 전처럼 표로 받는다 (#145). 새 검색은 value, people."""
+    out = shaped(rows, AVG, total=1, saved=True)
     assert out["shape"] == {"type": "table", "kind": next(iter(rows[0]))[:-3]} and out["rows"] == rows
+    with pytest.raises(BadShape):
+        shaped(rows, AVG, total=1)
 
 
 @pytest.mark.parametrize("rows", [
     [{"role_id": "R0001", "role_name": "PM"}],                                   # 계산값 칸 없음
+    [{"role_id": "R0001", "role_name": "PM", "description": "설명"}],             # 뒤 칸이 수가 아님
+    [{"role_id": "R0001", "role_name": "PM", "people": 3}],                       # 인원수만 있음
     [{"person_id": "V0001", "person_name": "이름", "avg_days": 1.0}],             # 사람 표는 예전 모양이 아님
 ])
 def test_aggregate_legacy_needs_group_and_value(rows):
     with pytest.raises(BadShape):
-        shaped(rows, AVG, total=1)
+        shaped(rows, AVG, total=1, saved=True)
 
 
 BY_ROLE = {"type": "group_count", "by": "role"}
