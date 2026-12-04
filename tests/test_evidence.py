@@ -73,6 +73,16 @@ def test_counted_participation_adds_pre_hire():
     assert len(cyphers) == 2 and "PRE_HIRE_SERVED" in cyphers[1]
 
 
+def test_compare_shows_both_sides():
+    """비교 블록은 left, right 쪽마다 사내 이력과 입사 전 이력을 그린다 (둘 다 비교에 들어가서)."""
+    cyphers, _ = evidence_queries(CASES["비교: PM 프로젝트가 PL보다 많은 (T08)"], ["V0001"])
+    assert len(cyphers) == 4 and ["PRE_HIRE_SERVED" in c for c in cyphers] == [False, True, False, True]
+    sides = [c for c in cyphers if "PARTICIPATED_IN" in c]
+    assert "R0001" not in str(sides)  # 코드는 파라미터로
+    cyphers, _ = evidence_queries(CASES["비교: 사업끼리 (입사 전 없음)"], ["V0001"])
+    assert len(cyphers) == 2 and not any("PRE_HIRE_SERVED" in c for c in cyphers)  # 사업 조건은 입사 전 이력에 없다
+
+
 # ---------------------------------------------------------------- Neo4j에서 실행
 
 @pytest.fixture(scope="module")
@@ -187,3 +197,15 @@ def test_one_base_date_per_call(run_cypher, monkeypatch):
                         {"nodes": [], "edges": []})
     graph(query(part(client=any_of(v(SKT)), period={"kind": "recent_years", "value": 3})), ["V0001"])
     assert len(seen) == 2 and seen[0] is not None and seen[0] == seen[1]
+
+
+def test_compare_paths_from_both_sides(run_cypher):
+    """PL 기간이 개발자보다 긴 사람: 모두 PL 이력이 근거에 있고, 개발자 이력이 있는 사람은 그것도 같이 나온다."""
+    name = "비교: PL 기간이 개발자보다 긴 (T10)"
+    ids = answer_ids(run_cypher, name)[:10]  # 많으면 노드 500개에서 잘려 뒷사람 경로가 빈다
+    got = graph(CASES[name], ids)
+    assert not got["truncated"]
+    roles = {e["id"]: {r["id"] for r in e["attrs"].get("roles", [])} for e in got["edges"]}
+    found = {person: set().union(*(roles[i] for i in edges)) for person, edges in got["paths"].items()}
+    assert all("R0003" in codes for codes in found.values())
+    assert any("R0013" in codes for codes in found.values())
