@@ -10,6 +10,7 @@
 | has_skill | 사람 → HAS_SKILL → 기술 |
 | worked_with | 사람 ↔ WORKED_WITH ↔ 사람 |
 | program_all_stages | 사람 → PARTICIPATED_IN → 프로젝트 → IN_PROGRAM → 사업 |
+| compare | left, right 쪽마다 participation처럼 (입사 전 이력 포함) |
 | person, hire_period | 없음 (사람 노드만) |
 
 NOT 블록("SKT는 안 해 본")은 없다는 게 근거라 그릴 선이 없어 뺀다.
@@ -29,8 +30,8 @@ from datetime import date
 
 from neo4j import READ_ACCESS
 
-from cypher_conversion.build import (Params, block_condition, codes, in_house_conditions, or_groups, pre_hire_conditions,
-                                     skill_edge, tech_codes)
+from cypher_conversion.build import (SIDES, STARTED, Params, block_condition, codes, in_house_conditions, or_groups,
+                                     pre_hire_conditions, skill_edge, tech_codes)
 from cypher_conversion.graph_format import edge_id, raw, subgraph
 from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS
@@ -47,13 +48,27 @@ def also(conditions):
 
 
 def participation(block, params):
-    out = [f"MATCH path = (p:Person)-[r:PARTICIPATED_IN]->(pj:Project) WHERE p.id IN $ids{also(in_house_conditions(block, params))}\n"
-           f"{AROUND}\nRETURN [path] + around AS paths"]
     counted = any(block.get(k) is not None for k in ("min_count", "min_years", "max_years"))
+    return history(block, params, counted)
+
+
+def history(block, params, with_pre_hire, started_only=False):
+    """조건에 맞는 사내 이력. with_pre_hire면 입사 전 이력도 (횟수, 기간을 셀 때는 입사 전 이력도 들어가서).
+    started_only면 기간 합에 들어가는 줄(시작일이 기준일이나 그 전)만."""
+    started = [STARTED] if started_only else []
+    out = [f"MATCH path = (p:Person)-[r:PARTICIPATED_IN]->(pj:Project) "
+           f"WHERE p.id IN $ids{also([*in_house_conditions(block, params), *started])}\n{AROUND}\nRETURN [path] + around AS paths"]
     pre = pre_hire_conditions(block, params)
-    if counted and pre is not None:  # 횟수, 기간을 셀 때는 입사 전 이력도 들어가서 근거로 같이 보여 준다
-        out.append(pre_hire(block, params, pre))
+    if with_pre_hire and pre is not None:
+        out.append(pre_hire(block, params, [*pre, *started]))
     return out
+
+
+def compare(block, params):
+    """두 쪽을 견준 근거라 left, right 이력을 둘 다 그린다. right 이력이 없는 사람은 left만 나온다.
+    days는 시작 안 한 예정 이력과 시작일 없는 이력을 세지 않아서 근거에서도 뺀다 (count는 센다)."""
+    days = block["metric"] == "days"
+    return [cypher for side in SIDES for cypher in history(block[side], params, True, started_only=days)]
 
 
 def pre_hire(block, params, conditions=None):
@@ -88,6 +103,7 @@ PATHS = {
     "has_skill": has_skill,
     "worked_with": worked_with,
     "program_all_stages": program_all_stages,
+    "compare": compare,
 }
 
 

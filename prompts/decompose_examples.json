@@ -89,7 +89,7 @@
     {
       "id": "E16",
       "question": "SKT 프로젝트가 LG유플러스 프로젝트보다 많은 사람",
-      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["LG유플러스"]}}], "names": [{"field": "client", "text": "SKT"}, {"field": "client", "text": "LG유플러스"}], "answer_shape": {"type": "find"}, "fallback": {"reason": "COMPARE"}}
+      "expected": {"mode": "new", "blocks": [{"type": "compare", "negate": false, "left": {"client": {"match": "any", "texts": ["SKT"]}}, "right": {"client": {"match": "any", "texts": ["LG유플러스"]}}, "metric": "count"}], "answer_shape": {"type": "find"}, "fallback": null}
     },
     {
       "id": "E17",

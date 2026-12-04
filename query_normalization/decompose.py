@@ -26,7 +26,7 @@ def user_message(question, previous=None, missing=(), today=None):
     if today:
         lines.insert(0, f"오늘: {today}")
     if missing:
-        lines.append(f"앞에서 빠뜨린 이름: {', '.join(missing)}. 질문에 나온 이름이니 빠뜨리지 않는다.")
+        lines.append(f"앞에서 빠뜨린 이름: {', '.join(missing)}. 질문에 나온 이름이니 나누거나 빠뜨리지 않고 그대로 적는다.")
     return "\n".join(lines)
 
 

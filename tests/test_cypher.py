@@ -37,6 +37,10 @@ def grouped(number, b):
     return {**b, "or_group": number}
 
 
+def compare(metric, left, right):
+    return {"type": "compare", "negate": False, "metric": metric, "left": left, "right": right}
+
+
 def query(*blocks, shape="find", **shape_fields):
     return {"mode": "new", "blocks": list(blocks), "answer_shape": {"type": shape, **shape_fields}, "fallback": None}
 
@@ -133,6 +137,25 @@ CASES = {
                        grouped(2, part(role=any_of(v(PM)))), grouped(2, block("has_skill", tech=any_of(v(REDIS))))),
     "또는: NOT이 든 묶음": query(grouped(1, part(role=any_of(v(PM)))), grouped(1, {**part(tech=all_of(v(JAVA))), "negate": True})),
     "또는: 혼자인 번호는 AND": query(part(client=any_of(v(SKT))), grouped(3, part(tech=all_of(v(K8S))))),
+
+    # 두 경험 비교 (#129). left가 right보다 큰 사람, right 이력이 없으면 0
+    "비교: PM 프로젝트가 PL보다 많은 (T08)": query(compare("count", left=dict(role=any_of(v(PM))), right=dict(role=any_of(v(PL))))),
+    "비교: Python 프로젝트가 Java보다 많은 (T09)": query(compare("count", left=dict(tech=all_of(v(PYTHON))),
+                                                         right=dict(tech=all_of(v(JAVA))))),
+    "비교: PL 기간이 개발자보다 긴 (T10)": query(compare("days", left=dict(role=any_of(v(PL))), right=dict(role=any_of(v(DEVELOPER))))),
+    "비교: 통신 기간이 금융보다 긴 (T23, 입사 전 포함)": query(compare("days", left=dict(domain=any_of(v("D0001"))),
+                                                              right=dict(domain=any_of(v("D0007", "D0008"))))),
+    "비교: 최근 3년 안에서": query(compare("count", left=dict(tech=all_of(v(PYTHON)), period={"kind": "recent_years", "value": 3}),
+                                    right=dict(tech=all_of(v(JAVA)), period={"kind": "recent_years", "value": 3}))),
+    "비교: 사업끼리 (입사 전 없음)": query(compare("days", left=dict(program=v("B0003")), right=dict(program=v("B0011")))),
+    "비교: 같은 고객사 안에서 역할": query(compare("days", left=dict(client=any_of(v(SKT)), role=any_of(v(PM))),
+                                         right=dict(client=any_of(v(SKT)), role=any_of(v(DEVELOPER))))),
+    "비교: NOT (많지 않은)": query({**compare("count", left=dict(role=any_of(v(PM))), right=dict(role=any_of(v(PL)))), "negate": True}),
+    "비교 + 다른 블록 + 세기": query(part(client=any_of(v(SKT))),
+                              compare("days", left=dict(tech=all_of(v(PYTHON))), right=dict(tech=all_of(v(JAVA)))), shape="count"),
+    "비교 + 재는 블록 순위 (D71)": query(part(tech=all_of(v(PYTHON))),
+                                  compare("count", left=dict(tech=all_of(v(PYTHON))), right=dict(tech=all_of(v(JAVA)))),
+                                  shape="top_n", n=3, by="days"),
 }
 
 
@@ -342,7 +365,37 @@ BAD_QUERIES = {
                                  shape="group_count", by="client"),
     "또는 묶음 + aggregate": query(grouped(1, part(role=any_of(v(PM)))), grouped(1, part(tech=all_of(v(JAVA)))),
                                shape="aggregate", func="avg", field="days"),
+    "비교 right 없음": query({k: v for k, v in compare("days", dict(role=any_of(v(PM))), {}).items() if k != "right"}),
+    "비교 left 빈 칸": query(compare("days", {}, dict(role=any_of(v(PL))))),
+    "비교 left 값이 다 null": query(compare("days", dict(role=None), dict(role=any_of(v(PL))))),
+    "비교 쪽이 목록": query(compare("days", [dict(role=any_of(v(PM)))], dict(role=any_of(v(PL))))),
+    "비교 metric 모름": query(compare("years", dict(role=any_of(v(PM))), dict(role=any_of(v(PL))))),
+    "비교 쪽에 min_years": query(compare("days", dict(role=any_of(v(PM)), min_years=3), dict(role=any_of(v(PL))))),
+    "비교 쪽에 type": query(compare("days", dict(type="participation", role=any_of(v(PM))), dict(role=any_of(v(PL))))),
+    "비교 쪽 확정 안 된 값": query(compare("days", dict(role=any_of({**v(PM), "status": "candidates"})),
+                                        dict(role=any_of(v(PL))))),
+    "비교 쪽 기간 날짜 없음": query(compare("days", dict(role=any_of(v(PM)), period={"kind": "range"}),
+                                         dict(role=any_of(v(PL))))),
+    "비교 쪽 기간 거꾸로": query(compare("days", dict(role=any_of(v(PM)), period={"kind": "range", "from": "2023-01-01",
+                                                                                   "to": "2020-12-31"}),
+                                      dict(role=any_of(v(PL))))),
 }
+
+
+def test_compare_left_greater_than_right():
+    """두 쪽 크기를 같은 식으로 재서 > 로 비교한다. 같으면 빠지고, 이력이 없는 쪽은 0."""
+    cypher, params = build_cypher(CASES["비교: PL 기간이 개발자보다 긴 (T10)"])
+    assert cypher.count("reduce(n = 0") == 2 and " > " in cypher
+    assert [params[k] for k in params if params[k] in (["R0003"], ["R0013"])] == [["R0003"], ["R0003"], ["R0013"], ["R0013"]]
+    cypher, _ = build_cypher(CASES["비교: PM 프로젝트가 PL보다 많은 (T08)"])
+    assert cypher.count("RETURN DISTINCT pj.id") == 2 and "reduce(n = 0" not in cypher
+
+
+def test_compare_is_not_measured():
+    """순위, 항목별 세기는 맨 앞 참여 블록을 잰다. 비교 블록은 재는 기준이 아니다 (D71)."""
+    q = CASES["비교 + 재는 블록 순위 (D71)"]
+    assert build.anchor(q) is q["blocks"][0]
+    assert build.anchor(query(*q["blocks"][1:])) is None
 
 
 @pytest.mark.parametrize("name", BAD_QUERIES)

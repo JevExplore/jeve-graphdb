@@ -11,6 +11,7 @@ NAME_FIELDS = ["person", "client", "program", "project"]
 MASTER_FIELDS = {"domain": ["name"], "tech": ["name"], "role": ["name", "full_name", "ko_name"]}
 FIELDS = [*NAME_FIELDS, *MASTER_FIELDS]
 WORKS = ["client", "program", "project"]
+SIDES = ("left", "right")  # 비교 블록의 두 쪽. 참여 블록과 같은 조건 칸을 갖는다 (#129)
 LEGAL_FORMS = ("주식회사", "유한회사", "(주)", "(유)", "(사)", "(학)")
 PROGRAM_ALIAS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
 VERSION = re.compile(r"^(?P<head>.*?\D)\s*v?\d+(?:\.\d+)*[a-z]?$", re.IGNORECASE)
@@ -290,10 +291,14 @@ def match(result):
     "또는"으로 묶은 고객사 중 다른 칸으로 옮길 이름이 있으면 블록이 "그리고"가 되므로 안내하고 끝낸다 ("SKT나 SOFA").
     "또는" 묶음(or_group, #142)에 든 블록을 나누면 나눈 블록끼리 "또는"이 되어 안내하고 끝낸다
     ("SOFA랑 KEPLA 둘 다 했거나 자바 보유": (SOFA 그리고 KEPLA) 또는 자바를 블록으로 나타낼 수 없다).
-    번호가 혼자인 블록은 나눈 블록에 번호가 같이 붙으면 묶음이 생기므로 번호를 뗀다."""
+    번호가 혼자인 블록은 나눈 블록에 번호가 같이 붙으면 묶음이 생기므로 번호를 뗀다.
+    비교 블록은 left와 right를 각각 블록처럼 바꾼다."""
     grouped = or_groups(result["blocks"])
     blocks = []
     for block in result["blocks"]:
+        for side in SIDES:
+            if side in block and len(match({"blocks": [block[side]]})["blocks"]) > 1:
+                raise Unsupported("사업이나 프로젝트 여러 개를 묶어서 비교하는 조건은 아직 찾을 수 없어요. 하나씩 나눠서 물어봐 주세요.")
         move_domains(block)
         for kind in MASTER_FIELDS:
             if value := block.get(kind):
@@ -305,7 +310,7 @@ def match(result):
         if project := block.pop("project", None):
             if re.fullmatch(r"\s*(사업|프로젝트)?\s*", project.get("text", "")):
                 raise Unsupported("사업이나 프로젝트 이름을 알아보지 못했어요. 이름을 넣어서 다시 물어봐 주세요.")
-            kind = "program" if block["type"] == "program_all_stages" else "project"
+            kind = "program" if block.get("type") == "program_all_stages" else "project"
             names.append((kind, project["text"], project.get("conditions")))
         found = [name_value(*name) for name in names]
         either = found[:len(client["texts"])] if client and client["match"] == "any" else []
@@ -331,9 +336,15 @@ def match(result):
     return result
 
 
+def parts(blocks):
+    """비교 블록은 left와 right로 나누고, 나머지 블록은 그대로."""
+    for block in blocks:
+        yield from [block[side] for side in SIDES if side in block] or [block]
+
+
 def value_objects(blocks):
     """(칸, 값 객체)."""
-    for block in blocks:
+    for block in parts(blocks):
         for kind in FIELDS:
             if value := block.get(kind):
                 yield from ((kind, v) for v in value.get("values", [value]))

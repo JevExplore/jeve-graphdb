@@ -426,18 +426,17 @@
     },
     {
       "id": "R28",
-      "covers": ["fallback", "COMPARE"],
+      "covers": ["compare"],
       "question": "자바보다 파이썬을 더 오래 한 사람",
       "expected": {
         "mode": "new",
         "blocks": [
-          {"type": "participation", "negate": false,
-           "tech": {"match": "all", "texts": ["자바"]}},
-          {"type": "participation", "negate": false,
-           "tech": {"match": "all", "texts": ["파이썬"]}}
+          {"type": "compare", "negate": false, "metric": "days",
+           "left": {"tech": {"match": "all", "texts": ["파이썬"]}},
+           "right": {"tech": {"match": "all", "texts": ["자바"]}}}
         ],
         "answer_shape": {"type": "find"},
-        "fallback": {"reason": "COMPARE"}
+        "fallback": null
       }
     },
     {

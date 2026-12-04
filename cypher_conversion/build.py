@@ -278,6 +278,25 @@ def hire_period(block, params):
     return " AND ".join(out)
 
 
+SIDES = ("left", "right")
+METRICS = {"days", "count"}
+
+
+def side_size(side, metric, params):
+    """비교 블록 한쪽의 크기. days는 min_years, count는 min_count와 같은 기준이다 (입사 전 이력 포함, 겹친 기간은 한 번).
+    그 쪽 이력이 없으면 0이다."""
+    in_house, pre = in_house_conditions(side, params), pre_hire_conditions(side, params)
+    if metric == "count":
+        return project_count(in_house, pre)
+    return merged_days(f"({intervals_expr(in_house, pre)})")
+
+
+def compare(block, params):
+    """한 사람의 두 경험 비교 (#129). left가 right보다 큰 사람이다. 같으면 빠지고, right 이력이 없으면 0으로 센다."""
+    left, right = (side_size(block[side], block["metric"], params) for side in SIDES)
+    return f"{left} > {right}"
+
+
 BLOCKS = {
     "participation": participation,
     "has_skill": has_skill,
@@ -286,6 +305,7 @@ BLOCKS = {
     "pre_hire": pre_hire,
     "person": person,
     "hire_period": hire_period,
+    "compare": compare,
 }
 
 # 블록 종류별로 받는 칸 (docs/condition_block_format.md 4절). 모르는 칸은 조건이 빠진 채 실행되지 않게 멈춘다.
@@ -298,14 +318,18 @@ FIELDS = {
     "pre_hire": {"client", "domain", "role", "tech", "period"},
     "person": {"person"},
     "hire_period": {"basis", "period", "min_years", "max_years"},
+    "compare": {"left", "right", "metric"},
 }
 COMMON_FIELDS = {"type", "negate", "or_group"}
-REQUIRED = {"worked_with": {"person"}, "program_all_stages": {"program"}, "person": {"person"}}
+REQUIRED = {"worked_with": {"person"}, "program_all_stages": {"program"}, "person": {"person"},
+            "compare": {"left", "right", "metric"}}
+SIDE_FIELDS = {"project", "program", "client", "domain", "role", "tech", "period"}  # 비교 블록 한쪽. 참여 블록의 조건 칸
 
 ONE_VALUE = {"project", "program", "person"}           # 값 객체 하나
 VALUE_LIST = {"client", "domain", "role", "tech"}      # {"match", "values"}
 NUMBERS = {"min_count", "min_years", "max_years", "min_project_count", "max_project_count", "min_shared_projects"}
-CHOICES = {"min_proficiency": set(PROFICIENCY_RANK), "max_proficiency": set(PROFICIENCY_RANK), "basis": set(HIRE_BASIS)}
+CHOICES = {"min_proficiency": set(PROFICIENCY_RANK), "max_proficiency": set(PROFICIENCY_RANK), "basis": set(HIRE_BASIS),
+           "metric": METRICS}
 PERIOD_KINDS = {"recent_years", "range", "current"}
 CURRENT_BLOCKS = {"participation"}  # 진행 중은 사내 참여만. 입사 전 이력, 입사 시기에는 필요 없다 (#88)
 # 연수가 너무 크면 Neo4j duration 범위를 넘어 실행 중에 오류가 난다. top_n.n은 그대로 LIMIT이 된다
@@ -393,11 +417,29 @@ def check_block(block):
         elif name in CHOICES:
             if not one_of(field, CHOICES[name]):
                 raise ValueError(f"{name}은 {sorted(CHOICES[name])} 중 하나여야 한다: {field!r}")
+        elif name in SIDES:
+            check_side(name, field)
         elif name == "period":
             check_period(field)
             if field["kind"] == "current" and kind not in CURRENT_BLOCKS:
                 raise ValueError(f"current 기간은 {sorted(CURRENT_BLOCKS)} 블록에서만 쓴다: {kind}")
     check_ranges(block)
+
+
+def check_side(name, side):
+    """비교 블록 한쪽. 참여 블록의 조건 칸만 받고, 비어 있으면 이력 전체를 비교하게 되어 멈춘다."""
+    if not isinstance(side, dict) or not any(v is not None for v in side.values()):
+        raise ValueError(f"compare {name}에 조건이 하나 이상 있어야 한다: {side!r}")
+    unknown = set(side) - SIDE_FIELDS
+    if unknown:
+        raise ValueError(f"compare {name}에 모르는 칸: {sorted(unknown)}")
+    try:
+        check_block({"type": "participation", **side})
+    except ValueError as e:
+        raise ValueError(f"compare {name}: {e}") from None
+    period = side.get("period") or {}
+    if period.get("kind") == "range" and period.get("from") is None and period.get("to") is None:
+        raise ValueError(f"compare {name}의 range 기간에 from이나 to가 있어야 한다 (없으면 이력 전체를 잰다): {period!r}")
 
 
 # 아래가 위보다 크면 조용히 0명이 나와 "해당자 없음"과 구분되지 않는다

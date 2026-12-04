@@ -211,6 +211,47 @@ def test_replay_rejects_bad_or_group(replay_env, monkeypatch, group):
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 
+@pytest.mark.parametrize("compare", [
+    {"type": "compare", "negate": False, "metric": "days", "right": {"tech": {"match": "all", "values": []}}},
+    {"type": "compare", "negate": False, "metric": "days", "left": {}, "right": {}},
+    {"type": "compare", "negate": False, "metric": "days",
+     "left": {"tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed"}]},
+              "period": {"kind": "range", "from": "2020-01-01", "value": []}},
+     "right": {"tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed"}]}}},
+    {"type": "compare", "negate": False, "metric": "days",  # 값 하나 칸에 목록용 values가 섞임
+     "left": {"program": {"text": "KEPLA", "codes": ["B0003"], "status": "confirmed", "values": None}},
+     "right": {"tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed"}]}}},
+    {"type": "compare", "negate": False, "metric": "years",
+     "left": {"tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed"}]}},
+     "right": {"tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed"}]}}},
+])
+def test_replay_rejects_broken_compare(replay_env, monkeypatch, compare):
+    """Text2Cypher 기록의 비교 블록(#129)이 깨져 있으면 조회 뒤 context()에서 500이 나지 않게 조회 전에 409."""
+    def no_query(*_, **__):
+        raise AssertionError("검증 전에 조회하면 안 된다")
+    monkeypatch.setattr(server, "run_checked", no_query)
+    params = stored_params(fallback={"reason": "ORDER"})
+    params["result"]["blocks"] = [compare]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=params, user_id="u1")
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
+@pytest.mark.parametrize("side", [[], None, "자바"])
+def test_replay_rejects_broken_compare_in_decomposed(replay_env, monkeypatch, side):
+    """분해 결과는 이어 묻기 때 다시 정규화된다. 비교 블록 한쪽이 dict가 아니면 그때 500이 나서 조회 전에 409 (#129)."""
+    def no_query(*_, **__):
+        raise AssertionError("검증 전에 조회하면 안 된다")
+    monkeypatch.setattr(server, "run_checked", no_query)
+    monkeypatch.setattr(server, "run_cypher", no_query)
+    params = stored_params(fallback={"reason": "AGG"})
+    params["session"]["decomposed"]["blocks"] = [{"type": "compare", "negate": False, "metric": "days", "left": side,
+                                                  "right": {"tech": {"match": "all", "texts": ["Java"]}}}]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=params, user_id="u1")
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
 @pytest.mark.parametrize("group", [[], {}, "1", 0])
 def test_replay_rejects_bad_or_group_in_decomposed(replay_env, monkeypatch, group):
     """분해 결과는 새 세션에 그대로 저장되어 이어 묻기 때 다시 정규화된다. 거기만 잘못된 번호가 있어도 조회 전에 409."""
