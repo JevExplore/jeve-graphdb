@@ -246,10 +246,11 @@ def partner_conditions(block, params):
     """WORKED_WITH 선 w와 상대 o에 대한 조건. "OO님이랑 하이닉스에서 같이 일한"은 같이 한 하이닉스 프로젝트가 하나 이상."""
     conditions = [f"o.id IN {params.add(codes(block['person']))}"]
     scope = shared_scope(block, params)
-    if block.get("min_shared_projects") is not None:
-        conditions.append(f"{shared_count(scope)} >= {params.add(block['min_shared_projects'])}")
-    elif scope:
+    minimum = block.get("min_shared_projects")
+    if scope and not minimum:  # 곳이 있으면 그 곳 프로젝트가 하나 이상. 최소 횟수 0이어도 곳 조건이 빠지지 않게 (#144)
         conditions.append(f"{shared_count(scope)} >= 1")
+    elif minimum is not None:
+        conditions.append(f"{shared_count(scope)} >= {params.add(minimum)}")
     return conditions
 
 

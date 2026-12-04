@@ -628,3 +628,11 @@ def test_current_matches_dates_on_graph(run_cypher):
                         "WHERE r.start <= date($day) AND (r.end IS NULL OR r.end > date($day)) "
                         "RETURN count(DISTINCT p) AS n", {"day": AS_OF})[0]["n"]
     assert got == [{"count": people}]
+
+
+def test_worked_with_place_keeps_scope_with_zero_minimum():
+    """최소 횟수 0이어도 같이 일한 곳 조건은 빠지지 않는다 (그 곳 프로젝트 하나 이상). 곳이 없으면 0은 그대로 (#144)."""
+    cypher, params = build_cypher(query(block("worked_with", person=v("V0001"), client=any_of(v("C0007")), min_shared_projects=0)))
+    assert "pj.id IN w.project_ids" in cypher and ") >= 1" in cypher and 0 not in params.values()
+    cypher, params = build_cypher(query(block("worked_with", person=v("V0001"), min_shared_projects=0)))
+    assert "w.shared_project_count >= " in cypher and 0 in params.values()
