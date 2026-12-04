@@ -188,11 +188,10 @@ TOP = {"type": "top_n", "n": 3, "by": "days"}
 
 @pytest.mark.parametrize("rows", [
     [{"person_id": "V0001", "person_name": "이름", "value": 1200}, {"person_id": "V0002", "person_name": "이름", "value": 800.5}],
-    [{"person_id": "V0001", "person_name": "이름", "days": 1200}],                          # 프롬프트 전 기록의 칸 이름
-    [{"person_id": "V0001", "person_name": "이름", "client": "SKT", "project_count": 7}],    # 수 칸이 뒤에 있어도 됨
+    [{"person_id": "V0001", "person_name": "이름", "client": "SKT", "value": 7}],            # value가 셋째 칸이 아니어도 됨
 ])
 def test_top_n_ranked(rows):
-    """"또는" 순위 질문의 Text2Cypher 응답은 순위값(수) 칸이 있어야 한다 (#145). 칸 이름은 보지 않는다."""
+    """"또는" 순위 질문의 Text2Cypher 응답은 순위값 value(수) 칸이 있어야 한다 (#145)."""
     assert shaped(rows, TOP, total=len(rows))["shape"] == {"type": "table", "kind": "person"}
 
 
@@ -201,15 +200,20 @@ def test_top_n_ranked(rows):
     [{"person_id": "V0001", "person_name": "이름", "value": "1200"}],                         # 수가 아님
     [{"person_id": "V0001", "person_name": "이름", "value": True}],
     [{"person_id": "V0001", "person_name": "이름", "value": 3}, {"person_id": "V0002", "person_name": "이름", "value": None}],
+    [{"person_id": "V0001", "person_name": "이름", "value": None, "project_count": 7}],     # 다른 수 칸이 빈 순위값을 가리지 않음
+    [{"person_id": "V0001", "person_name": "이름", "days": 1200}],                          # 새 검색은 value 칸
 ])
 def test_top_n_without_rank_value(rows):
     with pytest.raises(BadShape):
         shaped(rows, TOP, total=len(rows))
 
 
-def test_saved_top_n_opens_without_rank_value():
+@pytest.mark.parametrize("rows", [
+    [{"person_id": "V0001", "person_name": "이름"}],
+    [{"person_id": "V0001", "person_name": "이름", "days": 1200}],                          # 프롬프트 전 기록의 칸 이름
+])
+def test_saved_top_n_opens_without_rank_value(rows):
     """순위값 검사(#145) 전에 저장된 순위 기록은 다시 열 수 있다. 저장할 때 통과한 모양이라서."""
-    rows = [{"person_id": "V0001", "person_name": "이름"}]
     assert shaped(rows, TOP, total=1, saved=True)["shape"] == {"type": "table", "kind": "person"}
 
 
