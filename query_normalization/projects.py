@@ -104,13 +104,19 @@ def period(project):
     return f"{day(project['start_date'])} ~ {day(project['end_date'])}"
 
 
-def j1_options(order, client_ids):
+def j1_options(order, client_ids, whole_only=False):
     """사업(질의 고객사의 사업 + 프로젝트 상위 TOP_K 안의 소속 프로젝트가 속한 사업 + 사업·프로젝트 상위 TOP_K 안의 사업)
-    + 사업 밖 프로젝트 상위 TOP_K + 끝 보기. 사업 이름으로 위에 온 사업은 소속 프로젝트가 위에 없어도 보기에 넣는다."""
+    + 사업 밖 프로젝트 상위 TOP_K + 끝 보기. 사업 이름으로 위에 온 사업은 소속 프로젝트가 위에 없어도 보기에 넣는다.
+    whole_only(사업 전 단계)는 사업만 준다. 사업 밖 프로젝트가 위를 차지해도 사업이 밀리지 않게
+    후보를 사업(소속 프로젝트는 그 사업)으로 바꿔 중복을 뺀 상위 TOP_K개 + 질의 고객사의 사업이다."""
     projects, programs, clients, program_of = masters()
     project_order = [pid for pid in order if pid in projects]
-    near = ({program_of[pid] for pid in project_order[:TOP_K] if pid in program_of}
-            | {gid for gid in order[:TOP_K] if gid in programs})
+    if whole_only:
+        ranked_programs = (code if code in programs else program_of.get(code) for code in order)
+        near = set(list(dict.fromkeys(gid for gid in ranked_programs if gid in programs))[:TOP_K])
+    else:
+        near = ({program_of[pid] for pid in project_order[:TOP_K] if pid in program_of}
+                | {gid for gid in order[:TOP_K] if gid in programs})
     options = {}
     for g in programs.values():
         if g["id"] in near or g["client_id"] in client_ids:
@@ -118,7 +124,7 @@ def j1_options(order, client_ids):
             span = f"{day(min(p['start_date'] for p in members))} ~ {day(max(p['end_date'] for p in members))}"
             options[f"{g['id']} {g['name']}"] = (f"program, client {clients[g['client_id']]}, period {span}, projects: "
                                                  + ", ".join(p["name"] for p in members))
-    for p in [projects[pid] for pid in project_order if pid not in program_of][:TOP_K]:
+    for p in [] if whole_only else [projects[pid] for pid in project_order if pid not in program_of][:TOP_K]:
         options[f"{p['id']} {p['name']}"] = f"single project, client {clients[p['client_id']]}, period {period(p)}"
     return {**options, **J1_END}
 
@@ -150,10 +156,7 @@ def block_clients(block):
 def pick(state, order, client_ids, whole_only=False):
     """J1: 후보 순서(order)로 만든 보기 중 Jev가 고른 코드(못 고르면 None)와 '해당 없음'을 골랐는지.
     판단 불가, 기준 미달은 해당 없음이 아니다 (고객사 없이 다시 뽑지 않는다). whole_only면 사업만 보기로 준다."""
-    options = j1_options(order, client_ids)
-    if whole_only:
-        programs = masters()[1]
-        options = {label: desc for label, desc in options.items() if label in J1_END or label.split(" ", 1)[0] in programs}
+    options = j1_options(order, client_ids, whole_only)
     answer = jev.ask(state, {"target": {"type": "choice", "instructions": J1_INSTRUCTIONS, "criteria": options}})
     answer = answer.get("target", {})
     return jev.chosen(answer, options, J1_THRESHOLD), answer.get("choice") == jev.NONE_LABEL

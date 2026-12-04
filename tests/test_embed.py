@@ -339,3 +339,18 @@ def test_no_retry_when_first_try_is_unsure_or_below_threshold(monkeypatch, first
     assert calls == ["SK텔레콤"] and len(asked) == 1
     assert block["project"]["status"] == "pending"
 
+
+def test_program_all_stages_keeps_program_behind_many_single_projects(index, monkeypatch):
+    """사업 전 단계는 사업 밖 프로젝트가 위 TOP_K개를 다 차지해도 그 뒤의 사업을 보기에 넣는다.
+    프로젝트 보기를 빼고 나면 끝 보기만 남아 200 end로 끝나지 않게."""
+    projects_, programs, clients, program_of = MASTERS
+    singles = {f"P1{i:03}": {"id": f"P1{i:03}", "name": f"단독 {i}", "client_id": "C0002",
+                             "start_date": "20230101", "end_date": "20231231"} for i in range(projects.TOP_K + 1)}
+    monkeypatch.setattr(projects, "masters", lambda: ({**projects_, **singles}, programs, clients, program_of))
+    index([*singles, "B0001"])
+    asked = stub_jev(monkeypatch, "B0001")
+    block = all_stages()
+    projects.resolve("A 사업 처음부터 끝까지 다 한 사람", block)
+    assert [label for label in asked[0][1] if label not in projects.J1_END] == ["B0001 A 사업"]
+    assert block["program"]["codes"] == ["B0001"] and block["program"]["status"] == "confirmed"
+
