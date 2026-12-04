@@ -1258,8 +1258,7 @@
       "expected": {
         "mode": "new",
         "blocks": [
-          {"type": "worked_with", "negate": false, "person": "박서준"},
-          {"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["자바"]}}
+          {"type": "worked_with", "negate": false, "person": "박서준", "tech": {"match": "all", "texts": ["자바"]}}
         ],
         "answer_shape": {"type": "find"},
         "fallback": null
