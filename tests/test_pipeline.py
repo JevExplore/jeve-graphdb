@@ -325,6 +325,15 @@ def test_empty_or_block_invalid(fallback, fields):
     assert not pipeline.valid({"blocks": blocks, "answer_shape": {"type": "find"}, "fallback": fallback})
 
 
+def test_worked_with_project_is_resolved(monkeypatch):
+    blocks = [{"type": kind, field: {"text": "KEPLA 2차", "codes": ["B0012"], "status": "confirmed"}}
+              for kind, field in [("worked_with", "program"), ("program_all_stages", "program")]]
+    asked = []
+    monkeypatch.setattr(pipeline.projects, "resolve", lambda question, block: asked.append(block["type"]))
+    pipeline.resolve_projects("이서연님이랑 KEPLA 2차 같이 한 사람", {"blocks": blocks, "names": []}, {}, {})
+    assert asked == ["worked_with", "program_all_stages"]  # 사업 전 단계도 벡터 후보 조회를 탄다 (#154)
+
+
 def test_shared_without_partner_falls_back(model):
     _, outputs = model
     outputs.append(output(SKT, shape=SHARED))
@@ -534,6 +543,18 @@ def test_invalid_shape_twice_ends(model):
 
 
 JAVA = {"type": "participation", "tech": {"match": "all", "texts": ["Java"]}}
+COMPARE_EMPTY_LEFT = {"type": "compare", "negate": False, "metric": "days", "left": {"tech": None},
+                      "right": {"tech": {"match": "all", "texts": ["Java"]}}}
+COMPARE = {**COMPARE_EMPTY_LEFT, "left": {"tech": {"match": "all", "texts": ["Python"]}}}
+
+
+def test_fallback_with_broken_compare_retries(model):
+    """Text2Cypher로 가는 질문도 비교 블록(#129)이 깨져 있으면 다시 분해한다. 그대로 가면 조회 뒤 화면 표시에서 오류가 난다."""
+    calls, outputs = model
+    outputs += [output(COMPARE_EMPTY_LEFT, fallback={"reason": "ORDER"}), output(COMPARE, fallback={"reason": "ORDER"})]
+    got = pipeline.ask("둘 중에 더 오래 한 사람을 입사 순서대로")  # 질문에 이름이 있으면 빠진 이름 때문에 다시 분해해서 확인이 안 됨
+    assert got["status"] == "ready" and len(calls) == 2
+    assert got["result"]["blocks"][0]["left"]["tech"]["values"][0]["codes"]
 
 
 def test_fallback_names_in_question_order(model):
@@ -766,3 +787,25 @@ def test_two_names_in_one_value_checked_by_code(model):
     outputs += [output(mixed), output(both)]
     assert pipeline.ask("Java와 Python을 같이 쓴 사람")["status"] == "ready"
     assert calls[1][2] == ["Java", "Python"]
+
+
+def test_compare_sides(model, judge):
+    """비교 블록은 두 쪽 안의 이름도 코드로 바꾸고, 사업·프로젝트도 Jev로 정한다 (#129)."""
+    model[1].append(output({"type": "compare", "negate": False, "metric": "days",
+                            "left": {"project": {"text": "KEPLA"}}, "right": {"client": {"match": "any", "texts": ["SOFA"]}}}))
+    judge[1].extend([{"noul": 0.9}, {"noul": 0.9}])
+    _, result, _ = pipeline.interpret("SOFA보다 KEPLA를 더 오래 한 사람", None, [], [], None)
+    block = result["blocks"][0]
+    assert block["left"]["program"]["codes"] == ["B0012"] and block["right"]["program"]["codes"] == ["B0011"]
+    assert not pipeline.not_found(result)
+
+
+def test_compare_side_project_name_joined(model):
+    """비교하는 쪽에서 고객사, 연도, 역할로 나뉘어 온 프로젝트 이름도 전체 이름으로 찾는다 (#138)."""
+    split = {"client": {"match": "any", "texts": ["SK쉴더스"]}, "project": {"text": "IDC 인프라", "conditions": "2018년"},
+             "role": {"match": "any", "texts": ["운영"]}, "period": {"kind": "range", "from": "2018-01-01", "to": "2018-12-31"}}
+    model[1].append(output({"type": "compare", "negate": False, "metric": "days", "left": split,
+                            "right": {"tech": {"match": "all", "texts": ["Java"]}}}))
+    _, result, _ = pipeline.interpret("Java보다 SK쉴더스 2018년 IDC 인프라 운영을 더 오래 한 사람", None, [], [], None)
+    left = result["blocks"][0]["left"]
+    assert left.keys() == {"project"} and left["project"]["status"] == "confirmed"

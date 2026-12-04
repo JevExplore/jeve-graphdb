@@ -211,6 +211,47 @@ def test_replay_rejects_bad_or_group(replay_env, monkeypatch, group):
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 
+@pytest.mark.parametrize("compare", [
+    {"type": "compare", "negate": False, "metric": "days", "right": {"tech": {"match": "all", "values": []}}},
+    {"type": "compare", "negate": False, "metric": "days", "left": {}, "right": {}},
+    {"type": "compare", "negate": False, "metric": "days",
+     "left": {"tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed"}]},
+              "period": {"kind": "range", "from": "2020-01-01", "value": []}},
+     "right": {"tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed"}]}}},
+    {"type": "compare", "negate": False, "metric": "days",  # 값 하나 칸에 목록용 values가 섞임
+     "left": {"program": {"text": "KEPLA", "codes": ["B0003"], "status": "confirmed", "values": None}},
+     "right": {"tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed"}]}}},
+    {"type": "compare", "negate": False, "metric": "years",
+     "left": {"tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed"}]}},
+     "right": {"tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed"}]}}},
+])
+def test_replay_rejects_broken_compare(replay_env, monkeypatch, compare):
+    """Text2Cypher 기록의 비교 블록(#129)이 깨져 있으면 조회 뒤 context()에서 500이 나지 않게 조회 전에 409."""
+    def no_query(*_, **__):
+        raise AssertionError("검증 전에 조회하면 안 된다")
+    monkeypatch.setattr(server, "run_checked", no_query)
+    params = stored_params(fallback={"reason": "ORDER"})
+    params["result"]["blocks"] = [compare]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=params, user_id="u1")
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
+@pytest.mark.parametrize("side", [[], None, "자바"])
+def test_replay_rejects_broken_compare_in_decomposed(replay_env, monkeypatch, side):
+    """분해 결과는 이어 묻기 때 다시 정규화된다. 비교 블록 한쪽이 dict가 아니면 그때 500이 나서 조회 전에 409 (#129)."""
+    def no_query(*_, **__):
+        raise AssertionError("검증 전에 조회하면 안 된다")
+    monkeypatch.setattr(server, "run_checked", no_query)
+    monkeypatch.setattr(server, "run_cypher", no_query)
+    params = stored_params(fallback={"reason": "AGG"})
+    params["session"]["decomposed"]["blocks"] = [{"type": "compare", "negate": False, "metric": "days", "left": side,
+                                                  "right": {"tech": {"match": "all", "texts": ["Java"]}}}]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=params, user_id="u1")
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
 @pytest.mark.parametrize("group", [[], {}, "1", 0])
 def test_replay_rejects_bad_or_group_in_decomposed(replay_env, monkeypatch, group):
     """분해 결과는 새 세션에 그대로 저장되어 이어 묻기 때 다시 정규화된다. 거기만 잘못된 번호가 있어도 조회 전에 409."""
@@ -242,6 +283,30 @@ def test_replay_opens_legacy_group_count(replay_env, monkeypatch):
         assert status == 200 and got["shape"] == {"type": "table", "kind": "role"} and got["total"] == len(rows)
     monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
         [{"person_id": "V0001", "person_name": "김민수"}], False, ["person_id", "person_name"]))
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
+def test_replay_opens_legacy_aggregate_table(replay_env, monkeypatch):
+    """#142 전에 저장된 Text2Cypher 평균 표(role_id, role_name, avg_days)는 지금 0행이어도 다시 열린다 (#145)."""
+    params = stored_params(fallback={"reason": "AGG"})
+    params["result"]["answer_shape"] = {"type": "aggregate", "func": "avg", "field": "days"}
+    body = server.Replay(questions=["q"], cypher="MATCH (r:Role) RETURN r.id AS role_id, r.name AS role_name, 1.0 AS avg_days",
+                         cypher_params=params, user_id="u1")
+    for rows in ([{"role_id": "R0001", "role_name": "PM", "avg_days": 700.5}], []):
+        monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False, rows=rows: (
+            rows, False, ["role_id", "role_name", "avg_days"]))
+        status, got = call_result(server.post_replay(body, x_internal_token=None))
+        assert status == 200 and got["shape"] == {"type": "table", "kind": "role"} and got["total"] == len(rows)
+
+
+def test_replay_rejects_broken_group_count_by(replay_env, monkeypatch):
+    """지금 칸(group_id, group_name, count)이어도 저장된 by가 깨져 있으면 409 (#145)."""
+    params = stored_params(fallback={"reason": "AGG"})
+    params["result"]["answer_shape"] = {"type": "group_count", "by": ["role"]}
+    body = server.Replay(questions=["q"], cypher="MATCH (r:Role) RETURN r.id AS group_id, r.name AS group_name, 1 AS count",
+                         cypher_params=params, user_id="u1")
+    monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
+        [{"group_id": "R0001", "group_name": "PM", "count": 3}], False, ["group_id", "group_name", "count"]))
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 

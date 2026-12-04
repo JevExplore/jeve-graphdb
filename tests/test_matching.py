@@ -1,7 +1,7 @@
 import pytest
 
 from query_normalization.decompose import clean
-from query_normalization.matching import Unsupported, indexes, match, name_value, resolve, term_value
+from query_normalization.matching import Unsupported, indexes, match, name_value, parts, resolve, term_value
 from scripts.eval_decompose import load_cases
 
 pytestmark = pytest.mark.needs_data
@@ -62,7 +62,7 @@ def test_role_group_keeps_no_answer(monkeypatch, text):
 
 
 def test_eval_terms_resolved():
-    texts = {(kind, t) for c in load_cases().values() for b in c["expected"]["blocks"]
+    texts = {(kind, t) for c in load_cases().values() for b in parts(c["expected"]["blocks"])
              for kind in ("tech", "role", "domain") for t in (b.get(kind) or {}).get("texts", [])}
     assert {t for kind, t in texts if not resolve(kind, t)[0]} == {"금융"}
 
@@ -121,6 +121,16 @@ def test_two_programs_split():
     assert not any("client" in b for b in blocks)
 
 
+@pytest.mark.parametrize("names", [
+    {"client": {"match": "all", "texts": ["VEKTA", "SK네트웍스 상사 무역 시스템 구축"]}},
+    {"client": {"match": "any", "texts": ["VEKTA"]}, "project": {"text": "SK네트웍스 상사 무역 시스템 구축"}},
+])
+def test_program_and_project_split(names):
+    blocks = match({"blocks": [{"type": "participation", "negate": False, **names}]})["blocks"]
+    assert [{k: b[k]["codes"] for k in ("program", "project") if k in b} for b in blocks] == [
+        {"program": ["B0004"]}, {"project": ["P0001"]}]
+
+
 def participated(*names, match_="all", **extra):
     return {"type": "participation", "negate": False, "client": {"match": match_, "texts": list(names)}, **extra}
 
@@ -152,6 +162,13 @@ def test_either_names_moving_out_unsupported(texts):
     block = {"type": "participation", "negate": False, "client": {"match": "any", "texts": texts}}
     with pytest.raises(Unsupported, match="또는"):
         match({"blocks": [block]})
+
+
+@pytest.mark.parametrize("name", ["KEPLA", "SK네트웍스 상사 무역 시스템 구축"])
+def test_compare_side_with_two_names_unsupported(name):
+    side = {"client": {"match": "all", "texts": ["SOFA", name]}}
+    with pytest.raises(Unsupported, match="비교"):
+        match({"blocks": [{"type": "compare", "negate": False, "left": side, "metric": "days"}]})
 
 
 @pytest.mark.parametrize("project", [{"text": "", "conditions": "2차"}, {"text": "  "}, {"conditions": "2차"},

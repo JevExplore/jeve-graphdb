@@ -2,11 +2,11 @@ import copy
 import uuid
 from collections import defaultdict
 
-from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, check_query, or_groups
+from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, check_block, check_query, or_groups
 from query_normalization import jev, projects
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (MASTER_FIELDS, Unsupported, find_name, has_person, lookup_key, match,
-                                          match_names, mentioned, spans, value_objects)
+                                          match_names, mentioned, parts, spans, value_objects)
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
@@ -128,7 +128,7 @@ def interpret(question, previous, decided, lost, today):
             else:
                 value["status"] = "not_found"
     resolve_projects(question, result, known, used)
-    result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
+    result["notes"] = [note for block in parts(result["blocks"]) if (note := projects.fit_client(block))]
     return decomposed, result, [entry for entry in used.values() if entry]
 
 
@@ -145,13 +145,13 @@ def join_names(question, got, previous):
         return spans(name, text) and not spans(rest, text) and to_json(text) not in earlier
 
     named = [n for n in got["names"] if n["field"] == "project"]
-    for project in [*(b["project"] for b in got["blocks"] if "project" in b), *named]:
+    for project in [*(b["project"] for b in parts(got["blocks"]) if "project" in b), *named]:
         full = [name for name in names if within(name, project["text"])]
         if len(full) == 1:
             project["text"] = full[0]
     got["names"] = [n for n in got["names"]
                     if n["field"] != "client" or not any(within(project["text"], n["text"]) for project in named)]
-    for block in got["blocks"]:
+    for block in parts(got["blocks"]):
         if (name := block.get("project", {}).get("text")) not in names:
             continue
         for kind in {"client", *MASTER_FIELDS} & block.keys():
@@ -177,8 +177,8 @@ def resolve_projects(question, result, known, used):
     그 블록이 정한 값을 그대로 쓴다. 따로 정하면 블록은 사업 전체, names는 프로젝트 하나처럼 범위가 갈릴 수 있다.
     질문에 그 표현이 두 번 이상 나오면 고객사가 다른 프로젝트일 수 있어("한빛 통합시스템", "새빛 통합시스템") 따로 정한다."""
     settled = defaultdict(list)
-    for named, block in [*((False, b) for b in result["blocks"]), *((True, n) for n in result["names"])]:
-        field, value = projects.target(block) if block["type"] in ("participation", "program_all_stages") else (None, None)
+    for named, block in [*((False, b) for b in parts(result["blocks"])), *((True, n) for n in result["names"])]:
+        field, value = projects.target(block)
         if not field:
             continue
         if block["type"] == "program_all_stages":
@@ -274,12 +274,17 @@ def not_found(result):
 
 
 def valid(result):
+    """Cypher 변환이 받는 모양인지. fallback이면 Text2Cypher로 가서 블록 검사를 안 하지만, 비교 블록(#129)은
+    left, right가 빠지거나 비면 화면 표시(context)가 조회 뒤에 깨져서 본다."""
     if any(b.get("or_group") and all(k in COMMON_FIELDS or v == {"kind": "range"} for k, v in b.items())
            for b in result["blocks"]):
         return False  # 조건이 빈 블록을 "또는"으로 묶으면 모든 사람이 나온다
     try:
         if not result["fallback"]:
             check_query(result)
+        for block in result["blocks"]:
+            if block.get("type") == "compare":
+                check_block(block)
     except ValueError:
         return False
     return True

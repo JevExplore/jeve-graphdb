@@ -198,6 +198,13 @@ def clients(*codes):
       {**block("has_skill", tech=clients("S0001")), "or_group": 1}], {"client": {"code": "C0001", "name": "이름"}}),
     ([{**block("worked_with", person=value("V0001")), "or_group": 1}, {**block(client=clients("C0001")), "or_group": 1}], {}),
     ([{**block(client=clients("C0001")), "or_group": 2}], {"client": {"code": "C0001", "name": "이름"}}),  # 혼자인 번호는 묶음 아님
+    # 비교 블록(#129)은 left만. right 고객사는 이력이 없는 사람도 답이라 제목에 못 쓴다
+    ([block("compare", metric="days", left={"tech": clients("S0037")}, right={"client": clients("C0002")})], {}),
+    ([block("compare", metric="days", left={"client": clients("C0001"), "period": {"kind": "recent_years", "value": 3}},
+            right={"client": clients("C0001")})],
+     {"client": {"code": "C0001", "name": "이름"}, "period": {"from": "2023-12", "to": "2026-12"}}),
+    ([block("compare", metric="count", left={"program": value("B0001")}, right={"program": value("B0002")})],
+     {"program": {"code": "B0001", "name": "이름"}, "criteria": "program"}),
 ])
 def test_context(agent, blocks, expected):
     none = dict.fromkeys(("program", "client", "criteria", "period"))
@@ -222,6 +229,7 @@ def test_people_roles(monkeypatch):
     edges = [{"id": f"V0001-PARTICIPATED_IN-P000{i}", "source": "V0001", "attrs": {"roles": [{"id": "R0001", "name": "PM"}]}}
              for i in (1, 2)]
     found = evidence(["V0002", "V0001"], edges)
+    found["paths"]["V0002"] = [edges[0]["id"]]  # 같이 일한 상대(V0001)의 참여 선
     assert [(p["person_id"], p["roles"], p["phases"]) for p in result.people(["V0002", "V0001"], found, None)] == [
         ("V0002", [], []), ("V0001", ["PM"], [])]
     monkeypatch.setattr(result, "run_cypher", lambda *_: [{"id": "V0001", "roles": ["PL"], "phase": 1},

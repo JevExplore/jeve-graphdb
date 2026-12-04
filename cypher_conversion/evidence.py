@@ -8,8 +8,9 @@
 | participation | 사람 → PARTICIPATED_IN → 프로젝트 (+ 그 프로젝트의 고객사, 도메인, 사업) |
 | pre_hire | 사람 → PRE_HIRE_SERVED → 고객사 |
 | has_skill | 사람 → HAS_SKILL → 기술 |
-| worked_with | 사람 ↔ WORKED_WITH ↔ 사람 |
+| worked_with | 사람 ↔ WORKED_WITH ↔ 사람. 같이 일한 곳이 있으면 그 곳에서 같이 한 프로젝트로 가는 두 사람의 참여 선도 (#144) |
 | program_all_stages | 사람 → PARTICIPATED_IN → 프로젝트 → IN_PROGRAM → 사업 |
+| compare | left, right 쪽마다 participation처럼 (입사 전 이력 포함) |
 | person, hire_period | 없음 (사람 노드만) |
 
 NOT 블록("SKT는 안 해 본")은 없다는 게 근거라 그릴 선이 없어 뺀다.
@@ -29,8 +30,8 @@ from datetime import date
 
 from neo4j import READ_ACCESS
 
-from cypher_conversion.build import (Params, block_condition, codes, in_house_conditions, or_groups, pre_hire_conditions,
-                                     skill_edge, tech_codes)
+from cypher_conversion.build import (SIDES, STARTED, Params, block_condition, codes, in_house_conditions, or_groups,
+                                     partner_conditions, pre_hire_conditions, shared_scope, skill_edge, tech_codes)
 from cypher_conversion.graph_format import edge_id, raw, subgraph
 from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS
@@ -47,13 +48,27 @@ def also(conditions):
 
 
 def participation(block, params):
-    out = [f"MATCH path = (p:Person)-[r:PARTICIPATED_IN]->(pj:Project) WHERE p.id IN $ids{also(in_house_conditions(block, params))}\n"
-           f"{AROUND}\nRETURN [path] + around AS paths"]
     counted = any(block.get(k) is not None for k in ("min_count", "min_years", "max_years"))
+    return history(block, params, counted)
+
+
+def history(block, params, with_pre_hire, started_only=False):
+    """조건에 맞는 사내 이력. with_pre_hire면 입사 전 이력도 (횟수, 기간을 셀 때는 입사 전 이력도 들어가서).
+    started_only면 기간 합에 들어가는 줄(시작일이 기준일이나 그 전)만."""
+    started = [STARTED] if started_only else []
+    out = [f"MATCH path = (p:Person)-[r:PARTICIPATED_IN]->(pj:Project) "
+           f"WHERE p.id IN $ids{also([*in_house_conditions(block, params), *started])}\n{AROUND}\nRETURN [path] + around AS paths"]
     pre = pre_hire_conditions(block, params)
-    if counted and pre is not None:  # 횟수, 기간을 셀 때는 입사 전 이력도 들어가서 근거로 같이 보여 준다
-        out.append(pre_hire(block, params, pre))
+    if with_pre_hire and pre is not None:
+        out.append(pre_hire(block, params, [*pre, *started]))
     return out
+
+
+def compare(block, params):
+    """두 쪽을 견준 근거라 left, right 이력을 둘 다 그린다. right 이력이 없는 사람은 left만 나온다.
+    days는 시작 안 한 예정 이력과 시작일 없는 이력을 세지 않아서 근거에서도 뺀다 (count는 센다)."""
+    days = block["metric"] == "days"
+    return [cypher for side in SIDES for cypher in history(block[side], params, True, started_only=days)]
 
 
 def pre_hire(block, params, conditions=None):
@@ -69,10 +84,15 @@ def has_skill(block, params):
 
 
 def worked_with(block, params):
-    conditions = [f"o.id IN {params.add(codes(block['person']))}"]
-    if block.get("min_shared_projects") is not None:
-        conditions.append(f"w.shared_project_count >= {params.add(block['min_shared_projects'])}")
-    return f"MATCH path = (p:Person)-[w:WORKED_WITH]-(o:Person) WHERE p.id IN $ids{also(conditions)}\nRETURN [path] AS paths"
+    """함께 일함 선. 같이 일한 곳이 있으면(#144) 그 곳에서 같이 한 프로젝트와 두 사람의 참여 선도 그린다."""
+    conditions = partner_conditions(block, params)
+    pair = f"MATCH (p:Person)-[w:WORKED_WITH]-(o:Person) WHERE p.id IN $ids{also(conditions)}"
+    out = [f"MATCH path = (p:Person)-[w:WORKED_WITH]-(o:Person) WHERE p.id IN $ids{also(conditions)}\nRETURN [path] AS paths"]
+    if scope := shared_scope(block, params):
+        # 기술 조건은 찾는 사람의 참여 선(r)을 보므로, 그 조건에 맞는 선을 그린다
+        out.append(f"{pair}\nMATCH path = (p)-[r:PARTICIPATED_IN]->(pj:Project)<-[:PARTICIPATED_IN]-(o) "
+                   f"WHERE pj.id IN w.project_ids{also(scope)}\n{AROUND}\nRETURN [path] + around AS paths")
+    return out
 
 
 def program_all_stages(block, params):
@@ -88,6 +108,7 @@ PATHS = {
     "has_skill": has_skill,
     "worked_with": worked_with,
     "program_all_stages": program_all_stages,
+    "compare": compare,
 }
 
 

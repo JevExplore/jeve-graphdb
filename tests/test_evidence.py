@@ -73,6 +73,28 @@ def test_counted_participation_adds_pre_hire():
     assert len(cyphers) == 2 and "PRE_HIRE_SERVED" in cyphers[1]
 
 
+def test_compare_shows_both_sides():
+    """비교 블록은 left, right 쪽마다 사내 이력과 입사 전 이력을 그린다 (둘 다 비교에 들어가서)."""
+    cyphers, _ = evidence_queries(CASES["비교: PM 프로젝트가 PL보다 많은 (T08)"], ["V0001"])
+    assert len(cyphers) == 4 and ["PRE_HIRE_SERVED" in c for c in cyphers] == [False, True, False, True]
+    sides = [c for c in cyphers if "PARTICIPATED_IN" in c]
+    assert "R0001" not in str(sides)  # 코드는 파라미터로
+    assert not any("r.start <= date($today)" in c for c in cyphers)  # count는 예정 이력도 센다
+    cyphers, _ = evidence_queries(CASES["비교: 사업끼리 (입사 전 없음)"], ["V0001"])
+    assert len(cyphers) == 2 and not any("PRE_HIRE_SERVED" in c for c in cyphers)  # 사업 조건은 입사 전 이력에 없다
+    cyphers, _ = evidence_queries(CASES["비교: 통신 기간이 금융보다 긴 (T23, 입사 전 포함)"], ["V0001"])
+    assert len(cyphers) == 4 and all("r.start <= date($today)" in c for c in cyphers)  # days는 기간 합에 든 줄만
+
+
+def test_worked_with_place_adds_shared_project_paths():
+    """같이 일한 곳이 있으면(#144) 함께 일함 선에 더해 그 곳에서 같이 한 프로젝트로 가는 두 사람의 참여 선을 그린다."""
+    cyphers, _ = evidence_queries(CASES["함께 일함"], ["V0002"])
+    assert len(cyphers) == 1
+    cyphers, _ = evidence_queries(CASES["함께 일함 + 고객사 (하이닉스에서 같이)"], ["V0002"])
+    assert len(cyphers) == 2 and "pj.id IN w.project_ids" in cyphers[1]
+    assert "(p)-[r:PARTICIPATED_IN]->(pj:Project)<-[:PARTICIPATED_IN]-(o)" in cyphers[1]
+
+
 # ---------------------------------------------------------------- Neo4j에서 실행
 
 @pytest.fixture(scope="module")
@@ -187,3 +209,27 @@ def test_one_base_date_per_call(run_cypher, monkeypatch):
                         {"nodes": [], "edges": []})
     graph(query(part(client=any_of(v(SKT)), period={"kind": "recent_years", "value": 3})), ["V0001"])
     assert len(seen) == 2 and seen[0] is not None and seen[0] == seen[1]
+
+
+def test_compare_paths_from_both_sides(run_cypher):
+    """PL 기간이 개발자보다 긴 사람: 모두 PL 이력이 근거에 있고, 개발자 이력이 있는 사람은 그것도 같이 나온다."""
+    name = "비교: PL 기간이 개발자보다 긴 (T10)"
+    ids = answer_ids(run_cypher, name)[:10]  # 많으면 노드 500개에서 잘려 뒷사람 경로가 빈다
+    got = graph(CASES[name], ids)
+    assert not got["truncated"]
+    roles = {e["id"]: {r["id"] for r in e["attrs"].get("roles", [])} for e in got["edges"]}
+    found = {person: set().union(*(roles[i] for i in edges)) for person, edges in got["paths"].items()}
+    assert all("R0003" in codes for codes in found.values())
+    assert any("R0013" in codes for codes in found.values())
+
+
+def test_worked_with_place_paths_only_there(run_cypher):
+    """하이닉스에서 같이 일한 사람: 근거의 프로젝트는 모두 하이닉스 프로젝트이고, 사람마다 그 프로젝트 참여 선이 있다."""
+    name = "함께 일함 + 고객사 (하이닉스에서 같이)"
+    ids = answer_ids(run_cypher, name)[:10]
+    assert ids
+    got = graph(CASES[name], ids)
+    hynix = {e["source"] for e in got["edges"] if e["type"] == "FOR_CLIENT" and e["target"] == "C0007"}
+    joined = [e for e in got["edges"] if e["type"] == "PARTICIPATED_IN"]
+    assert joined and all(e["target"] in hynix for e in joined)
+    assert all(any(i.startswith(f"{p}-PARTICIPATED_IN-") for i in got["paths"][p]) for p in ids)

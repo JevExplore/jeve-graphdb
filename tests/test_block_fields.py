@@ -14,13 +14,15 @@ def read(path):
 
 
 def test_schema():
-    block = json.loads(read("schemas/decompose_output.schema.json"))["$defs"]["block"]["properties"]
-    assert set(block["type"]["enum"]) == set(FIELDS)
-    assert set(block) == COMMON_FIELDS.union(*DECOMPOSED.values())
+    defs = json.loads(read("schemas/decompose_output.schema.json"))["$defs"]
+    block, compare = defs["block"]["properties"], defs["compare"]["properties"]
+    assert {*block["type"]["enum"], *compare["type"]["enum"]} == set(FIELDS)
+    assert {*block, *compare} == COMMON_FIELDS.union(*DECOMPOSED.values())
+    assert COMMON_FIELDS <= set(block) & set(compare)
 
 
 def test_prompt():
-    table = read("prompts/decompose_system.md").split("# 블록 7종")[1].split("\n# ")[0]
+    table = read("prompts/decompose_system.md").split("# 블록 8종")[1].split("\n# ")[0]
     rows = re.findall(r"^\| ([a-z_]+) \|.*\| (.+) \|$", table, re.MULTILINE)
     fields = {kind: {cell.split()[0] for cell in cells.split(", ")} for kind, cells in rows}
     del fields["type"]  # 표 머리
@@ -28,7 +30,7 @@ def test_prompt():
 
 
 def test_docs():
-    section = read("docs/condition_block_format.md").split("## 4. 블록 7종")[1].split("\n## ")[0]
+    section = read("docs/condition_block_format.md").split("## 4. 블록 8종")[1].split("\n## ")[0]
     blocks = re.split(r"^### 4-\d+\. `(\w+)`", section, flags=re.MULTILINE)[1:]
     cells = {kind: re.findall(r"^\| (`[^|]+) \|", text, re.MULTILINE) for kind, text in zip(blocks[::2], blocks[1::2])}
     assert {kind: set(re.findall(r"`(\w+)`", " ".join(found))) for kind, found in cells.items()} == FIELDS

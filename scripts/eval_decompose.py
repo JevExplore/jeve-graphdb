@@ -7,7 +7,7 @@ from pathlib import Path
 from openai import OpenAIError
 
 from query_normalization.decompose import MODEL, ROOT, decompose, to_json
-from query_normalization.matching import lookup_key
+from query_normalization.matching import SIDES, lookup_key
 
 TODAY = "2026-12-01"  # 케이스의 "올해" 기준
 CASE_FILES = [ROOT / "tests/decompose_cases.json", ROOT / "tests/decompose_cases_realistic.json"]
@@ -25,6 +25,8 @@ def canonical_block(block):
         if isinstance(value, dict) and "texts" in value:
             texts = sorted(map(lookup_key, value["texts"]))
             out[key] = {"match": value.get("match") if len(texts) > 1 else None, "texts": texts}
+        elif key in SIDES:
+            out[key] = canonical_block(value)
         elif key == "project":
             out[key] = {k: lookup_key(v) for k, v in value.items()}
         elif key == "person":
