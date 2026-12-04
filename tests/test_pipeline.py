@@ -318,8 +318,9 @@ def test_continue_keeps_earlier_names_when_blocks_split(model):
 
 
 @pytest.mark.parametrize("fallback", [None, {"reason": "AGG"}])
-def test_empty_or_block_invalid(fallback):
-    empty = {"type": "participation", "negate": False, "or_group": 1}
+@pytest.mark.parametrize("fields", [{}, {"period": {"kind": "range"}}])
+def test_empty_or_block_invalid(fallback, fields):
+    empty = {"type": "participation", "negate": False, "or_group": 1, **fields}
     blocks = [empty, {**empty, "min_count": 2}]
     assert not pipeline.valid({"blocks": blocks, "answer_shape": {"type": "find"}, "fallback": fallback})
 
