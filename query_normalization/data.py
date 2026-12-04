@@ -1,5 +1,6 @@
 import json
 import os
+from contextvars import ContextVar
 from functools import cache, lru_cache, wraps
 from pathlib import Path
 
@@ -20,13 +21,13 @@ RETURN p.id AS id, p.name AS name, c.id AS client_id, coalesce(replace(toString(
     "role": "MATCH (r:Role) RETURN r.id AS id, r.group AS group, r.name AS name, r.full_name AS full_name, r.ko_name AS ko_name ORDER BY id",
     "tech": "MATCH (s:Skill) RETURN s.id AS id, s.name AS name, s.category AS category ORDER BY id",
 }
-version = None  # 그래프 적재 시각. 바뀌면 cached 함수가 새로 계산한다
+version = ContextVar("version", default=None)  # 요청마다 보는 그래프 적재 시각. 바뀌면 cached 함수가 새로 계산한다
 
 
 def cached(function):
     """그래프가 다시 적재되면 새로 계산하는 @cache."""
     stored = lru_cache(maxsize=8)(lambda _, *args: function(*args))
-    wrapper = wraps(function)(lambda *args: stored(version, *args))
+    wrapper = wraps(function)(lambda *args: stored(version.get(), *args))
     wrapper.cache_clear = stored.cache_clear
     return wrapper
 
