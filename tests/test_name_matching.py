@@ -49,3 +49,19 @@ def test_people_from_neo4j_without_n_raw(monkeypatch, tmp_path):
         assert data.people() == data.people() == rows
     finally:
         data.people.cache_clear()
+
+
+def test_master_from_neo4j_after_reload(monkeypatch, tmp_path):
+    """배포에서는 목록을 Neo4j에서 읽고, 그래프가 다시 적재됐을 때만 다시 읽는다."""
+    clients = [{"id": "C9001"}]
+    monkeypatch.setattr(data, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(data, "version", "적재 1")
+    monkeypatch.setattr(run, "run_cypher", lambda *_: list(clients))
+    try:
+        assert len(data.master("client")) == 1
+        clients.append({"id": "C9002"})
+        assert len(data.master("client")) == 1
+        monkeypatch.setattr(data, "version", "적재 2")
+        assert len(data.master("client")) == 2
+    finally:
+        data.master.cache_clear()

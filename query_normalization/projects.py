@@ -9,11 +9,10 @@ import hashlib
 import os
 import re
 import threading
-from functools import cache
 from operator import mul
 
 from query_normalization import jev
-from query_normalization.data import ROOT, read
+from query_normalization.data import ROOT, cached, master
 from query_normalization.decompose import default_client
 
 EMBED_MODEL = "text-embedding-3-large"
@@ -49,12 +48,12 @@ J3_INSTRUCTIONS = (
 )
 
 
-@cache
+@cached
 def masters():
     """(프로젝트 {ID: 프로젝트}, 사업 {ID: 사업}, 고객사 이름 {ID: 이름}, 사업 소속 프로젝트 ID → 사업 ID)."""
-    projects = {p["id"]: p for p in read("n_master/project_master.json")}
-    programs = {g["id"]: g for g in read("n_master/program.json")}
-    clients = {c["id"]: c["name"] for c in read("n_master/client.json")}
+    projects = {p["id"]: p for p in master("project_master")}
+    programs = {g["id"]: g for g in master("program")}
+    clients = {c["id"]: c["name"] for c in master("client")}
     return projects, programs, clients, {pid: g["id"] for g in programs.values() for pid in g["project_ids"]}
 
 
@@ -66,7 +65,7 @@ def embed(texts):
     return vectors
 
 
-@cache
+@cached
 def vectors():
     """프로젝트 ID → 임베딩("고객사명 프로젝트명"). 처음 한 번 만들어 data/에 둔다. master가 바뀌면 파일 이름이 바뀐다.
     첫 요청 여러 개가 같이 와도 한 번만 만들고, 다 쓴 파일만 제자리에 둔다. 크기가 안 맞는 파일은 다시 만든다."""

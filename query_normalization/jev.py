@@ -8,7 +8,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from dotenv import load_dotenv
 
-from query_normalization.data import ROOT, read
+from query_normalization.data import ROOT, cached, master
 
 AUTO_THRESHOLD = 0.85
 DOMAIN_THRESHOLD = 0.7  # 보기가 10개뿐이고 0.7을 넘은 답은 맞아서 낮춘다 (#130)
@@ -50,7 +50,7 @@ SPEC = {
     ),
 }
 DESCRIBE = {"tech": lambda e: e["category"], "role": lambda e: f"{e['full_name']}, {e['ko_name']}",
-            "domain": lambda e: "고객사 예: " + ", ".join(c["display_name"] for c in read("n_master/client.json") if c["domain_id"] == e["id"]),
+            "domain": lambda e: "고객사 예: " + ", ".join(c["display_name"] for c in master("client") if c["domain_id"] == e["id"]),
             "client": lambda e: ", ".join(dict.fromkeys(filter(None, [e["display_name"], e["abbr"]])))}
 
 
@@ -76,10 +76,10 @@ def settings():
     return f"{base}/v1/systemone", key, os.getenv("JEV_MODEL") or "jev-latest"
 
 
-@cache
+@cached
 def criteria(kind):
     _, _, none, unsure = SPEC[kind]
-    options = {f"{e['id']} {e['name']}": DESCRIBE[kind](e) for e in read(f"n_master/{kind}.json")}
+    options = {f"{e['id']} {e['name']}": DESCRIBE[kind](e) for e in master(kind)}
     return {**options, NONE_LABEL: none, UNSURE_LABEL: unsure}
 
 
