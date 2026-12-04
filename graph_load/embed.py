@@ -79,7 +79,8 @@ def fill(session):
         for i in range(0, len(rows), BATCH):
             tx.run("UNWIND $rows AS r MATCH (p:Project {id: r.id}) "
                    "SET p.embedding_key = r.key, p.embedding = r.embedding", rows=rows[i:i + BATCH]).consume()
-        tx.run("MATCH (m:Meta {id: 'graph'}) SET m.embedding_model = $model", model=EMBED_MODEL).consume()
+        # 11/26 적재 그래프의 Meta에는 id가 없다. 에이전트(agent/server.py base_date)처럼 라벨로만 찾는다
+        tx.run("MATCH (m:Meta) SET m.embedding_model = $model", model=EMBED_MODEL).consume()
 
     session.execute_write(write)
     return len(rows), made
