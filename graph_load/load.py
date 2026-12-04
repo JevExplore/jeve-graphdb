@@ -70,12 +70,12 @@ MINE = "size(labels({0})) = 1 AND labels({0})[0] IN $managed"  # 라벨이 이 �
 
 def write(session, graph, info, embeddings=None):
     """제약, 색인을 먼저 만들고, 지우기부터 Meta까지는 한 트랜잭션. 중간에 실패하면 원래 그래프가 그대로 남는다.
-    embeddings는 embed.prepare의 (쓸 줄, 지울 ID). 없으면 임베딩은 건드리지 않는다."""
+    embeddings는 embed.prepare의 {ID: (key, 벡터)}. 없으면 임베딩은 건드리지 않는다. (쓴 수, 지운 수) 또는 None."""
     if broken := rules.missing_ends(graph):
         raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
     for stmt in SCHEMA:
         session.run(stmt).consume()
-    session.execute_write(replace, graph, info, embeddings)
+    return session.execute_write(replace, graph, info, embeddings)
 
 
 def replace(tx, graph, info, embeddings=None):
@@ -105,10 +105,11 @@ def replace(tx, graph, info, embeddings=None):
             MATCH (a:{a} {{id: r.source}}), (b:{b} {{id: r.target}})
             CREATE (a)-[e:{type_}]->(b) SET e = r.props""", rows)
 
-    if embeddings:
-        embed.sync(tx, *embeddings)
+    # 그래프를 지운 뒤(노드 잠금을 잡은 뒤) 그때 색인과 비교한다. 겹친 적재가 먼저 커밋했어도 이 그래프에 맞춘다
+    counts = embed.apply(tx, embeddings) if embeddings is not None else None
     tx.run("CREATE (m:Meta {id: 'graph'}) SET m = $info, m.id = 'graph', m.base_date = date($info.base_date), "
            "m.loaded_at = datetime()", info=info).consume()
+    return counts
 
 
 def run_batches(tx, cypher, rows):
@@ -153,9 +154,9 @@ def main():
     load_dotenv(ROOT / ".env")
     driver = GraphDatabase.driver(args.uri, auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
     with driver.session(database=os.environ.get("NEO4J_DATABASE", "neo4j")) as session:
-        rows, gone, made = embed.prepare(session, embed.table_texts(tables))
-        print(f"임베딩 씀 {len(rows)}개, 지움 {len(gone)}개, 새로 임베딩 {made}개")
-        write(session, graph, {**info, "embedding_model": embed.EMBED_MODEL}, (rows, gone))
+        found, made = embed.prepare(session, embed.table_texts(tables))
+        wrote, removed = write(session, graph, {**info, "embedding_model": embed.EMBED_MODEL}, found)
+        print(f"임베딩 씀 {wrote}개, 지움 {removed}개, 새로 임베딩 {made}개")
         counts = session.run("MATCH (n) RETURN labels(n)[0] AS l, count(*) AS n ORDER BY l").data()
         print("적재 후", counts)
     driver.close()

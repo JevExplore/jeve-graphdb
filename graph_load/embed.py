@@ -12,8 +12,9 @@
 
     python -m graph_load.embed --uri bolt://127.0.0.1:27687 --yes   # 다시 적재하지 않고 지금 그래프에 채우기
 
-graph_load.embed는 손으로 한 번씩 돌리는 이관·백필용이다. 전체 적재(graph_load.load)는 임베딩을 같이 맞추니까
-적재와 같은 시각에 돌리지 않는다 (먼저 읽은 이름으로 만든 벡터가 뒤에 적재한 이름 위에 써질 수 있음).
+OpenAI는 쓰기 전에 부르고, 무엇을 쓰고 지울지는 쓰기 트랜잭션 안에서 그때 색인에 있는 key와 비교해 정한다.
+전체 적재 두 건이 겹쳐도 나중에 커밋하는 쪽이 자기 그래프에 맞게 고친다. 채우기(fill)는 쓰기 직전에 이름을 다시 읽어서
+그 사이 적재가 이름을 바꿨으면 쓰지 않고 멈춘다.
 """
 import argparse
 import hashlib
@@ -81,6 +82,11 @@ def vectors(texts, pool, embed_fn=None):
     return {pid: (k, by_key[k]) for pid, k in keys.items()}, len(new)
 
 
+def current(tx):
+    """지금 색인의 {ID: (key,)}. 쓰기 트랜잭션 안에서 읽는다."""
+    return {r["id"]: (r["key"],) for r in tx.run(f"MATCH (e:{LABEL}) RETURN e.id AS id, e.key AS key")}
+
+
 def changes(found, stored):
     """(쓸 줄, 지울 ID). key가 그대로인 프로젝트는 다시 쓰지 않는다."""
     rows = [{"id": pid, "key": k, "embedding": v} for pid, (k, v) in found.items()
@@ -96,30 +102,39 @@ def sync(tx, rows, gone):
 
 
 def prepare(session, texts):
-    """임베딩을 만들어 (쓸 줄, 지울 ID, 새로 임베딩한 수)로. 그래프에 쓰기 전에 부른다 (OpenAI가 실패하면 아무것도 안 바뀜)."""
-    stored, pool = existing(session)
-    found, made = vectors({pid: text for pid, text in texts.items() if text}, pool)  # 이름, 고객사 둘 다 없으면 안 넣음
-    rows, gone = changes(found, stored)
-    return rows, gone, made
+    """임베딩을 만들어 ({ID: (key, 벡터)} 맞춰야 할 전체, 새로 임베딩한 수)로. 그래프에 쓰기 전에 부른다 (OpenAI가 실패하면 아무것도 안 바뀜)."""
+    _, pool = existing(session)
+    return vectors({pid: text for pid, text in texts.items() if text}, pool)  # 이름, 고객사 둘 다 없으면 안 넣음
+
+
+def apply(tx, found):
+    """쓰기 트랜잭션 안에서 지금 색인과 비교해 바뀐 것만 쓰고 없어진 것은 지운다. (쓴 수, 지운 수)."""
+    rows, gone = changes(found, current(tx))
+    sync(tx, rows, gone)
+    return len(rows), len(gone)
 
 
 def fill(session):
     """다시 적재하지 않고 지금 그래프 프로젝트의 임베딩을 맞춘다. 처음 PR판의 Project 벡터는 옮기고 지운다.
     (쓴 수, 지운 수, 새로 임베딩한 수)."""
+    texts = graph_texts(session)
+    found, made = prepare(session, texts)  # OpenAI가 실패하면 색인도 만들지 않고 끝난다
     for stmt in SCHEMA:
         session.run(stmt).consume()
-    rows, gone, made = prepare(session, graph_texts(session))
 
     def write(tx):
-        sync(tx, rows, gone)
+        if graph_texts(tx) != texts:
+            raise RuntimeError("임베딩을 만드는 동안 그래프가 다시 적재됨. 다시 실행")
+        counts = apply(tx, found)
         tx.run(f"MATCH (p:Project) WHERE {MINE} AND (p.embedding IS NOT NULL OR p.embedding_key IS NOT NULL) "
                "REMOVE p.embedding, p.embedding_key").consume()
         # 11/26 적재 그래프의 Meta에는 id가 없다. 에이전트(agent/server.py base_date)처럼 라벨로만 찾는다
         tx.run("MATCH (m:Meta) WHERE labels(m) = ['Meta'] SET m.embedding_model = $model", model=EMBED_MODEL).consume()
+        return counts
 
-    session.execute_write(write)
+    wrote, removed = session.execute_write(write)
     session.run("CALL db.awaitIndexes($seconds)", seconds=WAIT_SECONDS).consume()
-    return len(rows), len(gone), made
+    return wrote, removed, made
 
 
 def main():

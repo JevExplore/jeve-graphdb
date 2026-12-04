@@ -171,3 +171,45 @@ def test_ranked_timeout_is_raised(index):
     with pytest.raises(ClientError):
         projects.ranked("카드 승인 플랫폼")
 
+
+class FakeTx:
+    """ProjectEmbedding만 흉내 내는 쓰기 트랜잭션."""
+    def __init__(self, stored):
+        self.stored = dict(stored)
+
+    def run(self, cypher, **params):
+        if cypher.startswith("MATCH (e:ProjectEmbedding) RETURN"):
+            return [{"id": pid, "key": k} for pid, k in self.stored.items()]
+        if "MERGE" in cypher:
+            self.stored.update({r["id"]: r["key"] for r in params["rows"]})
+        elif "DELETE" in cypher:
+            for pid in params["gone"]:
+                self.stored.pop(pid, None)
+        return type("Done", (), {"consume": lambda self: None})()
+
+
+def test_apply_follows_index_at_write_time():
+    """두 적재가 같은 옛 색인으로 준비해도, 나중에 쓰는 쪽은 그때 색인과 비교해 자기 그래프에 맞춘다."""
+    first = {"P0001": ("kB", [0.2]), "P0002": ("k2", [0.3])}  # 먼저 커밋: P0001 이름 B, P0002 추가
+    second = {"P0001": ("kA", [0.1])}  # 나중 커밋: 옛 그래프(P0001 이름 A)
+    tx = FakeTx({"P0001": "kA"})
+    assert embed.apply(tx, first) == (2, 0)
+    assert embed.apply(tx, second) == (1, 1)
+    assert tx.stored == {"P0001": "kA"}
+
+
+def test_fill_stops_when_graph_changed(monkeypatch):
+    """채우기가 임베딩을 만드는 사이 그래프가 다시 적재되면 쓰지 않고 멈춘다."""
+    names = iter([{"P0001": "SKT A"}, {"P0001": "SKT B"}])
+    monkeypatch.setattr(embed, "graph_texts", lambda _: next(names))
+    monkeypatch.setattr(embed, "prepare", lambda session, texts: ({"P0001": (embed.key(texts["P0001"]), [0.1])}, 1))
+
+    class Session:
+        def run(self, *a, **k):
+            return type("Done", (), {"consume": lambda self: None})()
+
+        def execute_write(self, work):
+            return work(FakeTx({}))
+
+    with pytest.raises(RuntimeError, match="다시 실행"):
+        embed.fill(Session())
