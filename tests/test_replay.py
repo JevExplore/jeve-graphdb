@@ -199,6 +199,18 @@ def test_replay_rejects_unsafe_fallback_cypher_before_neo4j(replay_env, monkeypa
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 
+@pytest.mark.parametrize("group", [[], {}, "1", 0, True, 1.0])
+def test_replay_rejects_bad_or_group(replay_env, monkeypatch, group):
+    """Text2Cypher 기록은 check_block을 거치지 않는다. 잘못된 or_group이 조회 뒤 context()에서 500으로 새지 않고 409 (#142)."""
+    monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
+        [{"person_id": "V0001", "person_name": "김민수"}], False, ["person_id", "person_name"]))
+    params = stored_params(fallback={"reason": "AGG"})
+    params["result"]["blocks"] = [{**b, "or_group": group} for b in params["result"]["blocks"] * 2]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=params, user_id="u1")
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
 def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay_env, monkeypatch):
     redis = replay_env
 

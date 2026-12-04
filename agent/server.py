@@ -361,6 +361,9 @@ def _validate_replay_metadata(result, session):
                 return False
         if (per := b.get("period")) is not None and not _valid_period(per):
             return False
+        # "또는" 묶음 번호 (#142). Text2Cypher 기록은 check_block을 거치지 않아 여기서 본다 (리스트면 context에서 TypeError)
+        if (group := b.get("or_group")) is not None and (type(group) is not int or group < 1):
+            return False
     if not isinstance(session.get("question"), str) or not isinstance(session.get("decomposed"), dict):
         return False
     decided = session.get("decided", [])
