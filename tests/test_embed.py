@@ -354,3 +354,32 @@ def test_program_all_stages_keeps_program_behind_many_single_projects(index, mon
     assert [label for label in asked[0][1] if label not in projects.J1_END] == ["B0001 A 사업"]
     assert block["program"]["codes"] == ["B0001"] and block["program"]["status"] == "confirmed"
 
+
+def test_no_second_j1_when_retry_only_reorders_candidates(monkeypatch):
+    """다시 뽑은 후보가 순서만 달라 J1 보기가 같으면 다시 묻지 않는다."""
+    monkeypatch.setattr(projects, "masters", lambda: MASTERS)
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None: ["P0002", "B0001"] if client else ["B0001", "P0002"])
+    asked = stub_jev(monkeypatch, projects.jev.NONE_LABEL)
+    projects.resolve("SK하이닉스 B 구축", single_project_block("C0002"))
+    assert len(asked) == 1
+
+
+def test_retry_program_asks_j2_without_client(monkeypatch):
+    """고객사 없이 다시 뽑아 사업을 골랐으면 J2(전체인지)도 고객사 없이 묻는다. 고객사 조건은 블록에 남는다."""
+    monkeypatch.setattr(projects, "masters", lambda: MASTERS)
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None: ["P0002"] if client else ["B0001"])
+    states = []
+
+    def ask(state, questions):
+        states.append((list(questions), state))
+        if list(questions) != ["target"]:
+            return {"whole": {"noul": 0.9}}  # J2: 사업 전체
+        label = projects.jev.NONE_LABEL if len(states) == 1 else next(k for k in questions["target"]["criteria"] if k.startswith("B0001"))
+        return {"target": {"choice": label, "probabilities": {label: 0.9}}}
+
+    monkeypatch.setattr(projects.jev, "ask", ask)
+    block = single_project_block("C0002")
+    projects.resolve("SK하이닉스 A 사업 참여자", block)
+    assert [q for q, _ in states] == [["target"], ["target"], ["whole"]]
+    assert "client" not in states[2][1]
+    assert block["program"]["codes"] == ["B0001"] and block["client"]["values"][0]["codes"] == ["C0002"]
