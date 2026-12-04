@@ -42,6 +42,19 @@ def test_role_group(text, codes, method):
     assert (value["codes"], value.get("method")) == (codes, method)
 
 
+@pytest.mark.parametrize("text, codes", [
+    ("금융", ["D0007", "D0008"]),
+    ("금융권", ["D0007", "D0008"]),
+    ("제조업", ["D0002", "D0004", "D0005"]),
+    ("물류", ["D0003"]),
+    ("반도체", []),
+    ("업", []),
+    ("BA", []),
+])
+def test_domain_group(text, codes):
+    assert term_value("domain", text)["codes"] == codes
+
+
 @pytest.mark.parametrize("text", ["관리", "관리 역할"])
 def test_role_group_keeps_no_answer(monkeypatch, text):
     monkeypatch.setitem(indexes("role"), "no_answer", {"관리"})
