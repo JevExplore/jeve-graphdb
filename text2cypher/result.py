@@ -2,8 +2,10 @@
 
 - 표 (shape.type "table"): 앞 두 칸은 답 노드의 `종류_id`, `종류_name` (person_id, person_name 등)
 - 값 (shape.type "value"): 답 모양이 count면 `count` 한 칸, 한 줄
+- 계산 (답 모양 그대로): 답 모양이 aggregate면 `value`, `people` 두 칸, 한 줄. 블록 변환의 aggregate와 같은 모양 (#142)
 - 화면에는 SHOW_ROWS줄까지 넘기고, 전체 수는 total로 따로 넘긴다
 """
+import math
 import re
 
 SHOW_ROWS = 100
@@ -38,6 +40,15 @@ def shape_of(columns, rows, answer_shape):
         if type(count) is not int or count < 0:  # bool도 int라 type으로 본다. 0은 정상 답
             raise BadShape(f"count는 0 이상의 정수여야 한다: {count!r}")
         return {"type": "value"}
+    if (answer_shape or {}).get("type") == "aggregate":  # "또는" 묶음 평균, 합계가 넘어온다 (#142). 블록 변환과 같은 모양
+        if columns != ["value", "people"] or len(rows) != 1:
+            raise BadShape(f"aggregate는 value, people 두 칸, 한 줄이어야 한다: {columns}, {len(rows)}줄")
+        value, people = rows[0]["value"], rows[0]["people"]
+        if type(people) is not int or people < 0:
+            raise BadShape(f"people은 0 이상의 정수여야 한다: {people!r}")
+        if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):  # 사람이 없으면 null
+            raise BadShape(f"value는 수나 null이어야 한다: {value!r}")
+        return dict(answer_shape)
     m = ID_COLUMN.fullmatch(columns[0]) if columns else None
     if not m or m[1] not in KINDS or columns[1:2] != [f"{m[1]}_name"]:
         raise BadShape(f"앞 두 칸은 종류_id, 종류_name이어야 한다: {columns}")
