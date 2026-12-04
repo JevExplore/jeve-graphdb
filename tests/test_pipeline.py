@@ -317,9 +317,11 @@ def test_continue_keeps_earlier_names_when_blocks_split(model):
     assert got["status"] == "ready" and len(calls) == 2
 
 
-def test_empty_or_block_invalid():
+@pytest.mark.parametrize("fallback", [None, {"reason": "AGG"}])
+def test_empty_or_block_invalid(fallback):
     empty = {"type": "participation", "negate": False, "or_group": 1}
-    assert not pipeline.valid({"blocks": [empty, {**empty, "min_count": 2}], "answer_shape": {"type": "find"}})
+    blocks = [empty, {**empty, "min_count": 2}]
+    assert not pipeline.valid({"blocks": blocks, "answer_shape": {"type": "find"}, "fallback": fallback})
 
 
 def test_shared_without_partner_falls_back(model):

@@ -47,7 +47,7 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
                 lost, result = missing.texts, None
                 continue
             lost = []
-            if result and (not_found(result) or result["fallback"] or valid(result)):
+            if result and (not_found(result) or valid(result)):
                 break
         else:
             names = ", ".join(f"'{text}'" for text in lost)
@@ -273,7 +273,8 @@ def valid(result):
     if any(b.get("or_group") and not b.keys() - {"type", "negate", "or_group"} for b in result["blocks"]):
         return False  # 조건이 빈 블록을 "또는"으로 묶으면 모든 사람이 나온다
     try:
-        check_query(result)
+        if not result["fallback"]:
+            check_query(result)
     except ValueError:
         return False
     return True
