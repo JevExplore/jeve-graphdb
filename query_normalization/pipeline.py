@@ -4,9 +4,9 @@ from collections import defaultdict
 
 from cypher_conversion.build import check_query
 from query_normalization import jev, projects
-from query_normalization.decompose import decompose
-from query_normalization.matching import (MASTER_FIELDS, Unsupported, has_person, lookup_key, match, match_names,
-                                          mentioned, spans, value_objects)
+from query_normalization.decompose import decompose, to_json
+from query_normalization.matching import (MASTER_FIELDS, Unsupported, find_name, has_person, lookup_key, match,
+                                          match_names, mentioned, spans, value_objects)
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
@@ -90,6 +90,7 @@ def interpret(question, previous, decided, lost, today):
         missing = ", ".join(fallback.get("missing") or ["그"])
         raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
 
+    join_names(question, got, previous if got["mode"] == "continue" else None)
     decomposed = copy.deepcopy(got)
     try:
         result = match(got)
@@ -128,6 +129,39 @@ def interpret(question, previous, decided, lost, today):
     resolve_projects(question, result, known, used)
     result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
     return decomposed, result, [entry for entry in used.values() if entry]
+
+
+def join_names(question, got, previous):
+    """고객사, 역할, 연도로 나뉜 사업·프로젝트 이름을 질문에 적힌 전체 이름으로 되돌린다 (#138).
+    이름 밖이나 앞 검색에도 나온 말은 따로 건 조건이라 그대로 둔다."""
+    names = {text for text, _ in mentioned(question) if find_name("project", text) or find_name("program", text)}
+    rest = "\n".join([question, *([previous[0], to_json(previous[1])] if previous else [])])
+    for name in sorted(names, key=len, reverse=True):
+        rest = rest.replace(name, "\n")
+
+    def inside(text):
+        return spans(question, text) and not spans(rest, text)
+
+    def join(project):
+        full = [name for name in names if inside(project["text"]) and spans(name, project["text"])]
+        if len(full) == 1:
+            project["text"] = full[0]
+        return len(full) == 1
+
+    for block in got["blocks"]:
+        if "project" not in block or not join(block["project"]):
+            continue
+        for kind in {"client", *MASTER_FIELDS} & block.keys():
+            block[kind]["texts"] = [text for text in block[kind]["texts"] if not inside(text)]
+            if not block[kind]["texts"]:
+                del block[kind]
+        years = [day[2:4] + "년" for day in map(block.get("period", {}).get, ("from", "to")) if day]
+        if years and all(map(inside, years)):
+            del block["period"]
+    for name in got["names"]:
+        if name["field"] == "project":
+            join(name)
+    got["names"] = [name for name in got["names"] if name["field"] != "client" or not inside(name["text"])]
 
 
 def judged(kind, text, answer):

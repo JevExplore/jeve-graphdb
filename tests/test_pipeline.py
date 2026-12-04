@@ -555,6 +555,54 @@ def test_missing_name_decomposes_again(model):
     assert got["status"] == "ready" and calls[1] == ("SKT 프로젝트에서 Java 쓴 사람", None, ["SKT"])
 
 
+@pytest.mark.parametrize("question, block, left", [
+    ("SK쉴더스 무인 경비 앱 이관 지원 한 사람",
+     {"client": {"match": "any", "texts": ["SK쉴더스"]}, "project": {"text": "무인 경비 앱 이관"}}, {}),
+    ("SK쉴더스 2018년 IDC 인프라 운영 한 사람",
+     {"client": {"match": "any", "texts": ["SK쉴더스"]}, "project": {"text": "IDC 인프라", "conditions": "2018년"},
+      "role": {"match": "any", "texts": ["운영"]}, "period": {"kind": "range", "from": "2018-01-01", "to": "2018-12-31"}}, {}),
+    ("2020년 이후 방위사업청 방산 계약 관리 시스템 PMO 지원에서 PMO 한 사람",
+     {"client": {"match": "any", "texts": ["방위사업청"]}, "project": {"text": "방산 계약 관리 시스템"},
+      "role": {"match": "any", "texts": ["PMO"]}, "period": {"kind": "range", "from": "2020-01-01"}},
+     {"role": ["PMO"], "period": {"kind": "range", "from": "2020-01-01"}}),
+    ("세스코 고객 포털 PoC 한 사람, 세스코 고객 포털 PoC",
+     {"client": {"match": "any", "texts": ["세스코"]}, "project": {"text": "고객 포털 PoC"}}, {}),
+])
+def test_split_project_name_joined(model, question, block, left):
+    """나뉘어 온 프로젝트 이름은 전체 이름으로 찾고, 이름 속 말은 조건에서 뺀다. 이름 밖에도 나온 말은 남긴다."""
+    calls, outputs = model
+    outputs.append(output({"type": "participation", **block}))
+    (got,) = pipeline.ask(question)["result"]["blocks"]
+    assert len(calls) == 1 and got.pop("project")["text"] in question and got.pop("type") == "participation"
+    assert {k: [v["text"] for v in x["values"]] if "values" in x else x for k, x in got.items()} == left
+
+
+def test_split_project_name_joined_in_names(model):
+    _, outputs = model
+    names = [{"field": "client", "text": "SK쉴더스"}, {"field": "project", "text": "무인 경비 앱 이관 지원"}]
+    outputs.append(output(fallback={"reason": "ORDER"}, names=names))
+    got = pipeline.ask("SK쉴더스 무인 경비 앱 이관 지원 끝나고 바로 다른 프로젝트 한 사람")["result"]["names"]
+    assert [(n["field"], n["text"]) for n in got] == [("project", "SK쉴더스 무인 경비 앱 이관 지원")]
+
+
+def test_dropped_project_name_still_ends(model):
+    """고객사만 오고 프로젝트가 빠졌으면 되돌리지 않는다."""
+    _, outputs = model
+    outputs += [output({"type": "participation", "client": {"match": "any", "texts": ["SK쉴더스"]}})] * 2
+    assert pipeline.ask("SK쉴더스 무인 경비 앱 이관 지원 한 사람")["status"] == "end"
+
+
+def test_continue_keeps_earlier_conditions(model):
+    """앞 검색에서 이어 온 역할은 새 프로젝트 이름에 들어 있어도 남긴다."""
+    _, outputs = model
+    pmo = {"type": "participation", "role": {"match": "any", "texts": ["PMO"]}}
+    outputs += [output(pmo), output({**pmo, "project": {"text": "방산 계약 관리 시스템"}}, mode="continue")]
+    first = pipeline.ask("PMO 한 사람")
+    second = pipeline.ask("그중 방위사업청 방산 계약 관리 시스템 PMO 지원 한 사람", previous_id=first["session"])
+    (block,) = second["result"]["blocks"]
+    assert block["project"]["codes"] == ["P0469"] and block["role"]["values"][0]["text"] == "PMO"
+
+
 def test_missing_name_twice_ends(model):
     _, outputs = model
     outputs += [output(JAVA), output(JAVA)]
