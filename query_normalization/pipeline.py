@@ -145,13 +145,13 @@ def join_names(question, got, previous):
         return spans(name, text) and not spans(rest, text) and to_json(text) not in earlier
 
     named = [n for n in got["names"] if n["field"] == "project"]
-    for project in [*(b["project"] for b in got["blocks"] if "project" in b), *named]:
+    for project in [*(b["project"] for b in parts(got["blocks"]) if "project" in b), *named]:
         full = [name for name in names if within(name, project["text"])]
         if len(full) == 1:
             project["text"] = full[0]
     got["names"] = [n for n in got["names"]
                     if n["field"] != "client" or not any(within(project["text"], n["text"]) for project in named)]
-    for block in got["blocks"]:
+    for block in parts(got["blocks"]):
         if (name := block.get("project", {}).get("text")) not in names:
             continue
         for kind in {"client", *MASTER_FIELDS} & block.keys():
