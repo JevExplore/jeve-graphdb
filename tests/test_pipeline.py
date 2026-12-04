@@ -580,11 +580,13 @@ def test_split_project_name_joined(model, question, block, left):
     assert {k: [v["text"] for v in x["values"]] if "values" in x else x for k, x in got.items()} == left
 
 
-@pytest.mark.parametrize("name", [{"field": "project", "text": "무인 경비 앱 이관 지원"},
-                                  {"field": "client", "text": "SK쉴더스 무인 경비 앱 이관 지원"}])
-def test_split_project_name_joined_in_names(model, name):
+@pytest.mark.parametrize("names", [
+    [{"field": "client", "text": "SK쉴더스"}, {"field": "project", "text": "무인 경비 앱 이관 지원"}],
+    [{"field": "client", "text": "SK쉴더스 무인 경비 앱 이관 지원"}],
+])
+def test_split_project_name_joined_in_names(model, names):
     _, outputs = model
-    outputs.append(output(fallback={"reason": "ORDER"}, names=[name]))
+    outputs.append(output(fallback={"reason": "ORDER"}, names=names))
     got = pipeline.ask("SK쉴더스 무인 경비 앱 이관 지원 끝나고 바로 다른 프로젝트 한 사람")["result"]["names"]
     assert [(n["field"], n["text"]) for n in got] == [("project", "SK쉴더스 무인 경비 앱 이관 지원")]
 
@@ -611,6 +613,18 @@ def test_continue_keeps_earlier_conditions(model):
     second = pipeline.ask("그중 SK에너지 2026년 정유 공정 시스템 운영 한 사람", previous_id=first["session"])
     (block,) = second["result"]["blocks"]
     assert block["project"]["codes"] == ["P0989"] and block["period"] == year["period"]
+
+
+def test_continue_ignores_words_in_earlier_name(model):
+    """앞 프로젝트 이름에 든 말("운영")은 이어 온 조건이 아니다."""
+    _, outputs = model
+    before = {"type": "participation", "project": {"text": "SK쉴더스 2018년 IDC 인프라 운영"}}
+    added = {"type": "participation", "project": {"text": "정유 공정 시스템"}, "role": {"match": "any", "texts": ["운영"]}}
+    outputs += [output(before), output(before, added, mode="continue")]
+    first = pipeline.ask("SK쉴더스 2018년 IDC 인프라 운영 한 사람")
+    second = pipeline.ask("그중 SK에너지 2026년 정유 공정 시스템 운영도 한 사람", previous_id=first["session"])
+    assert [b["project"]["codes"] for b in second["result"]["blocks"]] == [["P0455"], ["P0989"]]
+    assert "role" not in second["result"]["blocks"][1]
 
 
 def test_missing_name_twice_ends(model):
