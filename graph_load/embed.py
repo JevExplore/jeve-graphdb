@@ -1,7 +1,8 @@
 """프로젝트 임베딩을 Neo4j Project 노드와 벡터 색인에 둔다 (#135).
 
 검색 에이전트(query_normalization/projects.py)는 질문만 임베딩하고 후보는 이 색인에서 읽는다.
-글자는 예전 파일 캐시와 같은 "고객사 화면 이름 프로젝트명"이라 #76 평가가 그대로다.
+글자는 예전 파일 캐시와 같은 "고객사 정식 이름 프로젝트명"(n_master/client.json의 name = RDS client.name)이라 #76 평가가 그대로다.
+검색 에이전트도 질의 앞에 같은 이름을 붙인다.
 embedding_key(모델 + 글자 해시)가 같으면 다시 적재해도 OpenAI를 부르지 않고 이전 벡터를 쓴다.
 
     python -m graph_load.embed --uri bolt://127.0.0.1:27687 --yes   # 다시 적재하지 않고 지금 그래프에 채우기
@@ -27,9 +28,8 @@ def key(text):
 
 
 def table_texts(tables):
-    """RDS 표 → {프로젝트 ID: 글자}. 고객사는 화면 이름(display_name), 없으면 정식 이름."""
-    clients = {c["client_id"]: (c.get("display_name") or "").strip() or (c.get("name") or "").strip()
-               for c in tables["client"]}
+    """RDS 표 → {프로젝트 ID: 글자}. 고객사는 정식 이름(name). 화면 이름(display_name)과 21곳이 달라서 쓰지 않는다."""
+    clients = {c["client_id"]: (c.get("name") or "").strip() for c in tables["client"]}
     return {p["project_id"]: project_text(p["name"].strip(), clients.get((p.get("client_id") or "").strip()))
             for p in tables["project"]}
 
@@ -63,9 +63,9 @@ def attach(graph, found):
 
 
 def graph_texts(session):
-    """지금 그래프의 {프로젝트 ID: 글자}. 고객사는 official_name(화면 이름), 없으면 name."""
+    """지금 그래프의 {프로젝트 ID: 글자}. 고객사는 정식 이름(Client.name)."""
     rows = session.run("MATCH (p:Project) OPTIONAL MATCH (p)-[:FOR_CLIENT]->(c:Client) "
-                       "RETURN p.id AS id, p.name AS name, coalesce(c.official_name, c.name) AS client").data()
+                       "RETURN p.id AS id, p.name AS name, c.name AS client").data()
     return {r["id"]: project_text(r["name"], r["client"]) for r in rows}
 
 
