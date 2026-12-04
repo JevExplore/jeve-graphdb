@@ -15,7 +15,7 @@
 |---|---|---|
 | participation | 사내 프로젝트 참여. "~프로젝트 한", "~에서 PM 한", "~쓴 프로젝트", "~를 N년 한" | project, client, domain, role, tech, period, min_count, min_years, max_years |
 | has_skill | 기술 보유. "보유한", "할 줄 아는", "잘하는", "조금 써본", "기술 + 프로젝트 N개" | tech, min_proficiency, max_proficiency, min_project_count, max_project_count |
-| worked_with | 특정 사람(person, 사람 이름)과 함께 일한 사람. "홍길동이랑 SKT에서 같이 일한"처럼 같이 일한 곳도 이 블록에 적는다. 역할과 기술("같이 일한 PM", "자바 프로젝트를 같이 한")은 participation 블록을 따로 만든다 | person, min_shared_projects, project, client, domain |
+| worked_with | 특정 사람(person, 사람 이름)과 함께 일한 사람. 같이 한 프로젝트의 조건("홍길동이랑 SKT에서 같이 일한", "홍길동이랑 자바 프로젝트 같이 한")도 이 블록에 적는다. 찾는 사람의 역할과 기술("같이 일한 PM", "같이 일한 자바 개발자")은 participation 블록을 따로 만든다 | person, min_shared_projects, project, client, domain, tech |
 | program_all_stages | 사업의 모든 단계(처음부터 끝까지)를 한 사람 | project |
 | pre_hire | "입사 전에" 한 일 | client, domain, role, tech, period |
 | person | 특정 사람 한 명을 보여 달라 | person |
