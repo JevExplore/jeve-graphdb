@@ -772,8 +772,11 @@ def test_compare_sides(model, judge):
 
 
 def test_compare_side_project_name_joined(model):
-    """비교하는 쪽에서 나뉘어 온 프로젝트 이름도 전체 이름으로 찾는다 (#138)."""
-    model[1].append(output({"type": "compare", "negate": False, "metric": "days", "right": {"tech": {"match": "all", "texts": ["Java"]}},
-                            "left": {"client": {"match": "any", "texts": ["SK쉴더스"]}, "project": {"text": "무인 경비 앱 이관"}}}))
-    _, result, _ = pipeline.interpret("Java보다 SK쉴더스 무인 경비 앱 이관 지원을 더 오래 한 사람", None, [], [], None)
-    assert result["blocks"][0]["left"].keys() == {"project"}
+    """비교하는 쪽에서 고객사, 연도, 역할로 나뉘어 온 프로젝트 이름도 전체 이름으로 찾는다 (#138)."""
+    split = {"client": {"match": "any", "texts": ["SK쉴더스"]}, "project": {"text": "IDC 인프라", "conditions": "2018년"},
+             "role": {"match": "any", "texts": ["운영"]}, "period": {"kind": "range", "from": "2018-01-01", "to": "2018-12-31"}}
+    model[1].append(output({"type": "compare", "negate": False, "metric": "days", "left": split,
+                            "right": {"tech": {"match": "all", "texts": ["Java"]}}}))
+    _, result, _ = pipeline.interpret("Java보다 SK쉴더스 2018년 IDC 인프라 운영을 더 오래 한 사람", None, [], [], None)
+    left = result["blocks"][0]["left"]
+    assert left.keys() == {"project"} and left["project"]["status"] == "confirmed"
