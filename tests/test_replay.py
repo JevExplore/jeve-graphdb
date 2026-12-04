@@ -235,6 +235,11 @@ def test_replay_opens_legacy_group_count(replay_env, monkeypatch):
         [{"role_id": "R0001", "role_name": "PM", "count": 3}], False, ["role_id", "role_name", "count"]))
     status, got = call_result(server.post_replay(body, x_internal_token=None))
     assert status == 200 and got["shape"] == {"type": "table", "kind": "role"}
+    for rows in ([{"role_id": "R0001", "role_name": "PM", "person_count": 3}], []):  # 인원수 칸 이름이 다른 기록, 지금은 0행
+        monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False, rows=rows: (
+            rows, False, ["role_id", "role_name", "person_count"]))
+        status, got = call_result(server.post_replay(body, x_internal_token=None))
+        assert status == 200 and got["shape"] == {"type": "table", "kind": "role"} and got["total"] == len(rows)
     monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
         [{"person_id": "V0001", "person_name": "김민수"}], False, ["person_id", "person_name"]))
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
