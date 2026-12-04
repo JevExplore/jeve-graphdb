@@ -333,9 +333,18 @@ def answer(query, today=None):
         TODAY = None
 
 
+def grouped(blocks):
+    """AND로 묶을 조각 목록. or_group 번호가 같은 블록은 한 조각(그 안은 OR), 나머지는 블록마다 한 조각."""
+    pieces = {}
+    for i, b in enumerate(blocks):
+        key = ("or", b["or_group"]) if b.get("or_group") is not None else ("and", i)
+        pieces.setdefault(key, []).append(b)
+    return list(pieces.values())
+
+
 def answer_today(query):
     people, _ = data()
-    found = sorted(p for p in people if all(matches(b, p) for b in query["blocks"]))
+    found = sorted(p for p in people if all(any(matches(b, p) for b in group) for group in grouped(query["blocks"])))
     shape = query["answer_shape"]
     if shape["type"] == "count":
         return [{"count": len(found)}]
