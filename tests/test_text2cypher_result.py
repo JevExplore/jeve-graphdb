@@ -115,7 +115,7 @@ def test_group_count_value(rows):
 
 @pytest.mark.parametrize("rows", [
     [{"person_id": "V0001", "person_name": "이름"}],                        # 사람 표로 답함
-    [{"role_id": "R0001", "role_name": "PM", "count": 3}],                   # 칸 이름이 다름
+    [{"group": "R0001", "name": "PM", "count": 3}],                          # 칸 이름이 다름
     [{"group_id": "R0001", "group_name": "PM"}],                             # count 없음
     [{"group_id": "R0001", "group_name": "PM", "count": 3},
      {"group_id": None, "group_name": None, "count": 1}],                   # 코드 빈 줄
@@ -126,3 +126,23 @@ def test_group_count_value(rows):
 def test_bad_group_count_shape(rows):
     with pytest.raises(BadShape):
         shaped(rows, BY_ROLE, total=1)
+
+
+@pytest.mark.parametrize("by, rows, kind", [
+    ("role", [{"role_id": "R0001", "role_name": "PM", "count": 12}], "role"),
+    ("tech", [{"skill_id": "S0036", "skill_name": "Java", "count": 5}], "skill"),
+    ("client", [{"client_id": "C0001", "client_name": "SK텔레콤", "count": 7, "share": 0.4}], "client"),
+])
+def test_group_count_legacy_columns(by, rows, kind):
+    """#142 전에 저장된 Text2Cypher 항목별 세기(by에 맞는 칸 이름)는 전처럼 표로 받아 다시 열 수 있다."""
+    out = shaped(rows, {"type": "group_count", "by": by}, total=1)
+    assert out["shape"] == {"type": "table", "kind": kind}
+
+
+@pytest.mark.parametrize("by, rows", [
+    ("role", [{"client_id": "C0001", "client_name": "SKT", "count": 3}]),  # by와 다른 항목
+    ("role", [{"role_id": "R0001", "role_name": "PM"}]),                    # 인원수 없음
+])
+def test_group_count_legacy_needs_matching_kind_and_count(by, rows):
+    with pytest.raises(BadShape):
+        shaped(rows, {"type": "group_count", "by": by}, total=1)

@@ -225,6 +225,21 @@ def test_replay_rejects_bad_or_group_in_decomposed(replay_env, monkeypatch, grou
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 
+def test_replay_opens_legacy_group_count(replay_env, monkeypatch):
+    """#142 전에 저장된 Text2Cypher 항목별 세기(role_id, role_name, count)는 다시 열린다. 사람 목록은 409."""
+    params = stored_params(fallback={"reason": "AGG"})
+    params["result"]["answer_shape"] = {"type": "group_count", "by": "role"}
+    body = server.Replay(questions=["q"], cypher="MATCH (r:Role) RETURN r.id AS role_id, r.name AS role_name, 1 AS count",
+                         cypher_params=params, user_id="u1")
+    monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
+        [{"role_id": "R0001", "role_name": "PM", "count": 3}], False, ["role_id", "role_name", "count"]))
+    status, got = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200 and got["shape"] == {"type": "table", "kind": "role"}
+    monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
+        [{"person_id": "V0001", "person_name": "김민수"}], False, ["person_id", "person_name"]))
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
 def test_replay_keeps_good_or_group_in_decomposed(replay_env, monkeypatch):
     """번호가 맞으면(1 이상 정수) 그대로 다시 연다."""
     monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
