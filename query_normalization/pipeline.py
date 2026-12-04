@@ -212,8 +212,14 @@ def remember(used, key, entry):
 
 
 def earlier_values(decomposed, decided):
-    """앞 검색의 조건 값. 그 전 질문부터 이어 온 것과 Jev로 정한 것도 있다 ("SKT" → "그중 PM만" → "SKT 말고 KT로")."""
-    before = match(copy.deepcopy(decomposed))["blocks"] + (match_names(decomposed["names"]) if decomposed["fallback"] else [])
+    """앞 검색의 조건 값. 그 전 질문부터 이어 온 것과 Jev로 정한 것도 있다 ("SKT" → "그중 PM만" → "SKT 말고 KT로").
+    앞 검색 뒤에 그래프가 바뀌어 앞 조건을 지금은 블록으로 나타낼 수 없으면("또는" 묶음 블록이 나뉨, #142) 블록 값은 빼고 본다.
+    이 값은 missing_names에서 앞에 나온 이름을 빼는 데만 쓰고, 앞 질문 문장으로도 같은 이름을 뺀다."""
+    try:
+        blocks = match(copy.deepcopy(decomposed))["blocks"]
+    except Unsupported:
+        blocks = []
+    before = blocks + (match_names(decomposed["names"]) if decomposed["fallback"] else [])
     return [*(value for _, value in value_objects(before)), *(d["value"] for d in decided)]
 
 
