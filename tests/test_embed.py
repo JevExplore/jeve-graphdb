@@ -44,22 +44,24 @@ def test_only_changed_texts_are_embedded():
     assert again["P0001"] == found["P0001"] and again["P0003"] == found["P0003"]
 
 
+def test_changes_write_only_new_keys_and_remove_gone():
+    stored = {"P0001": ("k1", [0.1]), "P0002": ("k2", [0.2]), "P0009": ("k9", [0.9])}
+    found = {"P0001": ("k1", [0.1]), "P0002": ("k2b", [0.3]), "P0003": ("k3", [0.4])}
+    rows, gone = embed.changes(found, stored)
+    assert [r["id"] for r in rows] == ["P0002", "P0003"] and gone == ["P0009"]
+
+
 def test_wrong_size_stops_before_write():
     with pytest.raises(RuntimeError):
         embed.vectors({"P0001": "A"}, {}, fake_embed([], size=2))
 
 
-def test_attach_puts_vector_on_project_only():
-    graph = {"nodes": [{"label": "Project", "props": {"id": "P0001"}}, {"label": "Client", "props": {"id": "C0001"}}]}
-    embed.attach(graph, {"P0001": ("k1", [0.5]), "C0001": ("k2", [0.1])})
-    assert graph["nodes"][0]["props"] == {"id": "P0001", "embedding_key": "k1", "embedding": [0.5]}
-    assert graph["nodes"][1]["props"] == {"id": "C0001"}
-
-
-def test_schema_has_vector_index():
+def test_schema_has_vector_index_off_project():
+    """벡터는 Project가 아니라 선 없는 ProjectEmbedding에 둔다. 근거 경로, Text2Cypher 결과에 벡터가 안 실리게."""
     stmt = load.SCHEMA[-1]
-    assert stmt.startswith(f"CREATE VECTOR INDEX {projects.INDEX} IF NOT EXISTS FOR (p:Project) ON (p.embedding)")
+    assert stmt.startswith(f"CREATE VECTOR INDEX {projects.INDEX} IF NOT EXISTS FOR (e:ProjectEmbedding) ON (e.embedding)")
     assert f"`vector.dimensions`: {projects.DIMENSIONS}" in stmt and "'cosine'" in stmt
+    assert embed.LABEL not in load.rules.LABELS  # 전체 적재가 지우는 라벨이 아니라 다시 적재해도 남는다
 
 
 @pytest.fixture
@@ -104,11 +106,3 @@ def test_ranked_keeps_single_projects_when_programs_rank_first(index, monkeypatc
     assert asked[0][1]["k"] == len(members) + projects.TOP_K + projects.SPARE
     ranked_singles = [pid for pid in order[:asked[0][1]["k"]] if pid not in members]
     assert len(ranked_singles) >= projects.TOP_K
-
-
-def test_compare_ignores_embedding():
-    from graph_load.compare import keyed
-    plain = {"nodes": [{"label": "Project", "props": {"id": "P0001", "name": "A"}}], "edges": []}
-    loaded = {"nodes": [{"label": "Project", "props": {"id": "P0001", "name": "A", "embedding": [0.1], "embedding_key": "k"}}],
-              "edges": []}
-    assert keyed(plain)[0] == keyed(loaded)[0]

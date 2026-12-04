@@ -1,9 +1,13 @@
-"""프로젝트 임베딩을 Neo4j Project 노드와 벡터 색인에 둔다 (#135).
+"""프로젝트 임베딩을 Neo4j ProjectEmbedding 노드와 벡터 색인에 둔다 (#135).
 
 검색 에이전트(query_normalization/projects.py)는 질문만 임베딩하고 후보는 이 색인에서 읽는다.
 글자는 예전 파일 캐시와 같은 "고객사 정식 이름 프로젝트명"(n_master/client.json의 name = RDS client.name)이라 #76 평가가 그대로다.
 검색 에이전트도 질의 앞에 같은 이름을 붙인다.
-embedding_key(모델 + 글자 해시)가 같으면 다시 적재해도 OpenAI를 부르지 않고 이전 벡터를 쓴다.
+
+- 벡터는 Project에 붙이지 않고 선 없는 ProjectEmbedding {id: 프로젝트 ID}에 둔다. Project에 붙이면 근거 경로,
+  Text2Cypher 결과처럼 Project 노드를 통째로 받는 곳마다 3072칸이 같이 실려 온다
+- 전체 적재는 LABELS 노드만 지워서 ProjectEmbedding은 남는다. 선이 없어서 Crossing에도 안 걸린다
+- key(모델 + 글자 해시)가 같으면 OpenAI를 부르지 않고 이전 벡터를 쓴다. 바뀐 프로젝트만 쓰고, 없어진 프로젝트는 지운다
 
     python -m graph_load.embed --uri bolt://127.0.0.1:27687 --yes   # 다시 적재하지 않고 지금 그래프에 채우기
 """
@@ -14,9 +18,15 @@ import sys
 
 from query_normalization.projects import DIMENSIONS, EMBED_MODEL, INDEX, embed
 
-INDEX_SCHEMA = (f"CREATE VECTOR INDEX {INDEX} IF NOT EXISTS FOR (p:Project) ON (p.embedding) OPTIONS {{indexConfig: "
-                f"{{`vector.dimensions`: {DIMENSIONS}, `vector.similarity_function`: 'cosine'}}}}")
+LABEL = "ProjectEmbedding"
+SCHEMA = [
+    f"CREATE CONSTRAINT project_embedding_id IF NOT EXISTS FOR (e:{LABEL}) REQUIRE e.id IS UNIQUE",
+    "DROP INDEX project_embedding IF EXISTS",  # 처음 PR판에서 Project.embedding에 만든 색인
+    f"CREATE VECTOR INDEX {INDEX} IF NOT EXISTS FOR (e:{LABEL}) ON (e.embedding) OPTIONS {{indexConfig: "
+    f"{{`vector.dimensions`: {DIMENSIONS}, `vector.similarity_function`: 'cosine'}}}}",
+]
 BATCH = 100  # 한 줄이 3072칸이라 노드 적재(1000)보다 작게
+WAIT_SECONDS = 300
 
 
 def project_text(name, client=None):
@@ -34,18 +44,29 @@ def table_texts(tables):
             for p in tables["project"]}
 
 
+def graph_texts(session):
+    """지금 그래프의 {프로젝트 ID: 글자}. 고객사는 정식 이름(Client.name)."""
+    rows = session.run("MATCH (p:Project) OPTIONAL MATCH (p)-[:FOR_CLIENT]->(c:Client) "
+                       "RETURN p.id AS id, p.name AS name, c.name AS client").data()
+    return {r["id"]: project_text(r["name"], r["client"]) for r in rows}
+
+
 def existing(session):
-    """지금 그래프에 있는 {embedding_key: 벡터}. 지우기 전에 읽어 둔다."""
-    rows = session.run("MATCH (p:Project) WHERE p.embedding_key IS NOT NULL AND p.embedding IS NOT NULL "
-                       "RETURN p.embedding_key AS key, p.embedding AS embedding").data()
-    return {r["key"]: r["embedding"] for r in rows}
+    """({프로젝트 ID: (key, 벡터)} 지금 ProjectEmbedding, {key: 벡터} 다시 쓸 수 있는 벡터 전부).
+    처음 PR판처럼 Project에 붙어 있던 벡터도 다시 쓸 수 있게 같이 읽는다."""
+    stored = {r["id"]: (r["key"], r["embedding"]) for r in session.run(
+        f"MATCH (e:{LABEL}) WHERE e.key IS NOT NULL AND e.embedding IS NOT NULL "
+        "RETURN e.id AS id, e.key AS key, e.embedding AS embedding").data()}
+    legacy = session.run("MATCH (p:Project) WHERE p.embedding_key IS NOT NULL AND p.embedding IS NOT NULL "
+                         "RETURN p.embedding_key AS key, p.embedding AS embedding").data()
+    return stored, {**{r["key"]: r["embedding"] for r in legacy}, **dict(stored.values())}
 
 
-def vectors(texts, old, embed_fn=None):
-    """{프로젝트 ID: 글자} → ({ID: (키, 벡터)}, 새로 임베딩한 수). 키가 old에 있으면 그대로 쓴다."""
+def vectors(texts, pool, embed_fn=None):
+    """{프로젝트 ID: 글자} → ({ID: (key, 벡터)}, 새로 임베딩한 수). key가 pool에 있으면 그대로 쓴다."""
     keys = {pid: key(text) for pid, text in texts.items()}
-    new = list(dict.fromkeys(k for k in keys.values() if k not in old))
-    by_key = dict(old)
+    new = list(dict.fromkeys(k for k in keys.values() if k not in pool))
+    by_key = dict(pool)
     if new:
         text_of = {k: texts[pid] for pid, k in keys.items()}
         got = (embed_fn or embed)([text_of[k] for k in new])
@@ -55,41 +76,51 @@ def vectors(texts, old, embed_fn=None):
     return {pid: (k, by_key[k]) for pid, k in keys.items()}, len(new)
 
 
-def attach(graph, found):
-    """적재할 Project props에 embedding, embedding_key를 넣는다."""
-    for n in graph["nodes"]:
-        if n["label"] == "Project" and n["props"]["id"] in found:
-            n["props"]["embedding_key"], n["props"]["embedding"] = found[n["props"]["id"]]
+def changes(found, stored):
+    """(쓸 줄, 지울 ID). key가 그대로인 프로젝트는 다시 쓰지 않는다."""
+    rows = [{"id": pid, "key": k, "embedding": v} for pid, (k, v) in found.items()
+            if stored.get(pid, (None,))[0] != k]
+    return rows, sorted(stored.keys() - found.keys())
 
 
-def graph_texts(session):
-    """지금 그래프의 {프로젝트 ID: 글자}. 고객사는 정식 이름(Client.name)."""
-    rows = session.run("MATCH (p:Project) OPTIONAL MATCH (p)-[:FOR_CLIENT]->(c:Client) "
-                       "RETURN p.id AS id, p.name AS name, c.name AS client").data()
-    return {r["id"]: project_text(r["name"], r["client"]) for r in rows}
+def sync(tx, rows, gone):
+    for i in range(0, len(rows), BATCH):
+        tx.run(f"UNWIND $rows AS r MERGE (e:{LABEL} {{id: r.id}}) SET e.key = r.key, e.embedding = r.embedding",
+               rows=rows[i:i + BATCH]).consume()
+    tx.run(f"MATCH (e:{LABEL}) WHERE e.id IN $gone DELETE e", gone=gone).consume()
+
+
+def prepare(session, texts):
+    """임베딩을 만들어 (쓸 줄, 지울 ID, 새로 임베딩한 수)로. 그래프에 쓰기 전에 부른다 (OpenAI가 실패하면 아무것도 안 바뀜)."""
+    stored, pool = existing(session)
+    found, made = vectors(texts, pool)
+    rows, gone = changes(found, stored)
+    return rows, gone, made
 
 
 def fill(session):
-    """다시 적재하지 않고 지금 그래프 Project에 빠졌거나 바뀐 임베딩만 넣는다. (프로젝트 수, 새로 임베딩한 수)."""
-    session.run(INDEX_SCHEMA).consume()
-    found, made = vectors(graph_texts(session), existing(session))
-    rows = [{"id": pid, "key": k, "embedding": v} for pid, (k, v) in found.items()]
+    """다시 적재하지 않고 지금 그래프 프로젝트의 임베딩을 맞춘다. 처음 PR판의 Project 벡터는 옮기고 지운다.
+    (쓴 수, 지운 수, 새로 임베딩한 수)."""
+    for stmt in SCHEMA:
+        session.run(stmt).consume()
+    rows, gone, made = prepare(session, graph_texts(session))
 
     def write(tx):
-        for i in range(0, len(rows), BATCH):
-            tx.run("UNWIND $rows AS r MATCH (p:Project {id: r.id}) "
-                   "SET p.embedding_key = r.key, p.embedding = r.embedding", rows=rows[i:i + BATCH]).consume()
+        sync(tx, rows, gone)
+        tx.run("MATCH (p:Project) WHERE p.embedding IS NOT NULL OR p.embedding_key IS NOT NULL "
+               "REMOVE p.embedding, p.embedding_key").consume()
         # 11/26 적재 그래프의 Meta에는 id가 없다. 에이전트(agent/server.py base_date)처럼 라벨로만 찾는다
         tx.run("MATCH (m:Meta) SET m.embedding_model = $model", model=EMBED_MODEL).consume()
 
     session.execute_write(write)
-    return len(rows), made
+    session.run("CALL db.awaitIndexes($seconds)", seconds=WAIT_SECONDS).consume()
+    return len(rows), len(gone), made
 
 
 def main():
-    parser = argparse.ArgumentParser(description="지금 그래프의 Project에 임베딩 채우기")
+    parser = argparse.ArgumentParser(description="지금 그래프의 프로젝트 임베딩 채우기")
     parser.add_argument("--uri", help="대상 Neo4j (예: bolt://127.0.0.1:27687)")
-    parser.add_argument("--yes", action="store_true", help="대상 그래프의 Project에 쓰기")
+    parser.add_argument("--yes", action="store_true", help="대상 그래프에 쓰기")
     args = parser.parse_args()
     if not args.uri or not args.yes:
         sys.exit("쓰려면 --uri와 --yes를 같이 준다")
@@ -101,9 +132,9 @@ def main():
     load_dotenv(ROOT / ".env")
     driver = GraphDatabase.driver(args.uri, auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
     with driver.session(database=os.environ.get("NEO4J_DATABASE", "neo4j")) as session:
-        total, made = fill(session)
+        wrote, removed, made = fill(session)
     driver.close()
-    print(f"Project {total}개, 새로 임베딩 {made}개")
+    print(f"임베딩 씀 {wrote}개, 지움 {removed}개, 새로 임베딩 {made}개. 색인 {INDEX} ONLINE")
 
 
 if __name__ == "__main__":

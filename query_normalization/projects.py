@@ -16,7 +16,7 @@ from query_normalization.decompose import default_client
 
 EMBED_MODEL = "text-embedding-3-large"
 DIMENSIONS = 3072  # EMBED_MODEL 기본 길이
-INDEX = "project_embedding"  # Project.embedding 벡터 색인. 적재 때 만든다 (graph_load/embed.py, #135)
+INDEX = "project_vector"  # ProjectEmbedding.embedding 벡터 색인. 적재 때 만든다 (graph_load/embed.py, #135)
 THRESHOLD = 0.5  # J2, J3 (예/아니오라 답이 양쪽으로 갈린다)
 J1_THRESHOLD = 0.55  # 보기 중 고르는 거라 확률이 나뉜다. 가상 질의 평가에서 0.5보다 엉뚱한 선택만 줄었다
 TOP_K = 20
