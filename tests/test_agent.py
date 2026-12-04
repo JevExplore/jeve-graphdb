@@ -95,6 +95,7 @@ def question(text, previous=None, user="u1", token=None):
     return status, got
 
 
+@pytest.mark.needs_data
 def test_ready_cuts_rows_and_saves_session(agent):
     redis, outputs, rows = agent
     outputs.append(output(SKT))
@@ -107,6 +108,7 @@ def test_ready_cuts_rows_and_saves_session(agent):
     assert redis.ttl[server.SESSION_KEY.format(got["session_id"])] == TTL
 
 
+@pytest.mark.needs_data
 def test_searches_use_graph_base_date(agent, monkeypatch):
     """질문 분해, 블록 검색, Text2Cypher 모두 그래프의 데이터 기준일을 쓴다. 다시 적재하면 다음 요청부터 바뀐다."""
     _, outputs, _ = agent
@@ -121,6 +123,7 @@ def test_searches_use_graph_base_date(agent, monkeypatch):
     assert days == ["2026-12-01", "2026-12-01", "2026-12-02", "2026-12-02"]
 
 
+@pytest.mark.needs_data
 def test_ready_has_cypher(agent):
     """다시 열 때 쓸 쿼리. 값은 파라미터로, 세션과 조건 블록도 같이 넘긴다."""
     redis, outputs, _ = agent
@@ -131,6 +134,7 @@ def test_ready_has_cypher(agent):
     assert {**params["session"], "user_id": "u1"} == redis.session(got["session_id"])
 
 
+@pytest.mark.needs_data
 def test_truncated_evidence_adds_note(agent, monkeypatch):
     _, outputs, rows = agent
     outputs.append(output(SKT))
@@ -140,6 +144,7 @@ def test_truncated_evidence_adds_note(agent, monkeypatch):
     assert got["notes"][-1] == result.TRUNCATED and "truncated" not in got["evidence"]
 
 
+@pytest.mark.needs_data
 def test_evidence_timeout_keeps_result(agent, monkeypatch):
     """근거 그래프만 시간이 초과되면 검색 결과와 세션은 살린다. 다른 오류는 그대로 낸다."""
     redis, outputs, rows = agent
@@ -273,6 +278,7 @@ def test_follow_ups(shape, blocks, expected):
     assert result.follow_ups({"blocks": blocks, "answer_shape": {"type": shape}}, found) == expected
 
 
+@pytest.mark.needs_data
 def test_ready_has_follow_ups(agent, monkeypatch):
     """사람이 없는 답이면 빈 배열."""
     _, outputs, rows = agent
@@ -292,6 +298,7 @@ def test_base_date(monkeypatch, found, day):
     assert server.base_date() == day
 
 
+@pytest.mark.needs_data
 def test_previous_session(agent):
     redis, outputs, _ = agent
     outputs += [output(SKT), output(SKT)]
@@ -305,6 +312,7 @@ def test_previous_session(agent):
     assert status == 200 and redis.session(got["session_id"])["previous_id"] == first
 
 
+@pytest.mark.needs_data
 def test_fallback_failure_ends_without_session(agent, monkeypatch):
     redis, outputs, _ = agent
     outputs.append(output(SKT, fallback={"reason": "ORDER"}))
@@ -323,6 +331,7 @@ def test_not_found_ends_with_list(agent):
     assert redis.data == {}
 
 
+@pytest.mark.needs_data
 def test_fallback_rows_become_plain(agent, monkeypatch):
     _, outputs, _ = agent
     outputs.append(output(SKT, fallback={"reason": "ORDER"}))
@@ -358,6 +367,7 @@ def test_deadline(agent, monkeypatch):
     assert redis.data == {}
 
 
+@pytest.mark.needs_data
 def test_internal_token(agent, monkeypatch):
     _, outputs, _ = agent
     outputs.append(output(SKT))

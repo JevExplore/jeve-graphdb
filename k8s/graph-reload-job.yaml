@@ -1,0 +1,75 @@
+# RDS → Neo4j 재적재 Job (graphdb #132). deploy.yml이 적용하지 않는 수동 실행용 매니페스트
+#
+# 주기 실행은 graph-reload-cronjob.yaml. 공용 그래프를 교체하므로 실행 전에 팀에 알린다. RDS가 안 바뀌었으면 Meta 버전이 같아 "변경 없음"으로 끝난다.
+#
+#   IMAGE=$(kubectl -n p2-3 get deployment jeve-search-agent -o jsonpath='{.spec.template.spec.containers[0].image}')
+#   sed "s|__IMAGE__|${IMAGE}|g" k8s/graph-reload-job.yaml | kubectl -n p2-3 create -f -
+#   kubectl -n p2-3 logs job/<이름> -f        # 이름은 generateName으로 붙음
+#
+# 첫 실행 전에 건수만 보려면 (Neo4j는 건드리지 않고 RDS만 읽음. 로그의 노드·선 수를 기준값과 비교):
+#   sed "s|__IMAGE__|${IMAGE}|g; s|--uri \"\$NEO4J_URI\" --yes|--dry-run|" k8s/graph-reload-job.yaml | kubectl -n p2-3 create -f -
+# CronJob을 켜 둔 상태에서 수동 Job을 돌리면 둘이 겹칠 수 있다(Forbid는 CronJob끼리만 막음). 먼저 CronJob을 끄고,
+# 이미 시작된 Job이 끝났는지(ACTIVE가 <none>) 확인한 뒤에 돌린다. 끈 뒤에도 이미 돌던 Job은 계속 돈다:
+#   kubectl -n p2-3 patch cronjob jeve-graph-reload -p '{"spec":{"suspend":true}}'
+#   kubectl -n p2-3 get jobs -l app=jeve-graph-reload -o custom-columns=NAME:.metadata.name,ACTIVE:.status.active
+#
+# 필요한 Secret: graph-load-rds (키 PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD, PGSSLMODE). 값은 Secret에만 둔다.
+# RDS 전용 읽기 계정(SELECT만)으로 만든다. 계정 만드는 SQL은 docs/graph_load_standard.md. 읽기 트랜잭션은 이 연결에만 걸려서
+# 계정 권한이 읽기 전용이어야 이 Job이 RDS를 바꿀 수 없다:
+#   kubectl -n p2-3 create secret generic graph-load-rds --from-env-file=graph-load-rds.env   # 파일은 레포 밖에 두고 만든 뒤 지운다
+# 전용 계정이 생기기 전에 첫 --dry-run 확인만 해 볼 때는 jev의 rds-credentials에서 PG* 키를 복사해 임시로 쓸 수 있다.
+# 이 계정은 쓰기 권한이 있으니 확인이 끝나면 Secret을 지우거나 전용 계정 값으로 바꾼다 (CronJob은 켜지 않는다):
+#   kubectl -n p2-3 get secret rds-credentials -o json | jq '{apiVersion:"v1",kind:"Secret",metadata:{name:"graph-load-rds",namespace:"p2-3"},data:(.data|{PGHOST,PGPORT,PGDATABASE,PGUSER,PGPASSWORD,PGSSLMODE})}' | kubectl apply -f -
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: jeve-graph-reload-
+  namespace: p2-3
+  labels:
+    app: jeve-graph-reload
+spec:
+  backoffLimit: 0                 # 실패해도 그래프는 한 트랜잭션이라 원래대로 남음. 원인을 보고 다시 만든다
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: jeve-graph-reload
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: graph-reload
+          image: __IMAGE__
+          command: ["sh", "-ec"]
+          args:
+            - |
+              : "${BASE_DATE:?BASE_DATE가 비어 있음}"
+              : "${PGHOST:?graph-load-rds Secret이 없음}"
+              python -m graph_load.load --live --base-date "$BASE_DATE" --uri "$NEO4J_URI" --yes
+          env:
+            # 검색 기준일. jev의 JEVE_AS_OF(k8s/deployment.yaml)와 같은 날짜로 맞춘다 (yyyy-mm-dd)
+            - name: BASE_DATE
+              value: "2026-12-01"
+            - name: NEO4J_URI
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_URI }
+            - name: NEO4J_USER
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_USERNAME }
+            - name: NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_PASSWORD }
+            # 프로젝트 임베딩(#135): 글자가 바뀐 프로젝트만 OpenAI로 새로 만든다. 변경이 없으면 호출 없음
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: OPENAI_API_KEY }
+          envFrom:
+            - secretRef: { name: graph-load-rds }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits:   { cpu: 500m, memory: 512Mi }

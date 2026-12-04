@@ -1,0 +1,40 @@
+# PR에서 단위 테스트를 돌린다. n_data(S3)와 Neo4j가 필요한 테스트는 CI에 없어서 건너뛰고(tests/conftest.py의 needs_data, Neo4j 접속 실패)
+# 로컬에서 돌린다. 배포(deploy.yml)는 main 머지로 돌고, 테스트는 이 PR 단계에서 막는다.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '*.md'  # 루트 문서만. prompts/*.md는 앱이 읽어서 테스트에 영향이 있다
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/pull_request_template.md'
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: 의존성 설치
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+
+      - name: 단위 테스트
+        run: python -m pytest tests -q

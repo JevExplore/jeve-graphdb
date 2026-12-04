@@ -2,7 +2,7 @@ import copy
 import uuid
 from collections import defaultdict
 
-from cypher_conversion.build import MEASURED_SHAPES, check_block, check_query, or_groups
+from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, check_block, check_query, or_groups
 from query_normalization import jev, projects
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (MASTER_FIELDS, Unsupported, find_name, has_person, lookup_key, match,
@@ -272,6 +272,9 @@ def not_found(result):
 def valid(result):
     """Cypher 변환이 받는 모양인지. fallback이면 Text2Cypher로 가서 블록 검사를 안 하지만, 비교 블록(#129)은
     left, right가 빠지거나 비면 화면 표시(context)가 조회 뒤에 깨져서 본다."""
+    if any(b.get("or_group") and all(k in COMMON_FIELDS or v == {"kind": "range"} for k, v in b.items())
+           for b in result["blocks"]):
+        return False  # 조건이 빈 블록을 "또는"으로 묶으면 모든 사람이 나온다
     try:
         if not result["fallback"]:
             check_query(result)

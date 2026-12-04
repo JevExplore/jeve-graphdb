@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY agent agent
 COPY cypher_conversion cypher_conversion
+COPY graph_load graph_load
 COPY query_normalization query_normalization
 COPY text2cypher text2cypher
 COPY prompts prompts

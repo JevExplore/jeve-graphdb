@@ -15,7 +15,8 @@ RDS는 클러스터 안에서만 접속돼서 읽기 전용 임시 파드로 테
     kubectl -n p2-3 delete pod "$pod"
 
 받다가 실패해 비거나 잘린 파일은 read_csv_dir가 헤더, 칸 수를 보고 멈춘다.
-표마다 따로 받아서 받는 사이에 RDS가 바뀌면 표끼리 시점이 어긋날 수 있다. outbox 워커는 RDS를 트랜잭션 하나로 직접 읽을 예정.
+표마다 따로 받아서 받는 사이에 RDS가 바뀌면 표끼리 시점이 어긋날 수 있다. 클러스터 안(Job)에서는 read_live가 RDS를
+하나의 읽기 전용 스냅샷(REPEATABLE READ)으로 직접 읽어 이 문제가 없다.
 """
 import csv
 import sys
@@ -62,6 +63,39 @@ def read_csv_dir(folder):
             raise SystemExit(f"{name}.csv {bad}번째 줄 칸 수가 다름")
         out[name] = rows
     return out
+
+
+def stringify(value):
+    """DB 값 → psql \\copy CSV와 같은 글자 (NULL은 빈 글자, boolean은 t/f, 날짜는 YYYY-MM-DD).
+    CSV 경로와 같은 입력을 rules.py와 version() 해시가 보게 해서, 두 경로로 적재해도 같은 데이터면 같은 data_version이 나온다."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "t" if value else "f"
+    return str(value)
+
+
+def read_live_from(conn):
+    """열린 연결 하나로 TABLES를 모두 읽는다. 연결이 이미 한 스냅샷(읽기 전용)이어야 표끼리 시점이 같다."""
+    out = {}
+    for name, sql in TABLES.items():
+        names = columns(sql)
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            out[name] = [dict(zip(names, map(stringify, row))) for row in cur.fetchall()]
+    return out
+
+
+def read_live(conninfo=""):
+    """RDS를 직접 읽는다. 접속 정보는 libpq 환경변수(PGHOST, PGDATABASE, PGUSER, PGPASSWORD)에서 받아 코드, 로그에 안 남는다.
+    REPEATABLE READ + 읽기 전용 한 트랜잭션이라 jev 워커가 쓰는 중에도 표끼리 어긋나지 않는다."""
+    import psycopg
+    from psycopg import IsolationLevel
+
+    with psycopg.connect(conninfo, options="-c default_transaction_read_only=on") as conn:
+        conn.isolation_level = IsolationLevel.REPEATABLE_READ
+        conn.read_only = True
+        return read_live_from(conn)
 
 
 if __name__ == "__main__":  # 인자 없으면 표 이름 목록, 있으면 그 표의 SQL (위 셸 예시에서 씀)

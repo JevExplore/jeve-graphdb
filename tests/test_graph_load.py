@@ -5,7 +5,7 @@ import pytest
 
 from graph_load import load, rules
 from graph_load.compare import diff, save, to_file
-from graph_load.rds import TABLES, columns, read_csv_dir
+from graph_load.rds import TABLES, columns, read_csv_dir, read_live_from, stringify
 
 
 def part(pid="V0001-001", person="V0001", project="P0001", start="2024-01-01", end="2024-03-31", pre_hire="f",
@@ -207,3 +207,147 @@ def test_save_is_owner_only(tmp_path):
 def empty_tables():
     return {k: [] for k in ("person", "project", "client", "domain", "program", "tech", "role", "participation",
                             "participation_segment", "segment_role", "segment_tech", "person_tech")}
+
+
+def test_stringify_matches_psql_csv_text():
+    assert [stringify(v) for v in (None, True, False, date(2024, 1, 2), 12, "가")] == ["", "t", "f", "2024-01-02", "12", "가"]
+
+
+class FakeCursor:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def execute(self, sql):
+        self.sql = sql
+
+    def fetchall(self):
+        return self.rows[self.sql]
+
+
+class FakeConn:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def cursor(self):
+        return FakeCursor(self.rows)
+
+
+def test_read_live_gives_same_tables_as_csv(tmp_path):
+    rows = {sql: [] for sql in TABLES.values()}
+    rows[TABLES["domain"]] = [("D0001", "통신")]
+    rows[TABLES["participation"]] = [("V0001-001", "V0001", False, "P0001", None, "C0001", "D0001",
+                                      date(2024, 1, 1), date(2024, 3, 31), None, "recorded", 3)]
+    live = read_live_from(FakeConn(rows))
+    write_csvs(tmp_path, {
+        "domain": "domain_id,name\nD0001,통신\n",
+        "participation": ",".join(columns(TABLES["participation"])) + "\n"
+                         "V0001-001,V0001,f,P0001,,C0001,D0001,2024-01-01,2024-03-31,,recorded,3\n",
+    })
+    from_csv = read_csv_dir(tmp_path)
+    assert live == from_csv  # 값이 CSV와 같아야 같은 data_version
+    assert load.version(live, load.DATA_TABLES) == load.version(from_csv, load.DATA_TABLES)
+
+
+class MetaSession(FakeSession):
+    def __init__(self, tx, meta):
+        super().__init__(tx)
+        self.meta = meta
+
+    def run(self, cypher, **params):
+        self.cyphers.append(cypher)
+        self.last = cypher
+        return self
+
+    def single(self):
+        return self.meta
+
+
+INFO = {"data_version": "d1", "master_version": "m1", "base_date": "2026-12-01"}
+
+
+SAME = {"data": "d1", "master": "m1", "base": "2026-12-01", "model": load.embed.EMBED_MODEL}
+
+
+def test_needs_load_false_when_meta_is_same():
+    assert load.needs_load(MetaSession(FakeTx(), SAME), INFO) is False
+
+
+def test_needs_load_when_any_version_differs_or_meta_missing_or_forced():
+    for meta in ({**SAME, "data": "d2"},
+                 {**SAME, "master": "m2"},
+                 {**SAME, "base": "2026-12-02"},  # base_date는 해시에 없어서 따로 봐야 함
+                 {**SAME, "data": None, "master": None},  # 버전 없는 옛 적재
+                 {**SAME, "model": None},  # 임베딩 도입 전에 적재한 그래프 (버전은 같지만 벡터가 없음)
+                 {**SAME, "model": "other-model"},
+                 None):
+        assert load.needs_load(MetaSession(FakeTx(), meta), INFO) is True
+    assert load.needs_load(MetaSession(FakeTx(), SAME), INFO, force=True) is True
+
+
+def run_main(monkeypatch, *args):
+    monkeypatch.setattr("sys.argv", ["load", *args])
+    load.main()
+
+
+def test_main_stops_on_empty_required_tables_before_touching_neo4j(tmp_path, monkeypatch):
+    write_csvs(tmp_path)  # 표는 다 있지만 행이 없음 (빈 DB를 가리킨 경우와 같다)
+    with pytest.raises(SystemExit) as stop:
+        run_main(monkeypatch, str(tmp_path), "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+    assert "필수 표가 비어" in str(stop.value) and "person" in str(stop.value) and "participation" in str(stop.value)
+
+
+def test_live_dry_run_also_stops_on_empty_participation(tmp_path, monkeypatch):
+    write_csvs(tmp_path)
+    tables = read_csv_dir(tmp_path)
+    tables["person"] = [{"person_id": "V0001", "person_name": "a", "start_year": "", "ax_start_year": "", "revision": "1"}]
+    monkeypatch.setattr(load, "read_live", lambda: tables)  # 인물만 있고 확정 이력이 없는 RDS
+    with pytest.raises(SystemExit) as stop:
+        run_main(monkeypatch, "--live", "--base-date", "2026-12-01", "--dry-run")
+    assert "participation" in str(stop.value)
+
+
+def test_csv_dry_run_allows_partial_tables(tmp_path, monkeypatch, capsys):
+    write_csvs(tmp_path)
+    run_main(monkeypatch, str(tmp_path), "--base-date", "2026-12-01", "--dry-run")  # 건수 확인은 일부 표만 있어도 된다
+    assert "Meta" in capsys.readouterr().out
+
+
+def test_base_date_accepts_jev_format_and_is_stored_as_iso(tmp_path, monkeypatch, capsys):
+    write_csvs(tmp_path)
+    run_main(monkeypatch, str(tmp_path), "--base-date", "20261201", "--dry-run")  # jev의 JEVE_AS_OF 형식
+    assert "'base_date': '2026-12-01'" in capsys.readouterr().out
+
+
+def full_tables(project_client="C0001"):
+    """필수 표가 다 차 있는 최소 입력. project_client를 없는 고객사로 주면 양 끝 노드가 없는 선이 생긴다."""
+    tables = empty_tables()
+    tables["person"] = [{"person_id": "V0001", "person_name": "가", "start_year": "2015-01-01", "ax_start_year": "", "revision": "1"}]
+    tables["client"] = [{"client_id": "C0001", "name": "c", "display_name": "", "abbr": "", "dart_code": "", "domain_id": "D0001"}]
+    tables["domain"] = [{"domain_id": "D0001", "name": "d"}]
+    tables["program"] = [{"program_id": "G0001", "name": "g", "client_id": "C0001", "type": "x"}]
+    tables["tech"] = [{"tech_id": "T0001", "name": "t", "category": "c"}]
+    tables["role"] = [{"role_id": "R0001", "name": "r", "role_group": "g", "full_name": "", "ko_name": ""}]
+    tables["project"] = [{"project_id": "P0001", "name": "n", "client_id": project_client, "domain_id": "D0001", "program_id": "",
+                          "contract_start": "2024-01-01", "contract_end": "2024-12-31", "revision": "1"}]
+    tables["participation"] = [part()]
+    return tables
+
+
+def test_live_dry_run_passes_with_full_tables(monkeypatch, capsys):
+    monkeypatch.setattr(load, "read_live", lambda: full_tables())
+    run_main(monkeypatch, "--live", "--base-date", "2026-12-01", "--dry-run")
+    assert "Meta" in capsys.readouterr().out
+
+
+def test_live_dry_run_fails_on_broken_edge_like_a_real_load(tmp_path, monkeypatch):
+    monkeypatch.setattr(load, "read_live", lambda: full_tables(project_client="C9999"))
+    out = tmp_path / "built.json"
+    with pytest.raises(load.Broken):
+        run_main(monkeypatch, "--live", "--base-date", "2026-12-01", "--dry-run", "--out", str(out))
+    assert not out.exists()  # 실패하면 실명이 든 파일을 남기지 않는다
