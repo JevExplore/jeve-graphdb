@@ -292,6 +292,9 @@
         "negate": {
           "type": "boolean"
         },
+        "or_group": {
+          "type": "integer"
+        },
         "project": {
           "$ref": "#/$defs/project"
         },

@@ -122,6 +122,11 @@
       "expected": {"mode": "new", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "NO_DATA", "missing": ["연봉"]}}
     },
     {
+      "id": "E35",
+      "question": "KT 해본 사람 중에 DBA나 Kafka 해본 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["KT"]}}, {"type": "participation", "negate": false, "or_group": 1, "role": {"match": "any", "texts": ["DBA"]}}, {"type": "participation", "negate": false, "or_group": 1, "tech": {"match": "all", "texts": ["Kafka"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
       "id": "E29",
       "question": "Kafka 잘하는 사람 중에 연차 10년 넘는 사람은 빼고",
       "expected": {"mode": "new", "blocks": [{"type": "has_skill", "negate": false, "tech": {"match": "all", "texts": ["Kafka"]}, "min_proficiency": "중"}, {"type": "hire_period", "negate": true, "basis": "career", "min_years": 10}], "answer_shape": {"type": "find"}, "fallback": null}
