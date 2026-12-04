@@ -1,10 +1,11 @@
-"""프로젝트 임베딩을 Neo4j ProjectEmbedding 노드와 벡터 색인에 둔다 (#135).
+"""프로젝트·사업 임베딩을 Neo4j ProjectEmbedding 노드와 벡터 색인에 둔다 (#135).
 
 검색 에이전트(query_normalization/projects.py)는 질문만 임베딩하고 후보는 이 색인에서 읽는다.
 글자는 예전 파일 캐시와 같은 "고객사 정식 이름 프로젝트명"(n_master/client.json의 name = RDS client.name)이라 #76 평가가 그대로다.
+사업도 같은 노드·색인에 "고객사 정식 이름 사업명"으로 둔다 (id가 사업 ID). 소속 프로젝트가 위에 안 와도 사업 이름으로 후보에 오게.
 검색 에이전트도 질의 앞에 같은 이름을 붙인다.
 
-- 벡터는 Project에 붙이지 않고 선 없는 ProjectEmbedding {id: 프로젝트 ID}에 둔다. Project에 붙이면 근거 경로,
+- 벡터는 Project, Program에 붙이지 않고 선 없는 ProjectEmbedding {id: 프로젝트 또는 사업 ID}에 둔다. Project에 붙이면 근거 경로,
   Text2Cypher 결과처럼 Project 노드를 통째로 받는 곳마다 3072칸이 같이 실려 온다
 - 전체 적재는 LABELS 노드만 지워서 ProjectEmbedding은 남는다. 선이 없어서 Crossing에도 안 걸린다
 - key(모델 + 글자 해시)가 같으면 OpenAI를 부르지 않고 이전 벡터를 쓴다. 바뀐 프로젝트만 쓰고, 없어진 프로젝트는 지운다
@@ -42,15 +43,15 @@ def key(text):
 
 
 def table_texts(tables):
-    """RDS 표 → {프로젝트 ID: 글자}. 고객사는 정식 이름(name). 화면 이름(display_name)과 21곳이 달라서 쓰지 않는다."""
+    """RDS 표 → {프로젝트·사업 ID: 글자}. 고객사는 정식 이름(name). 화면 이름(display_name)과 21곳이 달라서 쓰지 않는다."""
     clients = {c["client_id"]: (c.get("name") or "").strip() for c in tables["client"]}
-    return {p["project_id"]: project_text(p["name"], clients.get((p.get("client_id") or "").strip()))
-            for p in tables["project"]}
+    return {row[id_key]: project_text(row["name"], clients.get((row.get("client_id") or "").strip()))
+            for table, id_key in (("project", "project_id"), ("program", "program_id")) for row in tables[table]}
 
 
 def graph_texts(session):
-    """지금 그래프의 {프로젝트 ID: 글자}. 고객사는 정식 이름(Client.name)."""
-    rows = session.run(f"MATCH (p:Project) WHERE {MINE} OPTIONAL MATCH (p)-[:FOR_CLIENT]->(c:Client) "
+    """지금 그래프의 {프로젝트·사업 ID: 글자}. 고객사는 정식 이름(Client.name). 이 그래프 노드만 (팀 실험 그래프 제외)."""
+    rows = session.run("MATCH (p) WHERE labels(p) IN [['Project'], ['Program']] OPTIONAL MATCH (p)-[:FOR_CLIENT]->(c:Client) "
                        "RETURN p.id AS id, p.name AS name, c.name AS client").data()
     return {r["id"]: project_text(r["name"], r["client"]) for r in rows}
 

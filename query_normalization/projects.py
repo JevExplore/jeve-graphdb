@@ -66,16 +66,16 @@ def embed(texts):
 
 
 def ranked(text, client=None):
-    """프로젝트 ID를 질의("고객사명 표현")와 가까운 순으로. 질의만 임베딩하고 후보는 Neo4j 벡터 색인에서 읽는다.
+    """프로젝트·사업 ID를 질의("고객사명 표현")와 가까운 순으로. 질의만 임베딩하고 후보는 Neo4j 벡터 색인에서 읽는다.
     masters()에 없는 ID는 뺀다 (보기를 masters()로 만들어서 안 빼면 KeyError. 고객사 없는 프로젝트, 로컬 n_master에 없는 프로젝트).
-    받는 수는 사업 소속 전체 + 사업 밖 TOP_K개 + 여유. 사업 소속이 전부 위에 와도 사업 밖 단일 보기 TOP_K개가 남는다.
+    받는 수는 사업 전체 + 사업 소속 전체 + 사업 밖 TOP_K개 + 여유. 사업과 소속이 전부 위에 와도 사업 밖 단일 보기 TOP_K개가 남는다.
     목록에 없는 ID가 많이 섞여 단일 보기가 모자라면 색인이 바닥날 때까지 두 배씩 더 받는다.
     색인은 근사(양자화)라 순서가 조금 흔들려서, 받은 후보는 정확한 코사인으로 다시 줄 세운다 (예전 파일 캐시와 같은 순서).
     색인을 못 읽으면 None. 그 표현만 못 찾음으로 끝내고 검색 전체를 실패로 만들지 않는다."""
     from cypher_conversion.run import run_cypher  # 맨 위에서 부르면 순환 import
-    known, _, _, program_of = masters()
+    projects, programs, _, program_of = masters()
     query = embed([f"{client} {text}" if client else text])[0]
-    k = len(program_of) + TOP_K + SPARE
+    k = len(programs) + len(program_of) + TOP_K + SPARE
     while True:
         try:
             rows = run_cypher(f"CALL db.index.vector.queryNodes('{INDEX}', $k, $vector) YIELD node "
@@ -84,8 +84,8 @@ def ranked(text, client=None):
         except ClientError as error:
             log.error("프로젝트 벡터 색인을 읽지 못함 (%s): graph_load.embed로 채웠는지 확인", error.code)
             return None
-        order = [r["id"] for r in rows if r["id"] in known]
-        if len(rows) < k or sum(pid not in program_of for pid in order) >= TOP_K:
+        order = [r["id"] for r in rows if r["id"] in projects or r["id"] in programs]
+        if len(rows) < k or sum(pid in projects and pid not in program_of for pid in order) >= TOP_K:
             return order
         k *= 2
 
@@ -99,9 +99,12 @@ def period(project):
 
 
 def j1_options(order, client_ids):
-    """사업(질의 고객사의 사업 + 상위 TOP_K 안의 소속 프로젝트가 속한 사업) + 사업 밖 프로젝트 상위 TOP_K + 끝 보기."""
+    """사업(질의 고객사의 사업 + 프로젝트 상위 TOP_K 안의 소속 프로젝트가 속한 사업 + 사업·프로젝트 상위 TOP_K 안의 사업)
+    + 사업 밖 프로젝트 상위 TOP_K + 끝 보기. 사업 이름으로 위에 온 사업은 소속 프로젝트가 위에 없어도 보기에 넣는다."""
     projects, programs, clients, program_of = masters()
-    near = {program_of[pid] for pid in order[:TOP_K] if pid in program_of}
+    project_order = [pid for pid in order if pid in projects]
+    near = ({program_of[pid] for pid in project_order[:TOP_K] if pid in program_of}
+            | {gid for gid in order[:TOP_K] if gid in programs})
     options = {}
     for g in programs.values():
         if g["id"] in near or g["client_id"] in client_ids:
@@ -109,7 +112,7 @@ def j1_options(order, client_ids):
             span = f"{day(min(p['start_date'] for p in members))} ~ {day(max(p['end_date'] for p in members))}"
             options[f"{g['id']} {g['name']}"] = (f"program, client {clients[g['client_id']]}, period {span}, projects: "
                                                  + ", ".join(p["name"] for p in members))
-    for p in [projects[pid] for pid in order if pid not in program_of][:TOP_K]:
+    for p in [projects[pid] for pid in project_order if pid not in program_of][:TOP_K]:
         options[f"{p['id']} {p['name']}"] = f"single project, client {clients[p['client_id']]}, period {period(p)}"
     return {**options, **J1_END}
 

@@ -26,9 +26,11 @@ def test_table_texts_use_formal_client_name():
                          {"client_id": "C0002", "name": "KT", "display_name": ""}],
               "project": [{"project_id": "P0001", "name": "IPTV 고도화 ", "client_id": "C0001"},
                           {"project_id": "P0002", "name": "NOVA 1차", "client_id": "C0002"},
-                          {"project_id": "P0003", "name": "사내 과제", "client_id": ""}]}
-    # n_master/client.json의 name과 같은 정식 이름. 에이전트가 질의 앞에 붙이는 이름도 이것
-    assert embed.table_texts(tables) == {"P0001": "에스케이브로드밴드 IPTV 고도화", "P0002": "KT NOVA 1차", "P0003": "사내 과제"}
+                          {"project_id": "P0003", "name": "사내 과제", "client_id": ""}],
+              "program": [{"program_id": "B0001", "name": "NOVA", "client_id": "C0002"}]}
+    # n_master/client.json의 name과 같은 정식 이름. 에이전트가 질의 앞에 붙이는 이름도 이것. 사업도 같은 글자 규칙
+    assert embed.table_texts(tables) == {"P0001": "에스케이브로드밴드 IPTV 고도화", "P0002": "KT NOVA 1차", "P0003": "사내 과제",
+                                         "B0001": "KT NOVA"}
 
 
 def test_only_changed_texts_are_embedded():
@@ -136,3 +138,19 @@ def test_ranked_asks_more_when_unknown_ids_push_singles_out(index, monkeypatch):
     order = projects.ranked("주문 고도화")
     assert len(asked) == 2 and asked[1][1]["k"] == 2 * asked[0][1]["k"]
     assert len([pid for pid in order if pid not in members]) >= projects.TOP_K and not any(p.startswith("N") for p in order)
+
+
+def test_ranked_keeps_programs_and_options_add_program_by_name(index, monkeypatch):
+    """사업도 색인에서 같이 온다. 사업 이름으로 위에 온 사업은 소속 프로젝트가 상위에 없어도 J1 보기에 들어간다."""
+    members = [f"P{i:04d}" for i in range(1, 4)]
+    singles = [f"P{i:04d}" for i in range(4, 40)]
+    known = {pid: {"id": pid, "name": pid, "client_id": "C0001", "start_date": "20240101", "end_date": "20241231"}
+             for pid in members + singles}
+    programs = {"B0001": {"id": "B0001", "name": "NOVA", "client_id": "C0001", "project_ids": members}}
+    monkeypatch.setattr(projects, "masters", lambda: (known, programs, {"C0001": "KT"}, {pid: "B0001" for pid in members}))
+    asked = index(["B0001", *singles, *members])
+    order = projects.ranked("NOVA")
+    assert asked[0][1]["k"] == len(programs) + len(members) + projects.TOP_K + projects.SPARE
+    assert order[0] == "B0001"
+    codes = [label.split(" ", 1)[0] for label in projects.j1_options(order, [])]
+    assert "B0001" in codes and [c for c in codes if c.startswith("P")] == singles[:projects.TOP_K]
