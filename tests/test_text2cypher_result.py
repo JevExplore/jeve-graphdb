@@ -98,3 +98,31 @@ def test_aggregate_value(rows):
 def test_bad_aggregate_shape(rows):
     with pytest.raises(BadShape):
         shaped(rows, AVG, total=1)
+
+
+BY_ROLE = {"type": "group_count", "by": "role"}
+
+
+@pytest.mark.parametrize("rows", [
+    [{"group_id": "R0001", "group_name": "PM", "count": 12}, {"group_id": "R0003", "group_name": "PL", "count": 3}],
+    [{"group_id": "R0099", "group_name": None, "count": 1}],  # 그래프에 이름이 없는 코드
+])
+def test_group_count_value(rows):
+    """"또는" 묶음 항목별 세기는 Text2Cypher로 온다 (#142). 블록 변환과 같은 group_id, group_name, count이고 shape는 답 모양 그대로."""
+    out = shaped(rows, BY_ROLE, total=len(rows))
+    assert out["shape"] == BY_ROLE and out["columns"] == ["group_id", "group_name", "count"]
+
+
+@pytest.mark.parametrize("rows", [
+    [{"person_id": "V0001", "person_name": "이름"}],                        # 사람 표로 답함
+    [{"role_id": "R0001", "role_name": "PM", "count": 3}],                   # 칸 이름이 다름
+    [{"group_id": "R0001", "group_name": "PM"}],                             # count 없음
+    [{"group_id": "R0001", "group_name": "PM", "count": 3},
+     {"group_id": None, "group_name": None, "count": 1}],                   # 코드 빈 줄
+    [{"group_id": "R0001", "group_name": "PM", "count": "3"}],
+    [{"group_id": "R0001", "group_name": "PM", "count": -1}],
+    [{"group_id": "R0001", "group_name": "PM", "count": True}],
+])
+def test_bad_group_count_shape(rows):
+    with pytest.raises(BadShape):
+        shaped(rows, BY_ROLE, total=1)
