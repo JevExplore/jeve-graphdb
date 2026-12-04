@@ -133,21 +133,23 @@ def interpret(question, previous, decided, lost, today):
 
 def join_names(question, got, previous):
     """고객사, 역할, 연도로 나뉜 사업·프로젝트 이름을 질문에 적힌 전체 이름으로 되돌린다 (#138).
-    이름 밖이나 앞 검색에도 나온 말은 따로 건 조건이라 그대로 둔다."""
+    이름 밖에도 나온 말과 앞 검색에서 이어 온 조건은 그대로 둔다."""
     said = [text for text, _ in mentioned(question) if find_name("project", text) or find_name("program", text)]
     names = {lookup_key(text): text for text in said}.values()
-    rest = "\n".join([question, *([previous[0], to_json(previous[1])] if previous else [])])
+    rest, earlier = question, to_json(previous[1]) if previous else ""
     for text in sorted(said, key=len, reverse=True):
         rest = rest.replace(text, "\n")
 
     def within(name, text):
-        return spans(name, text) and not spans(rest, text)
+        return spans(name, text) and not spans(rest, text) and to_json(text) not in earlier
 
-    for project in [*(b["project"] for b in got["blocks"] if "project" in b),
-                    *(n for n in got["names"] if n["field"] == "project")]:
+    named = [n for n in got["names"] if n["field"] == "project"]
+    for project in [*(b["project"] for b in got["blocks"] if "project" in b), *named]:
         full = [name for name in names if within(name, project["text"])]
         if len(full) == 1:
             project["text"] = full[0]
+    got["names"] = [n for n in got["names"]
+                    if n["field"] != "client" or not any(within(project["text"], n["text"]) for project in named)]
     for block in got["blocks"]:
         if (name := block.get("project", {}).get("text")) not in names:
             continue
@@ -159,7 +161,7 @@ def join_names(question, got, previous):
         period = block.get("period", {})
         year = period.get("from", "")[:4]
         if (period == {"kind": "range", "from": f"{year}-01-01", "to": f"{year}-12-31"}
-                and within(name, f"{year[2:]}년") and to_json(period) not in rest):
+                and within(name, f"{year[2:]}년") and to_json(period) not in earlier):
             del block["period"]
 
 
