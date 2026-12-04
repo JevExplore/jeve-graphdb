@@ -89,5 +89,18 @@ def test_previous_question_included():
 
 
 def test_system_prompt_rules():
-    for rule in ["$today", "IN", "person_id", "365일"]:
+    for rule in ["$today", "IN", "person_id", "365일", "or_group"]:
         assert rule in SYSTEM_PROMPT
+
+
+def test_or_group_sent_with_block():
+    """"또는" 묶음 순위 질문은 Text2Cypher로 온다 (#142). 번호가 빠지면 LLM이 블록을 AND로 묶는다."""
+    def part(code, kind, group):
+        return {"type": "participation", "negate": False, "or_group": group,
+                kind: {"match": "any", "values": [{"text": "표현", "codes": [code], "status": "confirmed"}]}}
+    ready = {"question": "PM이나 자바를 제일 오래 한 3명", "names": [],
+             "blocks": [part("R0001", "role", 1), part("S0036", "tech", 1)],
+             "answer_shape": {"type": "top_n", "n": 3, "by": "days"}, "fallback": {"reason": "AGG"}}
+    message, _ = build_input(ready)
+    blocks = json.loads(message.split("조건 블록: ", 1)[1].split("\n", 1)[0])
+    assert [b["or_group"] for b in blocks] == [1, 1]
