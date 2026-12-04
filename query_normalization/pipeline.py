@@ -270,6 +270,8 @@ def not_found(result):
 
 
 def valid(result):
+    if any(b.get("or_group") and not b.keys() - {"type", "negate", "or_group"} for b in result["blocks"]):
+        return False  # 조건이 빈 블록을 "또는"으로 묶으면 모든 사람이 나온다
     try:
         check_query(result)
     except ValueError:

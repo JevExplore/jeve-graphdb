@@ -934,6 +934,108 @@
         "answer_shape": {"type": "find"},
         "fallback": null
       }
+    },
+    {
+      "id": "D74",
+      "covers": ["participation", "or_group"],
+      "question": "신한은행이나 공공 프로젝트 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "or_group": 1, "client": {"match": "any", "texts": ["신한은행"]}},
+          {"type": "participation", "negate": false, "or_group": 1, "domain": {"match": "any", "texts": ["공공"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D75",
+      "covers": ["participation", "or_group"],
+      "question": "SKT 해본 사람 중에 PM이나 자바 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}},
+          {"type": "participation", "negate": false, "or_group": 1, "role": {"match": "any", "texts": ["PM"]}},
+          {"type": "participation", "negate": false, "or_group": 1, "tech": {"match": "all", "texts": ["자바"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D76",
+      "covers": ["participation", "or_group", "AND"],
+      "question": "SKT랑 금융 프로젝트 둘 다 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}},
+          {"type": "participation", "negate": false, "domain": {"match": "any", "texts": ["금융"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D77",
+      "covers": ["participation", "or_group", "negate"],
+      "question": "신한은행이나 공공 프로젝트 안 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": true, "client": {"match": "any", "texts": ["신한은행"]}},
+          {"type": "participation", "negate": true, "domain": {"match": "any", "texts": ["공공"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D78",
+      "covers": ["재질의", "or_group"],
+      "previous": "D74",
+      "question": "그중에 PM만",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false, "or_group": 1, "client": {"match": "any", "texts": ["신한은행"]}, "role": {"match": "any", "texts": ["PM"]}},
+          {"type": "participation", "negate": false, "or_group": 1, "domain": {"match": "any", "texts": ["공공"]}, "role": {"match": "any", "texts": ["PM"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D79",
+      "covers": ["worked_with", "or_group"],
+      "question": "강수정이나 이서연이랑 같이 일한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "or_group": 1, "person": "강수정"},
+          {"type": "worked_with", "negate": false, "or_group": 1, "person": "이서연"}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D87",
+      "covers": ["재질의", "or_group"],
+      "previous": "D06",
+      "question": "그중에 PM이나 자바 해본 사람",
+      "expected": {
+        "mode": "continue",
+        "blocks": [
+          {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}, "min_count": 3},
+          {"type": "participation", "negate": false, "or_group": 1, "role": {"match": "any", "texts": ["PM"]}},
+          {"type": "participation", "negate": false, "or_group": 1, "tech": {"match": "all", "texts": ["자바"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
     }
   ]
 }
