@@ -44,15 +44,17 @@ def related(result, ids, today, excluded=()):
 
 
 def context(result, today):
-    """답인 사람 모두에게 맞는 조건만 본다. "또는" 묶음(#142)은 사람마다 맞은 쪽이 달라 뺀다."""
+    """답인 사람 모두에게 맞는 조건만 본다. "또는" 묶음(#142)은 사람마다 맞은 쪽이 달라 뺀다.
+    비교 블록(#129)은 left 쪽만 본다. 답인 사람은 모두 left 이력이 있지만 right 이력은 없을 수 있다."""
     blocks = [b for b in and_blocks(result["blocks"]) if not b.get("negate")]
     together = any(b["type"] == "worked_with" for b in blocks)
-    codes = {field: only({c for kind, v in value_objects(blocks) if kind == field for c in v["codes"]})
+    met = [b["left"] if b["type"] == "compare" else b for b in blocks]
+    codes = {field: only({c for kind, v in value_objects(met) if kind == field for c in v["codes"]})
              for field in ("program", "client")}
     names = {n["id"]: n["name"] for n in nodes(filter(None, codes.values()), today)}
     return {**{field: {"code": code, "name": names[code]} if code in names else None for field, code in codes.items()},
-            "criteria": "collab" if together else "program" if any(b.get("program") for b in blocks) else None,
-            "period": period(blocks, today)}
+            "criteria": "collab" if together else "program" if any(b.get("program") for b in met) else None,
+            "period": period(met, today)}
 
 
 def only(values):
@@ -62,7 +64,7 @@ def only(values):
 
 def period(blocks, today):
     """이력 기간 조건 → {from, to}. 끝이 없으면 기준일까지로 보고, 시작이 없으면 None."""
-    asked = only({tuple(b["period"].items()) for b in blocks if b.get("period") and b["type"] != "hire_period"})
+    asked = only({tuple(b["period"].items()) for b in blocks if b.get("period") and b.get("type") != "hire_period"})
     if not asked:
         return None
     asked, today = dict(asked), str(as_date(today))
