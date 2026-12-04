@@ -631,3 +631,14 @@ def test_two_names_in_one_value_checked_by_code(model):
     outputs += [output(mixed), output(both)]
     assert pipeline.ask("Java와 Python을 같이 쓴 사람")["status"] == "ready"
     assert calls[1][2] == ["Java", "Python"]
+
+
+def test_compare_sides(model, judge):
+    """비교 블록은 두 쪽 안의 이름도 코드로 바꾸고, 사업·프로젝트도 Jev로 정한다 (#129)."""
+    model[1].append(output({"type": "compare", "negate": False, "metric": "days",
+                            "left": {"project": {"text": "KEPLA"}}, "right": {"client": {"match": "any", "texts": ["SOFA"]}}}))
+    judge[1].extend([{"noul": 0.9}, {"noul": 0.9}])
+    _, result, _ = pipeline.interpret("SOFA보다 KEPLA를 더 오래 한 사람", None, [], [], None)
+    block = result["blocks"][0]
+    assert block["left"]["program"]["codes"] == ["B0012"] and block["right"]["program"]["codes"] == ["B0011"]
+    assert not pipeline.not_found(result)

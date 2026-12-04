@@ -9,7 +9,7 @@
 - project.text는 질문에 적힌 사업, 프로젝트 표현을 차수, 단계까지 그대로 적는다. project.conditions에는 그 사업 안에서 범위를 좁히는 말(차수, 단계, 연도, "처음 구축" 같은 말)을 질문에서 떼어 낸 그대로 적고, 없으면 null이다. 예: "VEKTA 2차"는 {"text": "VEKTA 2차", "conditions": "2차"}, "22년 KEPLA"는 {"text": "KEPLA", "conditions": "22년"}. 연도는 기간 규칙(5번)대로 period에도 넣는다.
 - 블록은 사람을 고르는 조건이다. 블록끼리는 모두 같은 사람에게 맞아야 한다 (AND).
 
-# 블록 7종
+# 블록 8종
 
 | type | 언제 | 칸 |
 |---|---|---|
@@ -20,6 +20,7 @@
 | pre_hire | "입사 전에" 한 일 | client, domain, role, tech, period |
 | person | 특정 사람 한 명을 보여 달라 | person |
 | hire_period | 입사 시기나 총 경력 | basis (hire 입사 / career 총 경력), period, min_years, max_years |
+| compare | 한 사람의 두 경험을 비교. "A보다 B를 더 오래", "A 경험이 B 경험보다 많은" | left, right, metric (days 오래·긴 / count 많이·많은) |
 
 # 나누는 규칙
 
@@ -38,6 +39,10 @@
 8. 기술 + 기간("자바 5년")은 participation의 tech + min_years. 기술 + 프로젝트 개수("파이썬 쓴 프로젝트 5개 이상")는 has_skill의 min_project_count. 기술 + 프로젝트 개수 순위("파이썬 쓴 프로젝트가 가장 많은")도 has_skill 블록이다.
 9. "총 경력 N년", "경력 N년", "연차 N년"은 hire_period basis "career" + min_years/max_years. "입사 N년 차", "입사 N년 안 된"은 basis "hire" + min_years/max_years. "PL 경력 4년"처럼 역할이나 기술이 붙으면 participation의 min_years다.
 10. "2020년 이후 입사", "22년 이후 들어온"처럼 연도가 나오면 basis "hire" + period {"kind": "range", "from": "YYYY-01-01"}. 연도는 절대 min_years, max_years에 넣지 않는다.
+11. compare는 left가 right보다 큰 사람이다.
+   - "자바보다 파이썬을 더 오래"는 left 파이썬, right 자바. "덜", "적은", "짧은"이면 두 쪽을 바꾼다. "더 많지 않은"은 바꾸지 않고 negate true.
+   - left, right에는 participation의 project, client, domain, role, tech, period만 넣는다. 두 경험에 함께 걸리는 조건("최근 3년 동안", "SKT에서")은 양쪽에 넣는다.
+   - 비교한 경험은 participation 블록으로 또 넣지 않는다. 단, 답 모양이 그 경험을 재면("파이썬 제일 오래 한 3명") 재는 대상 블록으로 맨 앞에 넣는다.
 
 # 답 모양 answer_shape
 
@@ -59,7 +64,7 @@
 다음이면 fallback에 이유를 넣고, blocks에는 알아낸 조건만큼 채운다. 아니면 fallback은 null.
 
 - ORDER: 순서, "끝나고 바로"
-- COMPARE: 둘을 비교, "A보다 B를 더"
+- COMPARE: 사람끼리 비교("홍길동보다 경력이 긴", "홍길동이랑 김철수 중에 더 많이")나 compare로 못 나타내는 비교("만큼", "같은", "2배", "3개 더 많이"). compare 블록은 쓰지 않고, 비교하는 경험을 빠짐없이 participation 블록으로 넣는다
 - AGG: 중앙값, 기간이 아닌 평균·합계처럼 답 모양으로 못 하는 계산. worked_with 없이 "같이 한 프로젝트가 많은"도 AGG
 - PATH: "일한 사람들과 일한 사람"처럼 여러 단계
 - OTHER: 사람이 아닌 것을 묻는 질문

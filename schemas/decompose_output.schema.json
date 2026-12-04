@@ -19,7 +19,14 @@
     "blocks": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/block"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/block"
+          },
+          {
+            "$ref": "#/$defs/compare"
+          }
+        ]
       }
     },
     "names": {
@@ -269,6 +276,31 @@
         }
       }
     },
+    "side": {
+      "$comment": "비교 블록의 한쪽 (#129). 참여 블록의 조건 칸과 같다.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/project"
+        },
+        "client": {
+          "$ref": "#/$defs/value_list"
+        },
+        "domain": {
+          "$ref": "#/$defs/value_list"
+        },
+        "role": {
+          "$ref": "#/$defs/value_list"
+        },
+        "tech": {
+          "$ref": "#/$defs/value_list"
+        },
+        "period": {
+          "$ref": "#/$defs/period"
+        }
+      }
+    },
     "block": {
       "type": "object",
       "additionalProperties": false,
@@ -353,6 +385,42 @@
         },
         "min_shared_projects": {
           "type": "integer"
+        }
+      }
+    },
+    "compare": {
+      "$comment": "비교 블록 (#129). 다른 블록의 칸이 섞이지 않게 따로 둔다.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "negate",
+        "left",
+        "right",
+        "metric"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "compare"
+          ]
+        },
+        "negate": {
+          "type": "boolean"
+        },
+        "left": {
+          "$ref": "#/$defs/side"
+        },
+        "right": {
+          "$ref": "#/$defs/side"
+        },
+        "metric": {
+          "type": "string",
+          "enum": [
+            "days",
+            "count"
+          ]
         }
       }
     }

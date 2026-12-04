@@ -6,7 +6,7 @@ from cypher_conversion.build import check_query
 from query_normalization import jev, projects
 from query_normalization.decompose import decompose
 from query_normalization.matching import (MASTER_FIELDS, Unsupported, has_person, lookup_key, match, match_names,
-                                          mentioned, spans, value_objects)
+                                          mentioned, parts, spans, value_objects)
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
@@ -126,7 +126,7 @@ def interpret(question, previous, decided, lost, today):
             else:
                 value["status"] = "not_found"
     resolve_projects(question, result, known, used)
-    result["notes"] = [note for block in result["blocks"] if (note := projects.fit_client(block))]
+    result["notes"] = [note for block in parts(result["blocks"]) if (note := projects.fit_client(block))]
     return decomposed, result, [entry for entry in used.values() if entry]
 
 
@@ -141,8 +141,8 @@ def resolve_projects(question, result, known, used):
     그 블록이 정한 값을 그대로 쓴다. 따로 정하면 블록은 사업 전체, names는 프로젝트 하나처럼 범위가 갈릴 수 있다.
     질문에 그 표현이 두 번 이상 나오면 고객사가 다른 프로젝트일 수 있어("한빛 통합시스템", "새빛 통합시스템") 따로 정한다."""
     settled = defaultdict(list)
-    for named, block in [*((False, b) for b in result["blocks"]), *((True, n) for n in result["names"])]:
-        field, value = projects.target(block) if block["type"] == "participation" else (None, None)
+    for named, block in [*((False, b) for b in parts(result["blocks"])), *((True, n) for n in result["names"])]:
+        field, value = projects.target(block) if block.get("type", "participation") == "participation" else (None, None)
         if not field:
             continue
         same = (field, value["text"], value.get("conditions"))
