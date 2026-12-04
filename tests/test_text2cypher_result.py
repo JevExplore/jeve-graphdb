@@ -204,3 +204,10 @@ def test_saved_top_n_opens_without_rank_value():
     rows = [{"person_id": "V0001", "person_name": "이름"}]
     assert shaped(rows, TOP, total=1, saved=True)["shape"] == {"type": "table", "kind": "person"}
 
+
+def test_group_kinds_follow_block_conversion():
+    """항목별 세기 by → 노드 종류는 build.py의 GROUP_KEYS에서 읽는다 (#145)."""
+    from cypher_conversion.build import GROUP_KEYS
+    from text2cypher.result import GROUP_KINDS, KINDS
+    assert GROUP_KINDS == {"role": "role", "tech": "skill", "client": "client", "domain": "domain", "program": "program"}
+    assert set(GROUP_KINDS) == set(GROUP_KEYS) and set(GROUP_KINDS.values()) <= KINDS
