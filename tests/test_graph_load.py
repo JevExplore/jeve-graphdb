@@ -290,9 +290,35 @@ def test_needs_load_when_any_version_differs_or_meta_missing_or_forced():
     assert load.needs_load(MetaSession(FakeTx(), SAME), INFO, force=True) is True
 
 
-def test_main_stops_on_empty_person_before_touching_neo4j(tmp_path, monkeypatch, capsys):
+def run_main(monkeypatch, *args):
+    monkeypatch.setattr("sys.argv", ["load", *args])
+    load.main()
+
+
+def test_main_stops_on_empty_required_tables_before_touching_neo4j(tmp_path, monkeypatch):
     write_csvs(tmp_path)  # 표는 다 있지만 행이 없음 (빈 DB를 가리킨 경우와 같다)
-    monkeypatch.setattr("sys.argv", ["load", str(tmp_path), "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes"])
     with pytest.raises(SystemExit) as stop:
-        load.main()
-    assert "비어 있어" in str(stop.value)
+        run_main(monkeypatch, str(tmp_path), "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+    assert "필수 표가 비어" in str(stop.value) and "person" in str(stop.value) and "participation" in str(stop.value)
+
+
+def test_live_dry_run_also_stops_on_empty_participation(tmp_path, monkeypatch):
+    write_csvs(tmp_path)
+    tables = read_csv_dir(tmp_path)
+    tables["person"] = [{"person_id": "V0001", "person_name": "a", "start_year": "", "ax_start_year": "", "revision": "1"}]
+    monkeypatch.setattr(load, "read_live", lambda: tables)  # 인물만 있고 확정 이력이 없는 RDS
+    with pytest.raises(SystemExit) as stop:
+        run_main(monkeypatch, "--live", "--base-date", "2026-12-01", "--dry-run")
+    assert "participation" in str(stop.value)
+
+
+def test_csv_dry_run_allows_partial_tables(tmp_path, monkeypatch, capsys):
+    write_csvs(tmp_path)
+    run_main(monkeypatch, str(tmp_path), "--base-date", "2026-12-01", "--dry-run")  # 건수 확인은 일부 표만 있어도 된다
+    assert "Meta" in capsys.readouterr().out
+
+
+def test_base_date_accepts_jev_format_and_is_stored_as_iso(tmp_path, monkeypatch, capsys):
+    write_csvs(tmp_path)
+    run_main(monkeypatch, str(tmp_path), "--base-date", "20261201", "--dry-run")  # jev의 JEVE_AS_OF 형식
+    assert "'base_date': '2026-12-01'" in capsys.readouterr().out

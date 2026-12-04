@@ -30,6 +30,7 @@ from graph_load.rds import TABLES, read_csv_dir, read_live
 BATCH = 1000
 DATA_TABLES = ("person", "participation", "participation_segment", "segment_role", "segment_tech", "person_tech")
 MASTER_TABLES = ("project", "client", "domain", "program", "tech", "role")
+REQUIRED = ("person", *MASTER_TABLES, "participation")  # 비어 있으면 잘못 연결된 DB이거나 게시가 덜 끝난 것
 
 SCHEMA = [
     *[f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE" for label in rules.LABELS],
@@ -149,7 +150,7 @@ def main():
     parser.add_argument("--yes", action="store_true", help="대상 그래프를 지우고 적재")
     args = parser.parse_args()
 
-    date.fromisoformat(args.base_date)
+    args.base_date = date.fromisoformat(args.base_date).isoformat()  # jev의 JEVE_AS_OF(20261201)도 받는다. Meta와 비교가 어긋나지 않게 YYYY-MM-DD로 통일
     if bool(args.csv_dir) == args.live:
         sys.exit("CSV 폴더나 --live 중 하나만 준다")
     tables = read_live() if args.live else read_csv_dir(args.csv_dir)
@@ -164,12 +165,14 @@ def main():
     if args.out:
         save(args.out, to_file(graph))
         print(f"저장: {args.out}")
+    # 접속 정보가 빈 DB나 게시가 덜 끝난 DB를 가리키면 모든 조회가 성공해서, 비어 있는 표대로 공용 그래프를 지우게 된다.
+    # 적재할 때와 --live 확인(--dry-run)에서 막는다. CSV 건수 확인(--dry-run)은 일부 표만 있는 시험용도 허용
+    if (args.live or not args.dry_run) and (empty := [t for t in REQUIRED if not tables[t]]):
+        sys.exit(f"필수 표가 비어 있어 중단합니다: {', '.join(empty)} (PGHOST, PGDATABASE나 CSV 폴더, 확정 데이터 게시 상태 확인)")
     if args.dry_run:
         return
     if not args.uri or not args.yes:
         sys.exit("적재하려면 --uri와 --yes를 같이 준다 (대상 그래프의 이 라벨들을 지움)")
-    if not tables["person"]:  # 접속 정보가 빈 DB를 가리키면 모든 조회가 성공해서 빈 그래프로 공용 그래프를 지운다
-        sys.exit("identity.person이 비어 있어 적재를 중단합니다 (PGHOST, PGDATABASE나 CSV 폴더 확인)")
     if broken := rules.missing_ends(graph):  # write()도 막지만, 그 전에 임베딩(OpenAI 비용)부터 쓰지 않게 먼저 멈춘다
         raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
 
@@ -179,7 +182,7 @@ def main():
 
     load_dotenv(ROOT / ".env")
     driver = GraphDatabase.driver(args.uri, auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
-    with driver.session(database=os.environ.get("NEO4J_DATABASE", "neo4j")) as session:
+    with driver.session(database=os.environ.get("NEO4J_DATABASE") or None) as session:  # 비면 에이전트처럼 드라이버 기본값
         # 임베딩(OpenAI)을 부르기 전에 건너뛴다. 변경이 없으면 주기마다 돌려도 OpenAI 호출도 그래프 변경도 없다
         if not needs_load(session, info, args.force):
             print("변경 없음 (Meta 버전이 같음), 적재 건너뜀")
