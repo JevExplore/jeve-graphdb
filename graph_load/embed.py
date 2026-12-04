@@ -10,6 +10,9 @@
 - key(모델 + 글자 해시)가 같으면 OpenAI를 부르지 않고 이전 벡터를 쓴다. 바뀐 프로젝트만 쓰고, 없어진 프로젝트는 지운다
 
     python -m graph_load.embed --uri bolt://127.0.0.1:27687 --yes   # 다시 적재하지 않고 지금 그래프에 채우기
+
+graph_load.embed는 손으로 한 번씩 돌리는 이관·백필용이다. 전체 적재(graph_load.load)는 임베딩을 같이 맞추니까
+적재와 같은 시각에 돌리지 않는다 (먼저 읽은 이름으로 만든 벡터가 뒤에 적재한 이름 위에 써질 수 있음).
 """
 import argparse
 import hashlib
@@ -111,7 +114,7 @@ def fill(session):
         tx.run(f"MATCH (p:Project) WHERE {MINE} AND (p.embedding IS NOT NULL OR p.embedding_key IS NOT NULL) "
                "REMOVE p.embedding, p.embedding_key").consume()
         # 11/26 적재 그래프의 Meta에는 id가 없다. 에이전트(agent/server.py base_date)처럼 라벨로만 찾는다
-        tx.run("MATCH (m:Meta) SET m.embedding_model = $model", model=EMBED_MODEL).consume()
+        tx.run("MATCH (m:Meta) WHERE labels(m) = ['Meta'] SET m.embedding_model = $model", model=EMBED_MODEL).consume()
 
     session.execute_write(write)
     session.run("CALL db.awaitIndexes($seconds)", seconds=WAIT_SECONDS).consume()
