@@ -71,6 +71,10 @@ def shape_of(columns, rows, answer_shape, saved=False):
             raise BadShape(f"value는 수나 null이어야 한다: {value!r}")
         return dict(answer_shape)
     if (answer_shape or {}).get("type") == "group_count":  # "또는" 묶음 항목별 세기 (#142). 블록 변환의 group_tail과 같은 칸
+        by = answer_shape.get("by")
+        kind = GROUP_KINDS.get(by) if isinstance(by, str) else None  # 손상된 기록의 by가 목록이어도 TypeError 대신 BadShape (#145)
+        if kind is None:
+            raise BadShape(f"group_count의 by는 {sorted(GROUP_KINDS)} 중 하나여야 한다: {by!r}")
         if columns == ["group_id", "group_name", "count"]:
             for row in rows:  # group_name은 그래프에 이름이 없으면 null일 수 있다
                 if blank(row["group_id"]) or type(row["count"]) is not int or row["count"] < 0:
@@ -78,9 +82,7 @@ def shape_of(columns, rows, answer_shape, saved=False):
             return dict(answer_shape)
         # #142 전에 Text2Cypher가 쓰던 칸 이름(role_id, role_name, 인원수 칸 이름은 자유)은 전처럼 표로 받는다.
         # 저장된 검색을 다시 열 수 있게. 묶은 항목이 아닌 표(사람 목록 등)나 인원수 칸이 없는 표는 받지 않는다
-        by = answer_shape.get("by")
-        kind = GROUP_KINDS.get(by) if isinstance(by, str) else None  # 손상된 기록의 by가 목록이어도 TypeError 대신 BadShape (#145)
-        if not (kind and columns[:2] == [f"{kind}_id", f"{kind}_name"] and len(columns) > 2):
+        if not (columns[:2] == [f"{kind}_id", f"{kind}_name"] and len(columns) > 2):
             raise BadShape(f"group_count는 group_id, group_name, count 세 칸이어야 한다: {columns}")
     m = ID_COLUMN.fullmatch(columns[0]) if columns else None
     if not m or m[1] not in KINDS or columns[1:2] != [f"{m[1]}_name"]:
