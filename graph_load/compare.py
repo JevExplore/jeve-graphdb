@@ -4,8 +4,7 @@
     python -m graph_load.compare diff <a.json> <b.json>
 
 적재 코드의 --dry-run --out도 같은 모양 파일을 만들어서 DB 없이 비교할 수 있다.
-비교에서 빼는 것: Meta 노드(적재할 때마다 바뀜), 코드 목록 안의 순서(예전 적재본은 원천 순서, 새 적재는 코드 순),
-Project 임베딩(embedding, embedding_key. 원천 데이터가 아니고 --dry-run 파일에는 없음).
+비교에서 빼는 것: Meta 노드(적재할 때마다 바뀜), 코드 목록 안의 순서(예전 적재본은 원천 순서, 새 적재는 코드 순).
 사람 노드는 실명이 있어 다른 칸 이름과 개수만 보여 준다.
 """
 import json
@@ -19,7 +18,6 @@ from graph_load.rules import LABELS
 # 순서 없이 비교하는 칸. seg_role_ids, seg_tech_ids는 구간마다 "R0003,R0013" 글자라 글자 안 순서만 무시한다
 SET_PROPS = {"role_ids", "tech_ids"}
 JOINED_PROPS = {"seg_role_ids", "seg_tech_ids"}
-DERIVED_PROPS = {"embedding", "embedding_key"}  # 원천 비교에서 빼는 칸 (graph_load/embed.py)
 
 
 def plain(value):
@@ -83,7 +81,7 @@ def keyed(graph):
         if n["label"] != "Meta":
             key = (n["label"], n["props"]["id"])
             dups[key] += key in nodes
-            nodes[key] = {k: v for k, v in n["props"].items() if k not in DERIVED_PROPS}
+            nodes[key] = n["props"]
     for e in graph["edges"]:
         key = (e["type"], e["source"], e["target"], e["props"].get("participation_id"))
         props = zipped(e["props"]) if e["type"] == "WORKED_WITH" else e["props"]
