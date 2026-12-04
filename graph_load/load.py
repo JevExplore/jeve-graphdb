@@ -160,21 +160,24 @@ def main():
     print(f"Meta {info}")
     for s in graph["skipped"]:
         print(f"! 빠진 참여: {s}")
-    if broken := rules.missing_ends(graph):
+    broken = rules.missing_ends(graph)
+    if broken:
         print(f"! 양 끝 노드가 없는 선 {len(broken)}개, 예: {broken[:3]}")
+    # 적재할 때와 --live 확인(--dry-run)은 실제 적재가 멈출 입력이면 여기서 같이 실패한다 (첫 확인이 성공했는데 적재가 멈추는 일이 없게).
+    # CSV 건수 확인(--dry-run)은 일부 표만 있거나 선이 깨진 시험용도 허용한다. 파일 저장(--out, 실명 포함)보다 먼저 막는다
+    if args.live or not args.dry_run:
+        # 접속 정보가 빈 DB나 게시가 덜 끝난 DB를 가리키면 모든 조회가 성공해서, 비어 있는 표대로 공용 그래프를 지우게 된다
+        if empty := [t for t in REQUIRED if not tables[t]]:
+            sys.exit(f"필수 표가 비어 있어 중단합니다: {', '.join(empty)} (PGHOST, PGDATABASE나 CSV 폴더, 확정 데이터 게시 상태 확인)")
+        if broken:  # write()도 막지만, 그 전에 임베딩(OpenAI 비용)부터 쓰지 않게 먼저 멈춘다
+            raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
     if args.out:
         save(args.out, to_file(graph))
         print(f"저장: {args.out}")
-    # 접속 정보가 빈 DB나 게시가 덜 끝난 DB를 가리키면 모든 조회가 성공해서, 비어 있는 표대로 공용 그래프를 지우게 된다.
-    # 적재할 때와 --live 확인(--dry-run)에서 막는다. CSV 건수 확인(--dry-run)은 일부 표만 있는 시험용도 허용
-    if (args.live or not args.dry_run) and (empty := [t for t in REQUIRED if not tables[t]]):
-        sys.exit(f"필수 표가 비어 있어 중단합니다: {', '.join(empty)} (PGHOST, PGDATABASE나 CSV 폴더, 확정 데이터 게시 상태 확인)")
     if args.dry_run:
         return
     if not args.uri or not args.yes:
         sys.exit("적재하려면 --uri와 --yes를 같이 준다 (대상 그래프의 이 라벨들을 지움)")
-    if broken := rules.missing_ends(graph):  # write()도 막지만, 그 전에 임베딩(OpenAI 비용)부터 쓰지 않게 먼저 멈춘다
-        raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
 
     from dotenv import load_dotenv
     from neo4j import GraphDatabase

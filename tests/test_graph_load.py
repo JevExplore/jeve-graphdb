@@ -322,3 +322,32 @@ def test_base_date_accepts_jev_format_and_is_stored_as_iso(tmp_path, monkeypatch
     write_csvs(tmp_path)
     run_main(monkeypatch, str(tmp_path), "--base-date", "20261201", "--dry-run")  # jev의 JEVE_AS_OF 형식
     assert "'base_date': '2026-12-01'" in capsys.readouterr().out
+
+
+def full_tables(project_client="C0001"):
+    """필수 표가 다 차 있는 최소 입력. project_client를 없는 고객사로 주면 양 끝 노드가 없는 선이 생긴다."""
+    tables = empty_tables()
+    tables["person"] = [{"person_id": "V0001", "person_name": "가", "start_year": "2015-01-01", "ax_start_year": "", "revision": "1"}]
+    tables["client"] = [{"client_id": "C0001", "name": "c", "display_name": "", "abbr": "", "dart_code": "", "domain_id": "D0001"}]
+    tables["domain"] = [{"domain_id": "D0001", "name": "d"}]
+    tables["program"] = [{"program_id": "G0001", "name": "g", "client_id": "C0001", "type": "x"}]
+    tables["tech"] = [{"tech_id": "T0001", "name": "t", "category": "c"}]
+    tables["role"] = [{"role_id": "R0001", "name": "r", "role_group": "g", "full_name": "", "ko_name": ""}]
+    tables["project"] = [{"project_id": "P0001", "name": "n", "client_id": project_client, "domain_id": "D0001", "program_id": "",
+                          "contract_start": "2024-01-01", "contract_end": "2024-12-31", "revision": "1"}]
+    tables["participation"] = [part()]
+    return tables
+
+
+def test_live_dry_run_passes_with_full_tables(monkeypatch, capsys):
+    monkeypatch.setattr(load, "read_live", lambda: full_tables())
+    run_main(monkeypatch, "--live", "--base-date", "2026-12-01", "--dry-run")
+    assert "Meta" in capsys.readouterr().out
+
+
+def test_live_dry_run_fails_on_broken_edge_like_a_real_load(tmp_path, monkeypatch):
+    monkeypatch.setattr(load, "read_live", lambda: full_tables(project_client="C9999"))
+    out = tmp_path / "built.json"
+    with pytest.raises(load.Broken):
+        run_main(monkeypatch, "--live", "--base-date", "2026-12-01", "--dry-run", "--out", str(out))
+    assert not out.exists()  # 실패하면 실명이 든 파일을 남기지 않는다
