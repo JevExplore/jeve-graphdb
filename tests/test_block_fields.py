@@ -18,6 +18,7 @@ def test_schema():
     block, compare = defs["block"]["properties"], defs["compare"]["properties"]
     assert {*block["type"]["enum"], *compare["type"]["enum"]} == set(FIELDS)
     assert {*block, *compare} == COMMON_FIELDS.union(*DECOMPOSED.values())
+    assert COMMON_FIELDS <= set(block) & set(compare)
 
 
 def test_prompt():

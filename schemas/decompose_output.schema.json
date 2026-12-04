@@ -413,6 +413,10 @@
         "negate": {
           "type": "boolean"
         },
+        "or_group": {
+          "type": "integer",
+          "minimum": 1
+        },
         "left": {
           "$ref": "#/$defs/side"
         },
