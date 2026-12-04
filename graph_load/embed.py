@@ -153,7 +153,7 @@ def main():
 
     load_dotenv(ROOT / ".env")
     driver = GraphDatabase.driver(args.uri, auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
-    with driver.session(database=os.environ.get("NEO4J_DATABASE", "neo4j")) as session:
+    with driver.session(database=os.environ.get("NEO4J_DATABASE") or None) as session:  # 비면 에이전트처럼 드라이버 기본값
         wrote, removed, made = fill(session)
     driver.close()
     print(f"임베딩 씀 {wrote}개, 지움 {removed}개, 새로 임베딩 {made}개. 색인 {INDEX} ONLINE")

@@ -2,6 +2,7 @@
 
     python -m graph_load.load <CSV 폴더> --base-date 2026-12-01 --dry-run [--out built.json]
     python -m graph_load.load <CSV 폴더> --base-date 2026-12-01 --uri bolt://127.0.0.1:27687 --yes
+    python -m graph_load.load --live --base-date 2026-12-01 --uri "$NEO4J_URI" --yes   # RDS 직접 읽기 (클러스터 Job)
 
 - 대상은 --uri로만 받는다. .env의 NEO4J_URI(평소 검색용 공용 그래프)로 실수로 적재하지 않게
 - 계정은 .env의 NEO4J_USER, NEO4J_PASSWORD
@@ -11,6 +12,8 @@
 - 지우기부터 Meta까지 한 트랜잭션이라 중간에 실패해도 원래 그래프가 남는다
 - 프로젝트 임베딩(#135, ProjectEmbedding)은 글자가 바뀐 프로젝트만 OpenAI로 새로 만들어 같은 트랜잭션에서 맞춘다 (.env의 OPENAI_API_KEY)
 - 공용 그래프에 다시 적재할 때는 팀에 먼저 알린다
+- 지금 그래프의 Meta(data_version, master_version, base_date)가 새로 만든 값과 같으면 건너뛴다 (--force로 무시).
+  Meta는 표 내용 해시라 RDS가 안 바뀌었으면 매번 돌려도 그래프를 건드리지 않는다
 """
 import argparse
 import hashlib
@@ -22,11 +25,12 @@ from datetime import date
 
 from graph_load import embed, rules
 from graph_load.compare import save, to_file
-from graph_load.rds import TABLES, read_csv_dir
+from graph_load.rds import TABLES, read_csv_dir, read_live
 
 BATCH = 1000
 DATA_TABLES = ("person", "participation", "participation_segment", "segment_role", "segment_tech", "person_tech")
 MASTER_TABLES = ("project", "client", "domain", "program", "tech", "role")
+REQUIRED = ("person", *MASTER_TABLES, "participation")  # 비어 있으면 잘못 연결된 DB이거나 게시가 덜 끝난 것
 
 SCHEMA = [
     *[f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE" for label in rules.LABELS],
@@ -113,14 +117,32 @@ def replace(tx, graph, info, embeddings=None):
     return counts
 
 
+def loaded_version(session):
+    """지금 그래프의 (data_version, master_version, base_date, embedding_model). Meta가 없으면 None."""
+    row = session.run("MATCH (m:Meta {id: 'graph'}) RETURN m.data_version AS data, m.master_version AS master, "
+                      "toString(m.base_date) AS base, m.embedding_model AS model LIMIT 1").single()
+    return None if row is None else (row["data"], row["master"], row["base"], row["model"])
+
+
+def needs_load(session, info, force=False):
+    """적재해야 하면 True. data_version, master_version은 표 내용 해시이고 base_date는 해시에 안 들어가서 셋 다 비교한다.
+    임베딩 모델도 비교한다. 임베딩 도입 전에 적재한 그래프는 버전이 같아도 벡터가 없어서 한 번은 다시 적재해야 한다.
+    Meta가 없거나 옛 적재(버전 없음)면 다르다고 보고 다시 적재한다. force면 늘 True."""
+    return force or loaded_version(session) != (info["data_version"], info["master_version"], info["base_date"],
+                                                 embed.EMBED_MODEL)
+
+
 def run_batches(tx, cypher, rows):
     for i in range(0, len(rows), BATCH):
         tx.run(cypher, rows=rows[i:i + BATCH]).consume()
 
 
 def main():
-    parser = argparse.ArgumentParser(description="RDS CSV → Neo4j 전체 적재")
-    parser.add_argument("csv_dir", help="graph_load.rds의 표를 받은 CSV 폴더")
+    parser = argparse.ArgumentParser(description="RDS → Neo4j 전체 적재 (CSV 폴더 또는 RDS 직접 읽기)")
+    parser.add_argument("csv_dir", nargs="?", help="graph_load.rds의 표를 받은 CSV 폴더 (--live와 둘 중 하나)")
+    parser.add_argument("--live", action="store_true",
+                        help="CSV 대신 RDS를 직접 읽음 (PGHOST, PGDATABASE, PGUSER, PGPASSWORD 환경변수, 읽기 전용 스냅샷)")
+    parser.add_argument("--force", action="store_true", help="Meta 버전이 같아도 다시 적재")
     parser.add_argument("--base-date", required=True, help="데이터 기준일 YYYY-MM-DD (Meta.base_date, 검색 기준일)")
     parser.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 건수만 확인")
     parser.add_argument("--out", help="만든 그래프를 compare 파일 모양으로 저장")
@@ -128,16 +150,27 @@ def main():
     parser.add_argument("--yes", action="store_true", help="대상 그래프를 지우고 적재")
     args = parser.parse_args()
 
-    date.fromisoformat(args.base_date)
-    tables = read_csv_dir(args.csv_dir)
+    args.base_date = date.fromisoformat(args.base_date).isoformat()  # jev의 JEVE_AS_OF(20261201)도 받는다. Meta와 비교가 어긋나지 않게 YYYY-MM-DD로 통일
+    if bool(args.csv_dir) == args.live:
+        sys.exit("CSV 폴더나 --live 중 하나만 준다")
+    tables = read_live() if args.live else read_csv_dir(args.csv_dir)
     graph = rules.build(tables)
     info = meta(tables, args.base_date)
     print(summary(graph))
     print(f"Meta {info}")
     for s in graph["skipped"]:
         print(f"! 빠진 참여: {s}")
-    if broken := rules.missing_ends(graph):
+    broken = rules.missing_ends(graph)
+    if broken:
         print(f"! 양 끝 노드가 없는 선 {len(broken)}개, 예: {broken[:3]}")
+    # 적재할 때와 --live 확인(--dry-run)은 실제 적재가 멈출 입력이면 여기서 같이 실패한다 (첫 확인이 성공했는데 적재가 멈추는 일이 없게).
+    # CSV 건수 확인(--dry-run)은 일부 표만 있거나 선이 깨진 시험용도 허용한다. 파일 저장(--out, 실명 포함)보다 먼저 막는다
+    if args.live or not args.dry_run:
+        # 접속 정보가 빈 DB나 게시가 덜 끝난 DB를 가리키면 모든 조회가 성공해서, 비어 있는 표대로 공용 그래프를 지우게 된다
+        if empty := [t for t in REQUIRED if not tables[t]]:
+            sys.exit(f"필수 표가 비어 있어 중단합니다: {', '.join(empty)} (PGHOST, PGDATABASE나 CSV 폴더, 확정 데이터 게시 상태 확인)")
+        if broken:  # write()도 막지만, 그 전에 임베딩(OpenAI 비용)부터 쓰지 않게 먼저 멈춘다
+            raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
     if args.out:
         save(args.out, to_file(graph))
         print(f"저장: {args.out}")
@@ -145,8 +178,6 @@ def main():
         return
     if not args.uri or not args.yes:
         sys.exit("적재하려면 --uri와 --yes를 같이 준다 (대상 그래프의 이 라벨들을 지움)")
-    if broken := rules.missing_ends(graph):  # write()도 막지만, 그 전에 임베딩(OpenAI 비용)부터 쓰지 않게 먼저 멈춘다
-        raise Broken(f"양 끝 노드가 없는 선 {len(broken)}개라 적재 안 함, 예: {broken[:3]}")
 
     from dotenv import load_dotenv
     from neo4j import GraphDatabase
@@ -154,7 +185,12 @@ def main():
 
     load_dotenv(ROOT / ".env")
     driver = GraphDatabase.driver(args.uri, auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
-    with driver.session(database=os.environ.get("NEO4J_DATABASE", "neo4j")) as session:
+    with driver.session(database=os.environ.get("NEO4J_DATABASE") or None) as session:  # 비면 에이전트처럼 드라이버 기본값
+        # 임베딩(OpenAI)을 부르기 전에 건너뛴다. 변경이 없으면 주기마다 돌려도 OpenAI 호출도 그래프 변경도 없다
+        if not needs_load(session, info, args.force):
+            print("변경 없음 (Meta 버전이 같음), 적재 건너뜀")
+            driver.close()
+            return
         found, made = embed.prepare(session, embed.table_texts(tables))
         wrote, removed = write(session, graph, {**info, "embedding_model": embed.EMBED_MODEL}, found)
         print(f"임베딩 씀 {wrote}개, 지움 {removed}개, 새로 임베딩 {made}개")
