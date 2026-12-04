@@ -12,6 +12,7 @@ import re
 SHOW_ROWS = 100
 KINDS = {"person", "project", "client", "program", "domain", "skill", "role"}
 ID_COLUMN = re.compile(r"([a-z]+)_id")
+GROUP_KINDS = {"role": "role", "client": "client", "domain": "domain", "tech": "skill", "program": "program"}  # group_count by → 노드 종류
 
 
 class BadShape(ValueError):
@@ -51,12 +52,16 @@ def shape_of(columns, rows, answer_shape):
             raise BadShape(f"value는 수나 null이어야 한다: {value!r}")
         return dict(answer_shape)
     if (answer_shape or {}).get("type") == "group_count":  # "또는" 묶음 항목별 세기 (#142). 블록 변환의 group_tail과 같은 칸
-        if columns != ["group_id", "group_name", "count"]:
+        if columns == ["group_id", "group_name", "count"]:
+            for row in rows:  # group_name은 그래프에 이름이 없으면 null일 수 있다
+                if blank(row["group_id"]) or type(row["count"]) is not int or row["count"] < 0:
+                    raise BadShape(f"group_count 줄의 항목 코드나 인원수가 잘못됐다: {row!r}")
+            return dict(answer_shape)
+        # #142 전에 Text2Cypher가 쓰던 칸 이름(role_id, role_name, count)은 전처럼 표로 받는다. 저장된 검색을 다시 열 수 있게.
+        # 묶은 항목이 아닌 표(사람 목록 등)는 인원수가 없는 답이라 받지 않는다
+        kind = GROUP_KINDS.get(answer_shape.get("by"))
+        if not (kind and columns[:2] == [f"{kind}_id", f"{kind}_name"] and "count" in columns):
             raise BadShape(f"group_count는 group_id, group_name, count 세 칸이어야 한다: {columns}")
-        for row in rows:  # group_name은 그래프에 이름이 없으면 null일 수 있다
-            if blank(row["group_id"]) or type(row["count"]) is not int or row["count"] < 0:
-                raise BadShape(f"group_count 줄의 항목 코드나 인원수가 잘못됐다: {row!r}")
-        return dict(answer_shape)
     m = ID_COLUMN.fullmatch(columns[0]) if columns else None
     if not m or m[1] not in KINDS or columns[1:2] != [f"{m[1]}_name"]:
         raise BadShape(f"앞 두 칸은 종류_id, 종류_name이어야 한다: {columns}")
