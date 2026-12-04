@@ -325,6 +325,15 @@ def test_empty_or_block_invalid(fallback, fields):
     assert not pipeline.valid({"blocks": blocks, "answer_shape": {"type": "find"}, "fallback": fallback})
 
 
+def test_worked_with_project_is_resolved(monkeypatch):
+    blocks = [{"type": kind, field: {"text": "KEPLA 2차", "codes": ["B0012"], "status": "confirmed"}}
+              for kind, field in [("worked_with", "program"), ("program_all_stages", "program")]]
+    asked = []
+    monkeypatch.setattr(pipeline.projects, "resolve", lambda question, block: asked.append(block["type"]))
+    pipeline.resolve_projects("이서연님이랑 KEPLA 2차 같이 한 사람", {"blocks": blocks, "names": []}, {}, {})
+    assert asked == ["worked_with"]
+
+
 def test_shared_without_partner_falls_back(model):
     _, outputs = model
     outputs.append(output(SKT, shape=SHARED))

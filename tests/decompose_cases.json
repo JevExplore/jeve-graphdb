@@ -1169,6 +1169,101 @@
         "answer_shape": {"type": "find"},
         "fallback": null
       }
+    },
+    {
+      "id": "D80",
+      "covers": ["worked_with", "client"],
+      "question": "박서준이랑 SKT에서 같이 일한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "박서준", "client": {"match": "any", "texts": ["SKT"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D81",
+      "covers": ["worked_with", "project", "conditions"],
+      "question": "이서연님이랑 KEPLA 2차 같이 했던 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "이서연", "project": {"text": "KEPLA 2차", "conditions": "2차"}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D82",
+      "covers": ["worked_with", "client", "중에"],
+      "question": "박서준이랑 같이 일한 사람 중에 SKT 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "박서준"},
+          {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["SKT"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D83",
+      "covers": ["worked_with", "role"],
+      "question": "박서준이랑 같이 일한 PM",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "박서준"},
+          {"type": "participation", "negate": false, "role": {"match": "any", "texts": ["PM"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D84",
+      "covers": ["worked_with", "client", "top_n"],
+      "question": "박서준이랑 SKT에서 제일 많이 같이 일한 3명",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "박서준", "client": {"match": "any", "texts": ["SKT"]}}
+        ],
+        "answer_shape": {"type": "top_n", "n": 3, "by": "shared_project_count"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D85",
+      "covers": ["worked_with", "fallback"],
+      "question": "작년에 박서준이랑 같이 일한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "박서준"}
+        ],
+        "names": [{"field": "person", "text": "박서준"}],
+        "answer_shape": {"type": "find"},
+        "fallback": {"reason": "OTHER"}
+      }
+    },
+    {
+      "id": "D86",
+      "covers": ["worked_with", "tech"],
+      "question": "박서준이랑 자바 프로젝트 같이 한 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "worked_with", "negate": false, "person": "박서준"},
+          {"type": "participation", "negate": false, "tech": {"match": "all", "texts": ["자바"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
     }
   ]
 }
