@@ -411,12 +411,12 @@ def test_jev_undecided_ends(model, judge, answer):
 
 def test_jev_failures_end_together(model, judge):
     (_, outputs), (_, answers) = model, judge
-    outputs.append(output({**MONGO, "domain": {"match": "any", "texts": ["금융"]}}))
+    outputs.append(output({**MONGO, "domain": {"match": "any", "texts": ["반도체"]}}))
     answers += [{"choice": jev.UNSURE_LABEL, "probabilities": {jev.UNSURE_LABEL: 0.9}},
                 {"choice": "S0075 MongoDB", "probabilities": {"S0075 MongoDB": 0.7}}]
-    got = pipeline.ask("SKT 금융 프로젝트에서 몽고 쓴 사람")
-    assert got["message"] == "'금융', '몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요."
-    assert [(f["field"], f["text"]) for f in got["not_found"]] == [("domain", "금융"), ("tech", "몽고")]
+    got = pipeline.ask("SKT 반도체 프로젝트에서 몽고 쓴 사람")
+    assert got["message"] == "'반도체', '몽고'에 맞는 항목이 목록에 없어서 검색할 수 없어요. 다른 표현으로 다시 질문해 주세요."
+    assert [(f["field"], f["text"]) for f in got["not_found"]] == [("domain", "반도체"), ("tech", "몽고")]
 
 
 @pytest.mark.parametrize("question, text, found", [

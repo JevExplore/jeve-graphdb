@@ -19,6 +19,12 @@ def test_found_notes_tell_role_group():
     assert found_notes(blocks) == ["'설계 역할'에 맞는 역할을 모두 조건에 넣었어요: BA, AA, TA, DA"]
 
 
+def test_found_notes_tell_domain_group():
+    domain = {"text": "금융", "codes": ["D0007", "D0008"], "status": "confirmed", "method": "group"}
+    blocks = [{"type": "participation", "domain": {"match": "any", "values": [domain]}}]
+    assert found_notes(blocks) == ["'금융'에 맞는 분야를 찾았어요: 제1금융, 제2금융"]
+
+
 def test_found_notes_tell_jev_projects():
     blocks = [{"type": "participation", "project": {"text": "KEPLA", "conditions": "22년", "codes": ["P0768", "P0871"],
                                                     "status": "confirmed", "method": "jev"}},

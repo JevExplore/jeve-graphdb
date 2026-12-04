@@ -20,6 +20,7 @@ LETTER = re.compile(r"[A-Za-z]")
 SUFFIXES = {"person": re.compile(r"(?<=\S)\s*[님씨]$"), **dict.fromkeys(WORKS, re.compile(r"(?<=\S)\s*(사업|프로젝트)$"))}
 INSIDE = re.compile(r"(?<=\S)\s+(사업|프로젝트)(?=\s)")
 GROUP_SUFFIX = re.compile(r"(?<=.)(역할|직군|직|담당|업무|쪽|자)$")
+DOMAIN_SUFFIX = re.compile(r"(?<=..)(업계|업|권)$")
 GIVEN_MIN = 2
 # 찾아볼 목록 순서. 분해의 project 칸은 프로젝트 → 사업, 전 단계 참여 블록은 사업부터 (#70)
 LOOKUP = {"person": ["person"], "client": ["client", "project", "program"],
@@ -184,6 +185,12 @@ def role_group(text):
     return [] if any(resolve("role", name)) else [*indexes("role")["groups"].get(name, [])]
 
 
+def domain_group(text):
+    """이름에 그 말이 들어간 도메인 코드 ("금융" → 제1금융, 제2금융)."""
+    key = DOMAIN_SUFFIX.sub("", lookup_key(text))
+    return [d["id"] for d in read("n_master/domain.json") if len(key) > 1 and spans(d["name"], key)]
+
+
 def resolve(kind, text):
     """(코드, 방법). 못 찾으면 (None, None), 사전이 정할 수 없다고 한 표기는 (None, "no_answer")."""
     found, key = indexes(kind), lookup_key(text)
@@ -208,7 +215,8 @@ def term_value(kind, text):
     code, method = resolve(kind, text)
     if code:
         return {"text": text, "codes": [code], "status": "confirmed", "method": method}
-    if kind == "role" and not method and (codes := role_group(text)):
+    group = {"role": role_group, "domain": domain_group}.get(kind)
+    if group and not method and (codes := group(text)):
         return {"text": text, "codes": codes, "status": "confirmed", "method": "group"}
     return {"text": text, "codes": [], "status": "not_found" if method == "no_answer" else "pending"}
 
@@ -260,7 +268,7 @@ def has_person(text):
 def move_domains(block):
     """고객사 칸에 들어간 도메인 이름("제1금융 프로젝트")은 도메인 칸으로 옮긴다."""
     client = block.get("client")
-    if not client or not (domains := [t for t in client["texts"] if resolve("domain", t)[0]]):
+    if not client or not (domains := [t for t in client["texts"] if term_value("domain", t)["codes"]]):
         return
     client["texts"] = [t for t in client["texts"] if t not in domains]
     block["domain"] = {"match": "any", **block.get("domain", {})}
