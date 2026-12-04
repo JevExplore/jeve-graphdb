@@ -232,22 +232,20 @@ MASTERS = ({"P0001": {"id": "P0001", "name": "A 1차", "client_id": "C0001", "st
            {"C0001": "SK텔레콤", "C0002": "SK하이닉스"}, {"P0001": "B0001"})
 
 
-def stub_jev(monkeypatch, pick_label):
-    """J1 보기를 asked에 모으고, pick_label로 시작하는 보기를 고른다(없으면 해당 없음). J2, J3(noul)을 부르면 실패."""
+def stub_jev(monkeypatch, *labels, prob=0.9):
+    """J1 보기를 asked에 모으고, n번째 J1에서 labels[n](마지막을 반복)로 시작하는 보기를 prob로 고른다.
+    끝 보기(해당 없음, 판단 불가)는 이름 그대로 준다. 고른 코드는 실제 jev.chosen이 기준과 끝 보기로 거른다. J2, J3(noul)을 부르면 실패."""
     asked = []
 
     def ask(state, questions):
-        assert list(questions) == ["target"], "사업 전 단계는 J2, J3을 부르면 안 됨"
+        assert list(questions) == ["target"], "J2, J3을 부르면 안 됨"
         options = list(questions["target"]["criteria"])
+        want = labels[min(len(asked), len(labels) - 1)]
         asked.append((state, options))
-        return {"target": {"choice": next((k for k in options if k.startswith(pick_label)), None)}}
-
-    def chosen(answer, options, threshold):
-        label = answer.get("choice")
-        return label.split(" ", 1)[0] if label in options and label not in projects.J1_END else None
+        label = next((k for k in options if k.startswith(want)), want)
+        return {"target": {"choice": label, "probabilities": {label: prob}}}
 
     monkeypatch.setattr(projects.jev, "ask", ask)
-    monkeypatch.setattr(projects.jev, "chosen", chosen)
     return asked
 
 
@@ -296,7 +294,7 @@ def test_retry_without_client_when_first_try_finds_nothing(monkeypatch):
     monkeypatch.setattr(projects, "masters", lambda: MASTERS)
     calls = []
     monkeypatch.setattr(projects, "ranked", lambda text, client=None: calls.append(client) or (["B0001"] if client else ["P0002", "B0001"]))
-    asked = stub_jev(monkeypatch, "P0002")
+    asked = stub_jev(monkeypatch, projects.jev.NONE_LABEL, "P0002")
     block = single_project_block("C0001")  # 질의 고객사는 SK텔레콤인데 정답 프로젝트는 SK하이닉스 소속
     projects.resolve("SK텔레콤 B 구축 참여자", block)
     assert calls == ["SK텔레콤", None]
@@ -313,7 +311,7 @@ def test_no_retry_when_first_try_succeeds_or_no_client(monkeypatch):
     projects.resolve("SK하이닉스 B 구축", block)  # 첫 시도가 맞음
     assert calls == ["SK하이닉스"] and block["project"]["codes"] == ["P0002"]
     calls.clear()
-    stub_jev(monkeypatch, "없음")
+    stub_jev(monkeypatch, projects.jev.NONE_LABEL)
     no_client = {"type": "participation", "project": {"text": "B 구축", "codes": [], "status": "pending"}}
     projects.resolve("B 구축", no_client)  # 고객사가 없으면 다시 뽑을 이유가 없음
     assert calls == [None]
@@ -322,7 +320,22 @@ def test_no_retry_when_first_try_succeeds_or_no_client(monkeypatch):
 def test_no_second_j1_when_retry_gives_same_candidates(monkeypatch):
     monkeypatch.setattr(projects, "masters", lambda: MASTERS)
     monkeypatch.setattr(projects, "ranked", lambda text, client=None: ["P0002"])
-    asked = stub_jev(monkeypatch, "없음")
+    asked = stub_jev(monkeypatch, projects.jev.NONE_LABEL)
     block = single_project_block("C0002")
     projects.resolve("SK하이닉스 B 구축", block)
     assert len(asked) == 1  # 같은 후보로 같은 질문을 두 번 하지 않음
+
+
+@pytest.mark.parametrize("first, prob", [(projects.jev.UNSURE_LABEL, 0.96), ("B0001", 0.54)])
+def test_no_retry_when_first_try_is_unsure_or_below_threshold(monkeypatch, first, prob):
+    """판단 불가, 기준 미달은 해당 없음이 아니다. 고객사 사업 중에 후보가 있었으니 고객사 없이 다시 뽑아
+    다른 고객사 프로젝트로 확정하지 않는다 (fit_client가 고객사 조건을 빼 버린다)."""
+    monkeypatch.setattr(projects, "masters", lambda: MASTERS)
+    calls = []
+    monkeypatch.setattr(projects, "ranked", lambda text, client=None: calls.append(client) or (["B0001"] if client else ["P0002", "B0001"]))
+    asked = stub_jev(monkeypatch, first, "P0002", prob=prob)
+    block = single_project_block("C0001")
+    projects.resolve("SK텔레콤 B 구축 참여자", block)
+    assert calls == ["SK텔레콤"] and len(asked) == 1
+    assert block["project"]["status"] == "pending"
+

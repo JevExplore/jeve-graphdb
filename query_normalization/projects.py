@@ -148,13 +148,15 @@ def block_clients(block):
 
 
 def pick(state, order, client_ids, whole_only=False):
-    """J1: 후보 순서(order)로 만든 보기 중 하나를 Jev가 고른 코드, 해당 없음이면 None. whole_only면 사업만 보기로 준다."""
+    """J1: 후보 순서(order)로 만든 보기 중 Jev가 고른 코드(못 고르면 None)와 '해당 없음'을 골랐는지.
+    판단 불가, 기준 미달은 해당 없음이 아니다 (고객사 없이 다시 뽑지 않는다). whole_only면 사업만 보기로 준다."""
     options = j1_options(order, client_ids)
     if whole_only:
         programs = masters()[1]
         options = {label: desc for label, desc in options.items() if label in J1_END or label.split(" ", 1)[0] in programs}
     answer = jev.ask(state, {"target": {"type": "choice", "instructions": J1_INSTRUCTIONS, "criteria": options}})
-    return jev.chosen(answer.get("target", {}), options, J1_THRESHOLD)
+    answer = answer.get("target", {})
+    return jev.chosen(answer, options, J1_THRESHOLD), answer.get("choice") == jev.NONE_LABEL
 
 
 def resolve(question, block):
@@ -179,13 +181,14 @@ def resolve(question, block):
         code = value["codes"][0]
     else:
         order = ranked(value["text"], client)  # 색인을 못 읽으면 오류로 올라간다 (못 찾음으로 두지 않는다)
-        code = pick(state, order, client_ids, whole_only)
-        if not code and client:
+        code, none = pick(state, order, client_ids, whole_only)
+        if none and client:
             # 질의에는 해석된 고객사(모회사 등)의 이름을, 적재 텍스트에는 프로젝트의 실제 고객사 이름을 붙여서 둘이 다르면
-            # 정답이 보기 밖으로 밀릴 수 있다. 첫 시도가 해당 없음일 때만 한 번 고객사 없이 다시 뽑는다 (첫 시도가 맞는 질문은 그대로)
+            # 정답이 보기 밖으로 밀릴 수 있다. 첫 시도가 해당 없음일 때만 한 번 고객사 없이 다시 뽑는다 (첫 시도가 맞는 질문은 그대로).
+            # 판단 불가, 기준 미달은 고객사 사업 중에 후보가 있었다는 뜻이라 다시 뽑으면 다른 고객사 프로젝트로 확정될 수 있다
             plain = ranked(value["text"], None)
             if plain != order:
-                code = pick({k: v for k, v in state.items() if k != "client"}, plain, client_ids, whole_only)
+                code, _ = pick({k: v for k, v in state.items() if k != "client"}, plain, client_ids, whole_only)
     if not code:
         return
     if whole_only and code not in programs:
