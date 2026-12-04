@@ -277,6 +277,9 @@
 - `left`가 `right`보다 큰 사람이다 (같으면 빠진다). `right` 경험이 없으면 0으로 계산해서 포함한다
 - `left`, `right`에는 참여 블록의 `project`, `program`, `client`, `domain`, `role`, `tech`, `period` 칸만 온다
 - `days`는 `min_years`, `count`는 `min_count`와 같은 기준으로 센다
+- `left`, `right`는 한 칸 이상 있어야 한다. 비어 있으면 이력 전체를 비교하게 되어 Cypher 변환이 멈춘다
+- `top_n`, `group_count`, `aggregate`가 재는 대상이 되지 않는다. 잴 경험은 참여 블록으로 맨 앞에 둔다 ("파이썬 제일 오래 한 3명")
+- 근거 그래프에는 `left`, `right` 이력을 둘 다 그린다. 화면 위쪽 고객사·사업·기간 표시는 `left`만 본다 (`right` 이력은 없을 수 있음)
 - "강수정보다 Java 경력이 긴"처럼 사람끼리 비교하거나 "만큼", "2배"처럼 크다·작다가 아닌 비교는 `fallback: COMPARE`다
 
 ---
