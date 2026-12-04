@@ -125,8 +125,10 @@ def test_fit_client(text, client, kept, note):
 
 
 def test_vectors_built_once_and_rebuilt_when_cut(monkeypatch, tmp_path):
-    """첫 요청이 같이 와도 임베딩은 한 번만 만들고, 크기가 안 맞는(쓰다 만) 파일은 다시 만든다."""
+    """첫 요청이 같이 와도 임베딩은 한 번만 만들고, 크기가 안 맞는(쓰다 만) 파일은 다시 만든다. 예전 목록의 파일은 지운다."""
     calls = []
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "project_embeddings_old.f32").touch()
     monkeypatch.setattr(projects, "ROOT", tmp_path)
     monkeypatch.setattr(projects, "DIMENSIONS", 2)
     monkeypatch.setattr(projects, "embed", lambda texts: calls.append(len(texts)) or [[1.0, 0.0]] * len(texts))

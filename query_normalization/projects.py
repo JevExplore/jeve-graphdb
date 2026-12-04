@@ -83,7 +83,9 @@ def vectors():
             temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
             temporary.write_bytes(data)
             temporary.replace(path)
-    flat = array.array("f", path.read_bytes())
+            for old in set(path.parent.glob("project_embeddings_*.f32")) - {path}:  # 배포의 캐시 공간은 64MiB
+                old.unlink()
+        flat = array.array("f", path.read_bytes())
     return {pid: flat[i * DIMENSIONS:(i + 1) * DIMENSIONS] for i, pid in enumerate(projects)}
 
 
