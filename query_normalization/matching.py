@@ -106,11 +106,14 @@ def name_index():
         for name in filter(None, names):
             index[kind][key(name)].setdefault(code, method)
 
-    for client in master("client"):
+    clients = master("client")
+    for client in clients:
         for field in ("name", "display_name", "abbr"):
             add("client", client["id"], [client.get(field)], field, client_key)
+    client_ids = {client["id"] for client in clients}
     for entry in read("nor_dict/client.json")["entries"]:
-        add("client", entry["id"], entry["aliases"], "dictionary", client_key)
+        if entry["id"] in client_ids:
+            add("client", entry["id"], entry["aliases"], "dictionary", client_key)
     programs, projects = master("program"), master("project_master")
     aliases = program_aliases(programs, projects)
     for program in programs:
