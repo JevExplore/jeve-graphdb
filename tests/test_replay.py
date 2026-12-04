@@ -214,6 +214,10 @@ def test_replay_rejects_bad_or_group(replay_env, monkeypatch, group):
 @pytest.mark.parametrize("compare", [
     {"type": "compare", "negate": False, "metric": "days", "right": {"tech": {"match": "all", "values": []}}},
     {"type": "compare", "negate": False, "metric": "days", "left": {}, "right": {}},
+    {"type": "compare", "negate": False, "metric": "days",
+     "left": {"tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed"}]},
+              "period": {"kind": "range", "from": "2020-01-01", "value": []}},
+     "right": {"tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed"}]}}},
     {"type": "compare", "negate": False, "metric": "years",
      "left": {"tech": {"match": "all", "values": [{"text": "Python", "codes": ["S0037"], "status": "confirmed"}]}},
      "right": {"tech": {"match": "all", "values": [{"text": "Java", "codes": ["S0036"], "status": "confirmed"}]}}},

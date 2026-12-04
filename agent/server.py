@@ -345,12 +345,13 @@ def _valid_or_group(block):
 
 
 def _valid_compare(block):
-    """비교 블록 (#129). Text2Cypher 기록은 check_block을 거치지 않아 left, right가 깨져 있으면 조회 뒤 context()에서 500이 난다."""
+    """비교 블록 (#129). Text2Cypher 기록은 check_block을 거치지 않아 left, right가 깨져 있으면 조회 뒤 context()에서 500이 난다.
+    check_block은 기간의 모르는 칸을 보지 않아서 화면 기간 표시가 읽는 모양(_valid_period)도 본다."""
     try:
         check_block(block)
     except ValueError:
         return False
-    return True
+    return all(block[side].get("period") is None or _valid_period(block[side]["period"]) for side in ("left", "right"))
 
 
 def _validate_replay_metadata(result, session):
