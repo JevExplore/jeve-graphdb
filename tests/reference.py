@@ -200,9 +200,25 @@ def coworkers_on(day):
     return shared
 
 
+@cache
+def project_rows():
+    """사내 프로젝트 → 그 프로젝트의 고객사, 도메인, 사업이 든 줄 (같이 일한 곳 조건을 row_ok로 보려고)."""
+    _, rows = data()
+    return {r["project"]: r for r in rows if not r["pre_hire"]}
+
+
+def shared_in(block, person, other):
+    """두 사람이 같이 한 프로젝트. 같이 일한 곳(#144)이 있으면 그 곳의 프로젝트만."""
+    found = coworkers().get((person, other), set())
+    places = {k: block[k] for k in ("project", "program", "client", "domain") if block.get(k)}
+    if not places:
+        return found
+    info = project_rows()
+    return {pj for pj in found if row_ok(places, info[pj])}
+
+
 def worked_with(block, person):
-    shared = coworkers()
-    return any(len(shared.get((person, o), ())) >= (block.get("min_shared_projects") or 1)
+    return any(len(shared_in(block, person, o)) >= (block.get("min_shared_projects") or 1)
                for o in block["person"]["codes"])
 
 
@@ -300,7 +316,7 @@ def measure(query, person, by):
     """(값, 가장 최근 종료일)."""
     if by == "shared_project_count":
         b = next(b for b in query["blocks"] if b["type"] == "worked_with" and not b.get("negate"))
-        return max([len(coworkers().get((person, o), ())) for o in b["person"]["codes"]] + [0]), None
+        return max([len(shared_in(b, person, o)) for o in b["person"]["codes"]] + [0]), None
     mine = measured(query, person)
     known = spans(mine)
     latest = max((e for _, e in known), default=None)

@@ -78,6 +78,16 @@ CASES = {
 
     "함께 일함": query(block("worked_with", person=v("V0001"))),
     "함께 일함 3번 이상": query(block("worked_with", person=v("V0001"), min_shared_projects=3)),
+    # 같이 일한 곳 (#144). 같이 한 프로젝트 중 그 곳의 프로젝트만 본다
+    "함께 일함 + 고객사 (하이닉스에서 같이)": query(block("worked_with", person=v("V0001"), client=any_of(v("C0007")))),
+    "함께 일함 + 도메인": query(block("worked_with", person=v("V0001"), domain=any_of(v(PUBLIC)))),
+    "함께 일함 + 사업": query(block("worked_with", person=v("V0001"), program=v("B0017"))),
+    "함께 일함 + 고객사 2번 이상": query(block("worked_with", person=v("V0001"), client=any_of(v(SK_INNO)), min_shared_projects=2)),
+    "함께 일함 + 고객사 + 세기": query(block("worked_with", person=v("V0001"), client=any_of(v("C0007"))), shape="count"),
+    "고객사에서 같이 제일 많이 한 3명": query(block("worked_with", person=v("V0001"), client=any_of(v(SK_INNO))),
+                                   shape="top_n", n=3, by="shared_project_count"),
+    "같이 일한 곳 NOT": query(part(client=any_of(v(SK_INNO))),
+                         {**block("worked_with", person=v("V0001"), client=any_of(v(SK_INNO))), "negate": True}),
 
     "사업 전 단계 (프로젝트 3개)": query(block("program_all_stages", program=v("B0012"))),
     "사업 전 단계 (프로젝트 7개)": query(block("program_all_stages", program=v("B0003"))),
@@ -355,6 +365,9 @@ BAD_QUERIES = {
     "기간 범위 거꾸로": query(part(client=SKT_ANY, period={"kind": "range", "from": "2023-01-01", "to": "2020-12-31"})),
     "입사 전 기간 범위 거꾸로": query(block("pre_hire", client=SKT_ANY,
                                            period={"kind": "range", "from": "2023-01-01", "to": "2020-12-31"})),
+    "함께 일함 고객사 확정 안 됨": query(block("worked_with", person=v("V0001"),
+                                             client=any_of({**v("C0007"), "status": "candidates"}))),
+    "함께 일함 역할 칸": query(block("worked_with", person=v("V0001"), role=any_of(v(PM)))),
     "or_group 0": query(grouped(0, part(client=SKT_ANY)), grouped(0, part(role=any_of(v(PM))))),
     "or_group 문자열": query(grouped("1", part(client=SKT_ANY)), grouped("1", part(role=any_of(v(PM))))),
     "or_group True": query(grouped(True, part(client=SKT_ANY))),
@@ -396,6 +409,20 @@ def test_compare_is_not_measured():
     q = CASES["비교 + 재는 블록 순위 (D71)"]
     assert build.anchor(q) is q["blocks"][0]
     assert build.anchor(query(*q["blocks"][1:])) is None
+
+
+def test_worked_with_place_counts_shared_projects_there():
+    """"OO님이랑 하이닉스에서 같이 일한"(#144): 같이 한 프로젝트(w.project_ids) 중 하이닉스 프로젝트가 하나 이상.
+    곳이 없으면 지금처럼 선의 shared_project_count를 그대로 본다."""
+    cypher, params = build_cypher(CASES["함께 일함 + 고객사 (하이닉스에서 같이)"])
+    assert "COUNT { MATCH (pj:Project) WHERE pj.id IN w.project_ids AND EXISTS { (pj)-[:FOR_CLIENT]->" in cypher
+    assert ["C0007"] in params.values()
+    cypher, _ = build_cypher(CASES["함께 일함 + 고객사 2번 이상"])
+    assert "w.shared_project_count" not in cypher
+    cypher, _ = build_cypher(CASES["함께 일함 3번 이상"])
+    assert "w.shared_project_count >= " in cypher and "pj.id IN w.project_ids" not in cypher
+    cypher, _ = build_cypher(CASES["고객사에서 같이 제일 많이 한 3명"])
+    assert cypher.count("pj.id IN w.project_ids") == 2  # 거르기와 순위 모두 그 고객사 프로젝트만
 
 
 @pytest.mark.parametrize("name", BAD_QUERIES)

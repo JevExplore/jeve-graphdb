@@ -224,12 +224,36 @@ def has_skill(block, params):
     return " AND ".join(value_list(block["tech"], skill, params))
 
 
+WORK_PLACES = ("project", "program", "client", "domain")  # 같이 일한 곳 (#144)
+
+
+def shared_scope(block, params):
+    """같이 한 프로젝트(w.project_ids) 중 같이 일한 곳 조건에 맞는 프로젝트의 조건. 곳 조건이 없으면 빈 목록.
+    참여 블록과 같은 조건 함수를 쓴다 (프로젝트 한 줄이 모든 칸에 맞아야 한다)."""
+    return in_house_conditions({k: block[k] for k in WORK_PLACES if block.get(k)}, params)
+
+
+def shared_count(scope):
+    """같이 한 프로젝트 수. 곳 조건이 있으면 그 곳의 프로젝트만 센다."""
+    if not scope:
+        return "w.shared_project_count"
+    return f"COUNT {{ MATCH (pj:Project) WHERE pj.id IN w.project_ids AND {' AND '.join(scope)} }}"
+
+
+def partner_conditions(block, params):
+    """WORKED_WITH 선 w와 상대 o에 대한 조건. "OO님이랑 하이닉스에서 같이 일한"은 같이 한 하이닉스 프로젝트가 하나 이상."""
+    conditions = [f"o.id IN {params.add(codes(block['person']))}"]
+    scope = shared_scope(block, params)
+    if block.get("min_shared_projects") is not None:
+        conditions.append(f"{shared_count(scope)} >= {params.add(block['min_shared_projects'])}")
+    elif scope:
+        conditions.append(f"{shared_count(scope)} >= 1")
+    return conditions
+
+
 def worked_with(block, params):
     """함께 일함 선 WORKED_WITH. 한 방향으로만 적재돼 있어 방향 없이 찾는다."""
-    conditions = [f"o.id IN {params.add(codes(block['person']))}"]
-    if block.get("min_shared_projects") is not None:
-        conditions.append(f"w.shared_project_count >= {params.add(block['min_shared_projects'])}")
-    return f"EXISTS {{ MATCH (p)-[w:WORKED_WITH]-(o:Person){where(conditions)} }}"
+    return f"EXISTS {{ MATCH (p)-[w:WORKED_WITH]-(o:Person){where(partner_conditions(block, params))} }}"
 
 
 def program_all_stages(block, params):
@@ -313,7 +337,7 @@ FIELDS = {
     "participation": {"project", "program", "client", "domain", "role", "tech", "period",
                       "min_count", "min_years", "max_years"},
     "has_skill": {"tech", "min_proficiency", "max_proficiency", "min_project_count", "max_project_count"},
-    "worked_with": {"person", "min_shared_projects"},
+    "worked_with": {"person", "min_shared_projects", *WORK_PLACES},
     "program_all_stages": {"program"},
     "pre_hire": {"client", "domain", "role", "tech", "period"},
     "person": {"person"},
@@ -581,8 +605,9 @@ def measure(query, by, params):
         b = next((b for b in query["blocks"] if b["type"] == "worked_with" and not b.get("negate")), None)
         if b is None:
             raise ValueError("shared_project_count는 함께 일함 블록이 있어야 잴 수 있다")
+        # 같이 일한 곳이 있으면 그 곳에서 같이 한 프로젝트만 센다 (#144)
         shared = (f"COLLECT {{ MATCH (p)-[w:WORKED_WITH]-(o:Person) WHERE o.id IN {params.add(codes(b['person']))} "
-                  f"RETURN w.shared_project_count }}")
+                  f"RETURN {shared_count(shared_scope(b, params))} }}")
         return [f"WITH p, reduce(m = 0, x IN {shared} | CASE WHEN x > m THEN x ELSE m END) AS value, null AS latest"]
     in_house, pre = measured_rows(query, params)
     lines = [f"WITH p, {intervals_expr(in_house, pre)} AS iv"]
