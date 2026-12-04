@@ -64,6 +64,7 @@ class Ready(BaseModel):
     context: Context
     people: list[Person]
     evidence: Evidence
+    follow_ups: list[str] = Field(description="이어서 물어볼 질문 0~3개")
     cypher: str
     cypher_params: dict
 
