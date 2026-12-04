@@ -33,6 +33,12 @@ def no_answer(rows):
     return bool(columns) and columns[0].endswith("_id") and all(blank(r[columns[0]]) for r in rows)
 
 
+def legacy_group_table(columns):
+    """#142 전 Text2Cypher의 항목별 계산 표: 앞 두 칸이 사람이 아닌 종류_id, 종류_name이고 계산값 칸이 뒤에 있다."""
+    m = ID_COLUMN.fullmatch(columns[0]) if columns else None
+    return bool(m) and m[1] in KINDS - {"person"} and columns[1:2] == [f"{m[1]}_name"] and len(columns) > 2
+
+
 def shape_of(columns, rows, answer_shape):
     """칸 목록이 약속한 모양인지 보고 shape를 돌려준다. 안 맞으면 BadShape."""
     if (answer_shape or {}).get("type") == "count":
@@ -42,7 +48,9 @@ def shape_of(columns, rows, answer_shape):
         if type(count) is not int or count < 0:  # bool도 int라 type으로 본다. 0은 정상 답
             raise BadShape(f"count는 0 이상의 정수여야 한다: {count!r}")
         return {"type": "value"}
-    if (answer_shape or {}).get("type") == "aggregate":  # "또는" 묶음 평균, 합계가 넘어온다 (#142). 블록 변환과 같은 모양
+    if (answer_shape or {}).get("type") == "aggregate" and not legacy_group_table(columns):
+        # "또는" 묶음 평균, 합계가 넘어온다 (#142). 블록 변환과 같은 모양.
+        # #142 전에 저장된 항목별 계산 표(role_id, role_name, avg_days)는 아래 표 검사로 받아 다시 열 수 있게 한다 (#145)
         if columns != ["value", "people"] or len(rows) != 1:
             raise BadShape(f"aggregate는 value, people 두 칸, 한 줄이어야 한다: {columns}, {len(rows)}줄")
         value, people = rows[0]["value"], rows[0]["people"]
