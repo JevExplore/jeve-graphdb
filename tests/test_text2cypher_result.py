@@ -132,6 +132,7 @@ def test_bad_group_count_shape(rows):
     ("role", [{"role_id": "R0001", "role_name": "PM", "count": 12}], "role"),
     ("tech", [{"skill_id": "S0036", "skill_name": "Java", "count": 5}], "skill"),
     ("client", [{"client_id": "C0001", "client_name": "SK텔레콤", "count": 7, "share": 0.4}], "client"),
+    ("role", [{"role_id": "R0001", "role_name": "PM", "person_count": 12}], "role"),  # 전 프롬프트는 칸 이름이 자유였다
 ])
 def test_group_count_legacy_columns(by, rows, kind):
     """#142 전에 저장된 Text2Cypher 항목별 세기(by에 맞는 칸 이름)는 전처럼 표로 받아 다시 열 수 있다."""

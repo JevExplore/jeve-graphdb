@@ -57,10 +57,10 @@ def shape_of(columns, rows, answer_shape):
                 if blank(row["group_id"]) or type(row["count"]) is not int or row["count"] < 0:
                     raise BadShape(f"group_count 줄의 항목 코드나 인원수가 잘못됐다: {row!r}")
             return dict(answer_shape)
-        # #142 전에 Text2Cypher가 쓰던 칸 이름(role_id, role_name, count)은 전처럼 표로 받는다. 저장된 검색을 다시 열 수 있게.
-        # 묶은 항목이 아닌 표(사람 목록 등)는 인원수가 없는 답이라 받지 않는다
+        # #142 전에 Text2Cypher가 쓰던 칸 이름(role_id, role_name, 인원수 칸 이름은 자유)은 전처럼 표로 받는다.
+        # 저장된 검색을 다시 열 수 있게. 묶은 항목이 아닌 표(사람 목록 등)나 인원수 칸이 없는 표는 받지 않는다
         kind = GROUP_KINDS.get(answer_shape.get("by"))
-        if not (kind and columns[:2] == [f"{kind}_id", f"{kind}_name"] and "count" in columns):
+        if not (kind and columns[:2] == [f"{kind}_id", f"{kind}_name"] and len(columns) > 2):
             raise BadShape(f"group_count는 group_id, group_name, count 세 칸이어야 한다: {columns}")
     m = ID_COLUMN.fullmatch(columns[0]) if columns else None
     if not m or m[1] not in KINDS or columns[1:2] != [f"{m[1]}_name"]:
