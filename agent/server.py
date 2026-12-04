@@ -431,7 +431,7 @@ def replayed(body):
             if not counting and (not rows or (not cut and no_answer(rows))):
                 searched = {"shape": shape_of(columns, [], answer_shape), "columns": columns, "rows": [], "total": 0}
             else:
-                out = shaped(rows, answer_shape, total=None)
+                out = shaped(rows, answer_shape, total=None, saved=True)
                 out["total"] = count_total(body.cypher, params, deadline - monotonic()) if cut else len(rows)
                 searched = {k: out[k] for k in ("shape", "columns", "rows", "total")}
             ids = []
