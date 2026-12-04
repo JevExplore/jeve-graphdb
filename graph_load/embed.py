@@ -13,7 +13,7 @@
     python -m graph_load.embed --uri bolt://127.0.0.1:27687 --yes   # 다시 적재하지 않고 지금 그래프에 채우기
 
 OpenAI는 쓰기 전에 부르고, 무엇을 쓰고 지울지는 쓰기 트랜잭션 안에서 그때 색인에 있는 key와 비교해 정한다.
-전체 적재 두 건이 겹쳐도 나중에 커밋하는 쪽이 자기 그래프에 맞게 고친다. 채우기(fill)는 쓰기 직전에 이름을 다시 읽어서
+전체 적재 두 건이 겹쳐도 나중에 커밋하는 쪽이 자기 그래프에 맞게 고친다. 채우기(fill)는 Meta 쓰기 잠금을 잡은 뒤 이름을 다시 읽어서
 그 사이 적재가 이름을 바꿨으면 쓰지 않고 멈춘다.
 """
 import argparse
@@ -123,13 +123,15 @@ def fill(session):
         session.run(stmt).consume()
 
     def write(tx):
+        # Meta를 먼저 고쳐 쓰기 잠금을 잡는다. 전체 적재는 트랜잭션 초반에 Meta를 지우므로 둘이 차례로만 돈다.
+        # 적재가 먼저 잡았으면 커밋까지 기다렸다가 지워진 Meta라 실패하거나, 새 이름을 읽어 아래에서 멈춘다.
+        # 11/26 적재 그래프의 Meta에는 id가 없다. 에이전트(agent/server.py base_date)처럼 라벨로만 찾는다
+        tx.run("MATCH (m:Meta) WHERE labels(m) = ['Meta'] SET m.embedding_model = $model", model=EMBED_MODEL).consume()
         if graph_texts(tx) != texts:
             raise RuntimeError("임베딩을 만드는 동안 그래프가 다시 적재됨. 다시 실행")
         counts = apply(tx, found)
         tx.run(f"MATCH (p:Project) WHERE {MINE} AND (p.embedding IS NOT NULL OR p.embedding_key IS NOT NULL) "
                "REMOVE p.embedding, p.embedding_key").consume()
-        # 11/26 적재 그래프의 Meta에는 id가 없다. 에이전트(agent/server.py base_date)처럼 라벨로만 찾는다
-        tx.run("MATCH (m:Meta) WHERE labels(m) = ['Meta'] SET m.embedding_model = $model", model=EMBED_MODEL).consume()
         return counts
 
     wrote, removed = session.execute_write(write)
