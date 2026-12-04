@@ -305,6 +305,18 @@ def test_continue_after_earlier_blocks_cannot_split(model):
     assert pipeline.ask("그중에 PL만", previous_id=first["session"])["status"] == "ready"
 
 
+def test_continue_keeps_earlier_names_when_blocks_split(model):
+    """앞 조건(SOFA, KEPLA)을 빼는 이어 묻기는 앞 질문 문장에 그 이름이 없어도 빠진 이름으로 보지 않는다.
+    분해를 한 번만 부르고(다시 분해하지 않고) ready로 끝나야 한다."""
+    calls, outputs = model
+    outputs.append(output(SKT))
+    first = pipeline.ask("그중 PM만")
+    pipeline.SESSIONS[first["session"]]["decomposed"] = output(*copy.deepcopy(SPLIT_OR))
+    outputs.append(output({"type": "has_skill", "tech": {"match": "all", "texts": ["자바"]}}, mode="continue"))
+    got = pipeline.ask("SOFA랑 KEPLA 조건은 빼고 자바만", previous_id=first["session"])
+    assert got["status"] == "ready" and len(calls) == 2
+
+
 def test_shared_without_partner_falls_back(model):
     _, outputs = model
     outputs.append(output(SKT, shape=SHARED))
