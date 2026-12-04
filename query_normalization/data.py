@@ -11,7 +11,7 @@ QUERIES = {
     "person": "MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name ORDER BY person_id",
     "client": """MATCH (c:Client) OPTIONAL MATCH (c)-[:IN_DOMAIN]->(d:Domain)
 RETURN c.id AS id, c.name AS name, coalesce(c.official_name, c.name) AS display_name, c.abbr AS abbr, d.id AS domain_id ORDER BY id""",
-    "program": """MATCH (c:Client)<-[:FOR_CLIENT]-(g:Program)<-[:IN_PROGRAM]-(p:Project) WITH c, g, p ORDER BY p.id
+    "program": """MATCH (c:Client)<-[:FOR_CLIENT]-(g:Program)<-[:IN_PROGRAM]-(p:Project)-[:FOR_CLIENT]->(:Client) WITH c, g, p ORDER BY p.id
 RETURN g.id AS id, g.name AS name, c.id AS client_id, collect(p.id) AS project_ids ORDER BY id""",
     "project_master": """MATCH (p:Project)-[:FOR_CLIENT]->(c:Client)
 RETURN p.id AS id, p.name AS name, c.id AS client_id, coalesce(replace(toString(p.start), '-', ''), '') AS start_date,
@@ -50,16 +50,14 @@ def from_graph(kind):
     return rows
 
 
-def raw_files():
-    """직원 이력 파일. 배포에는 없어서, 없으면 목록을 Neo4j에서 읽는다."""
-    return sorted((data_dir() / "n_raw").glob("*.json"))
-
-
 @cached
 def people():
-    return [json.loads(path.read_text(encoding="utf-8")) for path in raw_files()] or from_graph("person")
+    """직원 명단. n_raw가 없으면(배포) Neo4j에서 읽는다."""
+    files = sorted((data_dir() / "n_raw").glob("*.json"))
+    return [json.loads(path.read_text(encoding="utf-8")) for path in files] or from_graph("person")
 
 
 @cached
 def master(kind):
-    return read(f"n_master/{kind}.json") if raw_files() else from_graph(kind)
+    """고객사, 기술 등의 목록. n_master가 없으면(배포) Neo4j에서 읽는다."""
+    return read(f"n_master/{kind}.json") if (data_dir() / "n_master").exists() else from_graph(kind)
