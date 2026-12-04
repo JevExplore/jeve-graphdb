@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from cypher_conversion import run
@@ -49,3 +51,35 @@ def test_people_from_neo4j_without_n_raw(monkeypatch, tmp_path):
         assert data.people() == data.people() == rows
     finally:
         data.people.cache_clear()
+
+
+def test_master_from_neo4j_after_reload(monkeypatch, tmp_path):
+    """배포에서는 목록을 Neo4j에서 읽고, 그래프가 다시 적재됐을 때만 다시 읽는다. 다른 요청이 본 적재 시각은 섞이지 않는다."""
+    clients = [{"id": "C9001"}]
+    monkeypatch.setattr(data, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(run, "run_cypher", lambda *_: list(clients))
+    token = data.version.set("적재 1")
+    try:
+        assert len(data.master("client")) == 1
+        clients.append({"id": "C9002"})
+        assert len(data.master("client")) == 1
+        data.version.set("적재 2")
+        with ThreadPoolExecutor() as pool:
+            pool.submit(data.version.set, "적재 1").result()
+        assert len(data.master("client")) == 2
+    finally:
+        data.version.reset(token)
+        data.master.cache_clear()
+
+
+def test_dictionary_alias_of_missing_client(monkeypatch):
+    """목록에서 없어진 고객사는 표기 사전에 별칭이 남아 있어도 찾지 않는다."""
+    entries = [{"id": "C9001", "aliases": ["가나"]}, {"id": "C9002", "aliases": ["다라"]}]
+    monkeypatch.setattr(matching, "master", lambda kind: [{"id": "C9001"}] if kind == "client" else [])
+    monkeypatch.setattr(matching, "read", lambda _: {"entries": entries})
+    monkeypatch.setattr(matching, "program_aliases", lambda *_: {})
+    matching.name_index.cache_clear()
+    try:
+        assert matching.name_index()["client"] == {"가나": {"C9001": "dictionary"}}
+    finally:
+        matching.name_index.cache_clear()

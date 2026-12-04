@@ -31,7 +31,8 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 | Domain | `name` |
 | Skill | `name`, `category` |
 | Role | `name`, `group`, `full_name`, `ko_name`. 선 없음 (참여 선 `role_ids`의 이름 조회용) |
-| Meta | `data_version`, `master_version`(표 내용 해시), `base_date`(데이터 기준일, 검색 기준일), `source`, `loaded_at` |
+| Meta | `data_version`, `master_version`(표 내용 해시), `base_date`(데이터 기준일, 검색 기준일), `source`, `loaded_at`, `embedding_model` |
+| ProjectEmbedding | `id`(프로젝트 또는 사업 ID), `key`(모델 + 글자 해시), `embedding`(3072칸). 선 없음. 아래 임베딩 절 |
 
 ## 선
 
@@ -78,7 +79,16 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
    - 양 끝 노드가 없는 선이 있으면 적재하지 않음
    - 지우기부터 Meta까지 한 트랜잭션이라 실패하면 원래 그래프가 남음
 3. 노드: Domain → Client → Role → Skill → Program → Project → Person
-4. 선, Meta
+4. 선, 임베딩, Meta
+
+적재할 때 `.env`(Job은 Secret)에 `OPENAI_API_KEY`가 있어야 한다. 그래프를 지우기 전에 임베딩부터 만들어서, OpenAI가 실패하면 아무것도 안 바뀐다.
+
+### 임베딩 (#135)
+
+- 프로젝트, 사업마다 `"고객사 정식 이름(Client.name) 이름"` 글자를 `text-embedding-3-large`로 임베딩해 `ProjectEmbedding`에 두고 `project_vector` 벡터 색인(3072, cosine)을 건다. 검색 에이전트는 질문만 임베딩하고 후보는 이 색인에서 읽는다
+- `ProjectEmbedding`은 위 8개 라벨에 없어서 전체 교체 때 지워지지 않는다. `key`가 같은 프로젝트는 OpenAI를 다시 부르지 않는다
+- 무엇을 쓰고 지울지는 그래프를 지운 뒤 같은 트랜잭션에서 그때 색인과 비교해 정한다. 적재 두 건이 겹쳐도 나중에 커밋한 그래프와 맞는다
+- 다시 적재하지 않고 지금 그래프에 맞추기: `python -m graph_load.embed --uri <대상> --yes`
 
 공용 그래프에 다시 적재할 때는 팀에 먼저 알린다. 적재 뒤에는 `graph_load.compare`로 기준 그래프와 비교한다.
 

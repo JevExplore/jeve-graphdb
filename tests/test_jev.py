@@ -24,3 +24,8 @@ def test_request():
 def test_decided(answer, code):
     assert jev.decided("tech", answer) == code
 
+
+@pytest.mark.parametrize("prob, code", [(0.7, "D0007"), (0.69, None)])
+def test_domain_threshold(prob, code):
+    assert jev.decided("domain", {"choice": "D0007 제1금융", "probabilities": {"D0007 제1금융": prob}}) == code
+
