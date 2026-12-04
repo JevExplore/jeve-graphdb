@@ -1,0 +1,58 @@
+# RDS → Neo4j 재적재 Job (graphdb #132). deploy.yml이 적용하지 않는 수동 실행용 매니페스트
+#
+# 공용 그래프를 교체하므로 실행 전에 팀에 알린다. RDS가 안 바뀌었으면 Meta 버전이 같아 "변경 없음"으로 끝난다.
+#
+#   IMAGE=$(kubectl -n p2-3 get deployment jeve-search-agent -o jsonpath='{.spec.template.spec.containers[0].image}')
+#   sed "s|__IMAGE__|${IMAGE}|g" k8s/graph-reload-job.yaml | kubectl -n p2-3 create -f -
+#   kubectl -n p2-3 logs job/<이름> -f        # 이름은 generateName으로 붙음
+#
+# 필요한 Secret: graph-load-rds (키 PGHOST, PGDATABASE, PGUSER, PGPASSWORD). RDS 읽기 전용 계정으로 만들고 값은 Secret에만 둔다.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: jeve-graph-reload-
+  namespace: p2-3
+  labels:
+    app: jeve-graph-reload
+spec:
+  backoffLimit: 0                 # 실패해도 그래프는 한 트랜잭션이라 원래대로 남음. 원인을 보고 다시 만든다
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: jeve-graph-reload
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: graph-reload
+          image: __IMAGE__
+          command: ["sh", "-ec"]
+          args:
+            - |
+              : "${BASE_DATE:?BASE_DATE가 비어 있음}"
+              : "${PGHOST:?graph-load-rds Secret이 없음}"
+              python -m graph_load.load --live --base-date "$BASE_DATE" --uri "$NEO4J_URI" --yes
+          env:
+            # 검색 기준일. jev의 JEVE_AS_OF(k8s/deployment.yaml)와 같은 날짜로 맞춘다 (yyyy-mm-dd)
+            - name: BASE_DATE
+              value: "2026-12-01"
+            - name: NEO4J_URI
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_URI }
+            - name: NEO4J_USER
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_USERNAME }
+            - name: NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: NEO4J_PASSWORD }
+          envFrom:
+            - secretRef: { name: graph-load-rds }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits:   { cpu: 500m, memory: 512Mi }

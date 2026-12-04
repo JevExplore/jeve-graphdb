@@ -82,6 +82,17 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 
 공용 그래프에 다시 적재할 때는 팀에 먼저 알린다. 적재 뒤에는 `graph_load.compare`로 기준 그래프와 비교한다.
 
+### RDS 직접 읽기와 변경 감지 (#132)
+
+`python -m graph_load.load --live --base-date YYYY-MM-DD --uri <대상> --yes`
+
+- `--live`는 CSV 대신 RDS를 읽는다. 접속 정보는 libpq 환경변수(`PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`)로만 받고, 하나의 `REPEATABLE READ` 읽기 전용 트랜잭션이라 jev 워커가 쓰는 중에도 표끼리 시점이 같다
+- DB 값은 CSV 경로와 같은 글자로 바꿔서(`stringify`: NULL은 빈 글자, boolean은 `t`/`f`, 날짜는 `YYYY-MM-DD`) 같은 데이터면 CSV든 live든 같은 `data_version`이 나온다
+- 적재 전에 지금 그래프의 `Meta`(`data_version`, `master_version`, `base_date`)와 비교해 셋이 같으면 건너뛴다. `data_version`은 표 내용 해시라 RDS가 안 바뀌면 그래프를 건드리지 않는다. `base_date`는 해시에 안 들어가서 따로 비교한다. `--force`로 무시할 수 있다
+- 이벤트(`ops.outbox`)를 읽지 않는다. outbox에는 participation, person_tech만 있고 person, project, master 변경이 없으며 `WORKED_WITH`, `IN_PROGRAM.order`는 파생값이라 전체 교체가 안전하다. RDS 쓰기 권한도 필요 없다
+- 클러스터에서는 `k8s/graph-reload-job.yaml`(수동 Job). deploy.yml이 적용하지 않는다. 검증 뒤 CronJob으로 바꾼다
+- `--base-date`는 jev의 `JEVE_AS_OF`와 같은 날짜로 맞춘다
+
 ## 기준값 (2026-12-03 RDS)
 
 | 항목 | 값 |

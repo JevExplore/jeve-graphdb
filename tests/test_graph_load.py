@@ -5,7 +5,7 @@ import pytest
 
 from graph_load import load, rules
 from graph_load.compare import diff, save, to_file
-from graph_load.rds import TABLES, columns, read_csv_dir
+from graph_load.rds import TABLES, columns, read_csv_dir, read_live_from, stringify
 
 
 def part(pid="V0001-001", person="V0001", project="P0001", start="2024-01-01", end="2024-03-31", pre_hire="f",
@@ -201,3 +201,87 @@ def test_save_is_owner_only(tmp_path):
 def empty_tables():
     return {k: [] for k in ("person", "project", "client", "domain", "program", "tech", "role", "participation",
                             "participation_segment", "segment_role", "segment_tech", "person_tech")}
+
+
+def test_stringify_matches_psql_csv_text():
+    assert [stringify(v) for v in (None, True, False, date(2024, 1, 2), 12, "가")] == ["", "t", "f", "2024-01-02", "12", "가"]
+
+
+class FakeCursor:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def execute(self, sql):
+        self.sql = sql
+
+    def fetchall(self):
+        return self.rows[self.sql]
+
+
+class FakeConn:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def cursor(self):
+        return FakeCursor(self.rows)
+
+
+def test_read_live_gives_same_tables_as_csv(tmp_path):
+    rows = {sql: [] for sql in TABLES.values()}
+    rows[TABLES["domain"]] = [("D0001", "통신")]
+    rows[TABLES["participation"]] = [("V0001-001", "V0001", False, "P0001", None, "C0001", "D0001",
+                                      date(2024, 1, 1), date(2024, 3, 31), None, "recorded", 3)]
+    live = read_live_from(FakeConn(rows))
+    write_csvs(tmp_path, {
+        "domain": "domain_id,name\nD0001,통신\n",
+        "participation": ",".join(columns(TABLES["participation"])) + "\n"
+                         "V0001-001,V0001,f,P0001,,C0001,D0001,2024-01-01,2024-03-31,,recorded,3\n",
+    })
+    from_csv = read_csv_dir(tmp_path)
+    assert live == from_csv  # 값이 CSV와 같아야 같은 data_version
+    assert load.version(live, load.DATA_TABLES) == load.version(from_csv, load.DATA_TABLES)
+
+
+class MetaSession(FakeSession):
+    def __init__(self, tx, meta):
+        super().__init__(tx)
+        self.meta = meta
+
+    def run(self, cypher, **params):
+        self.cyphers.append(cypher)
+        self.last = cypher
+        return self
+
+    def single(self):
+        return self.meta
+
+
+INFO = {"data_version": "d1", "master_version": "m1", "base_date": "2026-12-01"}
+
+
+def test_sync_skips_when_meta_is_same():
+    tx = FakeTx()
+    session = MetaSession(tx, {"data": "d1", "master": "m1", "base": "2026-12-01"})
+    assert load.sync(session, {"nodes": [], "edges": []}, INFO) is False
+    assert tx.cyphers == [] and not any(c in load.SCHEMA for c in session.cyphers)  # 아무것도 안 씀
+
+
+def test_sync_loads_when_any_version_differs_or_meta_missing_or_forced():
+    graph = {"nodes": [], "edges": []}
+    for meta in ({"data": "d2", "master": "m1", "base": "2026-12-01"},
+                 {"data": "d1", "master": "m2", "base": "2026-12-01"},
+                 {"data": "d1", "master": "m1", "base": "2026-12-02"},  # base_date는 해시에 없어서 따로 봐야 함
+                 {"data": None, "master": None, "base": "2026-12-01"},  # 버전 없는 옛 적재
+                 None):
+        tx = FakeTx()
+        assert load.sync(MetaSession(tx, meta), graph, INFO) is True
+        assert "CREATE (m:Meta" in tx.cyphers[-1]
+    tx = FakeTx()
+    same = {"data": "d1", "master": "m1", "base": "2026-12-01"}
+    assert load.sync(MetaSession(tx, same), graph, INFO, force=True) is True

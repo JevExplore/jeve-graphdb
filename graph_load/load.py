@@ -2,6 +2,7 @@
 
     python -m graph_load.load <CSV 폴더> --base-date 2026-12-01 --dry-run [--out built.json]
     python -m graph_load.load <CSV 폴더> --base-date 2026-12-01 --uri bolt://127.0.0.1:27687 --yes
+    python -m graph_load.load --live --base-date 2026-12-01 --uri "$NEO4J_URI" --yes   # RDS 직접 읽기 (클러스터 Job)
 
 - 대상은 --uri로만 받는다. .env의 NEO4J_URI(평소 검색용 공용 그래프)로 실수로 적재하지 않게
 - 계정은 .env의 NEO4J_USER, NEO4J_PASSWORD
@@ -10,6 +11,8 @@
 - 양 끝 노드가 없는 선이 있으면 적재하지 않는다 (표를 받는 사이 RDS가 바뀌었을 수 있음)
 - 지우기부터 Meta까지 한 트랜잭션이라 중간에 실패해도 원래 그래프가 남는다
 - 공용 그래프에 다시 적재할 때는 팀에 먼저 알린다
+- 지금 그래프의 Meta(data_version, master_version, base_date)가 새로 만든 값과 같으면 건너뛴다 (--force로 무시).
+  Meta는 표 내용 해시라 RDS가 안 바뀌었으면 매번 돌려도 그래프를 건드리지 않는다
 """
 import argparse
 import hashlib
@@ -21,7 +24,7 @@ from datetime import date
 
 from graph_load import rules
 from graph_load.compare import save, to_file
-from graph_load.rds import TABLES, read_csv_dir
+from graph_load.rds import TABLES, read_csv_dir, read_live
 
 BATCH = 1000
 DATA_TABLES = ("person", "participation", "participation_segment", "segment_role", "segment_tech", "person_tech")
@@ -106,14 +109,34 @@ def replace(tx, graph, info):
            "m.loaded_at = datetime()", info=info).consume()
 
 
+def loaded_version(session):
+    """지금 그래프의 (data_version, master_version, base_date). Meta가 없으면 None."""
+    row = session.run("MATCH (m:Meta {id: 'graph'}) RETURN m.data_version AS data, m.master_version AS master, "
+                      "toString(m.base_date) AS base LIMIT 1").single()
+    return None if row is None else (row["data"], row["master"], row["base"])
+
+
+def sync(session, graph, info, force=False):
+    """바뀐 게 없으면 건너뛰고 False, 교체했으면 True.
+    data_version, master_version은 표 내용 해시이고 base_date는 해시에 안 들어가서 셋 다 비교한다.
+    Meta가 없거나 옛 적재(버전 없음)면 다르다고 보고 다시 적재한다."""
+    if not force and loaded_version(session) == (info["data_version"], info["master_version"], info["base_date"]):
+        return False
+    write(session, graph, info)
+    return True
+
+
 def run_batches(tx, cypher, rows):
     for i in range(0, len(rows), BATCH):
         tx.run(cypher, rows=rows[i:i + BATCH]).consume()
 
 
 def main():
-    parser = argparse.ArgumentParser(description="RDS CSV → Neo4j 전체 적재")
-    parser.add_argument("csv_dir", help="graph_load.rds의 표를 받은 CSV 폴더")
+    parser = argparse.ArgumentParser(description="RDS → Neo4j 전체 적재 (CSV 폴더 또는 RDS 직접 읽기)")
+    parser.add_argument("csv_dir", nargs="?", help="graph_load.rds의 표를 받은 CSV 폴더 (--live와 둘 중 하나)")
+    parser.add_argument("--live", action="store_true",
+                        help="CSV 대신 RDS를 직접 읽음 (PGHOST, PGDATABASE, PGUSER, PGPASSWORD 환경변수, 읽기 전용 스냅샷)")
+    parser.add_argument("--force", action="store_true", help="Meta 버전이 같아도 다시 적재")
     parser.add_argument("--base-date", required=True, help="데이터 기준일 YYYY-MM-DD (Meta.base_date, 검색 기준일)")
     parser.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 건수만 확인")
     parser.add_argument("--out", help="만든 그래프를 compare 파일 모양으로 저장")
@@ -122,7 +145,9 @@ def main():
     args = parser.parse_args()
 
     date.fromisoformat(args.base_date)
-    tables = read_csv_dir(args.csv_dir)
+    if bool(args.csv_dir) == args.live:
+        sys.exit("CSV 폴더나 --live 중 하나만 준다")
+    tables = read_live() if args.live else read_csv_dir(args.csv_dir)
     graph = rules.build(tables)
     info = meta(tables, args.base_date)
     print(summary(graph))
@@ -146,7 +171,10 @@ def main():
     load_dotenv(ROOT / ".env")
     driver = GraphDatabase.driver(args.uri, auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
     with driver.session(database=os.environ.get("NEO4J_DATABASE", "neo4j")) as session:
-        write(session, graph, info)
+        if not sync(session, graph, info, args.force):
+            print("변경 없음 (Meta 버전이 같음), 적재 건너뜀")
+            driver.close()
+            return
         counts = session.run("MATCH (n) RETURN labels(n)[0] AS l, count(*) AS n ORDER BY l").data()
         print("적재 후", counts)
     driver.close()
