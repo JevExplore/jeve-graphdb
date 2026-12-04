@@ -293,7 +293,8 @@
           "type": "boolean"
         },
         "or_group": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         },
         "project": {
           "$ref": "#/$defs/project"
