@@ -1,6 +1,6 @@
 """프로젝트 임베딩 적재(graph_load.embed)와 벡터 색인 후보 읽기(projects.ranked) (#135). DB, OpenAI 없이 돈다."""
 import pytest
-from neo4j.exceptions import ClientError
+from neo4j.exceptions import ClientError, Neo4jError
 
 import cypher_conversion.run
 from graph_load import embed, load
@@ -154,3 +154,20 @@ def test_ranked_keeps_programs_and_options_add_program_by_name(index, monkeypatc
     assert order[0] == "B0001"
     codes = [label.split(" ", 1)[0] for label in projects.j1_options(order, [])]
     assert "B0001" in codes and [c for c in codes if c.startswith("P")] == singles[:projects.TOP_K]
+
+
+def test_ranked_empty_index_finds_nothing(index):
+    """색인이 비었으면(첫 채우기 실패) 색인이 없을 때처럼 None. 고객사 사업만 남은 보기로 J1을 부르지 않게."""
+    index([])
+    assert projects.ranked("카카오엔터 정산 시스템 배치") is None
+    index(["P9999"])  # 목록에 없는 ID만 와도 같다
+    assert projects.ranked("카카오엔터 정산 시스템 배치") is None
+
+
+def test_ranked_timeout_is_raised(index):
+    """시간 초과는 못 찾음이 아니라 오류로 올린다. 못 찾음으로 안내하면 이름이 틀린 줄 안다."""
+    index(error=Neo4jError._hydrate_neo4j(code="Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration",
+                                          message="timed out"))
+    with pytest.raises(ClientError):
+        projects.ranked("카드 승인 플랫폼")
+

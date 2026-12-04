@@ -71,7 +71,7 @@ def ranked(text, client=None):
     받는 수는 사업 전체 + 사업 소속 전체 + 사업 밖 TOP_K개 + 여유. 사업과 소속이 전부 위에 와도 사업 밖 단일 보기 TOP_K개가 남는다.
     목록에 없는 ID가 많이 섞여 단일 보기가 모자라면 색인이 바닥날 때까지 두 배씩 더 받는다.
     색인은 근사(양자화)라 순서가 조금 흔들려서, 받은 후보는 정확한 코사인으로 다시 줄 세운다 (예전 파일 캐시와 같은 순서).
-    색인을 못 읽으면 None. 그 표현만 못 찾음으로 끝내고 검색 전체를 실패로 만들지 않는다."""
+    색인이 없거나 비면 None. 그 표현만 못 찾음으로 끝내고 검색 전체를 실패로 만들지 않는다. 시간 초과는 오류로 올린다."""
     from cypher_conversion.run import run_cypher  # 맨 위에서 부르면 순환 import
     projects, programs, _, program_of = masters()
     query = embed([f"{client} {text}" if client else text])[0]
@@ -82,10 +82,15 @@ def ranked(text, client=None):
                               "RETURN node.id AS id ORDER BY vector.similarity.cosine(node.embedding, $vector) DESC, id",
                               {"k": k, "vector": query})
         except ClientError as error:
+            if (error.code or "").startswith("Neo.ClientError.Transaction.TransactionTimedOut"):
+                raise  # 잠깐 느린 것. 못 찾음으로 안내하면 이름이 틀린 줄 아니까 다른 조회처럼 오류로 올린다
             log.error("프로젝트 벡터 색인을 읽지 못함 (%s): graph_load.embed로 채웠는지 확인", error.code)
             return None
         order = [r["id"] for r in rows if r["id"] in projects or r["id"] in programs]
         if len(rows) < k or sum(pid in projects and pid not in program_of for pid in order) >= TOP_K:
+            if not order:  # 색인이 비었다. 고객사 사업만 남은 보기로 고르지 않게 색인이 없을 때와 같이 둔다
+                log.error("프로젝트 벡터 색인이 비어 있음: graph_load.embed로 채웠는지 확인")
+                return None
             return order
         k *= 2
 
