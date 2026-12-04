@@ -228,6 +228,7 @@ def test_people_roles(monkeypatch):
     edges = [{"id": f"V0001-PARTICIPATED_IN-P000{i}", "source": "V0001", "attrs": {"roles": [{"id": "R0001", "name": "PM"}]}}
              for i in (1, 2)]
     found = evidence(["V0002", "V0001"], edges)
+    found["paths"]["V0002"] = [edges[0]["id"]]  # 같이 일한 상대(V0001)의 참여 선
     assert [(p["person_id"], p["roles"], p["phases"]) for p in result.people(["V0002", "V0001"], found, None)] == [
         ("V0002", [], []), ("V0001", ["PM"], [])]
     monkeypatch.setattr(result, "run_cypher", lambda *_: [{"id": "V0001", "roles": ["PL"], "phase": 1},

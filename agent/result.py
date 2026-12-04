@@ -77,11 +77,18 @@ def period(blocks, today):
     return {"from": ym(start), "to": ym(end or max(start, today))} if start else None
 
 
+def own_roles(evidence):
+    """사람마다 근거 이력에서 맡은 역할. 같이 일한 상대의 참여 선도 근거에 있어서(#144) 본인 선만 본다."""
+    edges = {e["id"]: e for e in evidence["edges"]}
+    return {i: [r for edge in path if edges[edge]["source"] == i for r in edges[edge]["attrs"].get("roles", [])]
+            for i, path in evidence["paths"].items()}
+
+
 def people(ids, evidence, program):
     """사업을 물었으면 그 사업에서 맡은 역할과 단계, 아니면 근거 이력에서 맡은 역할."""
     persons = {n["id"]: n for n in evidence["nodes"]}
-    edges = {e["id"]: e["attrs"] for e in evidence["edges"]}
-    roles = {i: [r["name"] for edge in evidence["paths"][i] for r in edges[edge].get("roles", [])] for i in ids}
+    found = own_roles(evidence)
+    roles = {i: [r["name"] for r in found[i]] for i in ids}
     phases = {i: [] for i in ids}
     if program and ids:
         roles = {i: [] for i in ids}
@@ -106,9 +113,9 @@ def follow_ups(result, evidence):
     if result["answer_shape"]["type"] != "find":
         return []
     asked = {code for _, value in value_objects(result["blocks"]) for code in value["codes"]}
-    edges = {e["id"]: e["attrs"] for e in evidence["edges"]}
-    persons = [n for n in evidence["nodes"] if n["id"] in evidence["paths"]]
-    roles = [[r for edge in evidence["paths"][n["id"]] for r in edges[edge].get("roles", [])] for n in persons]
+    found = own_roles(evidence)
+    persons = [n for n in evidence["nodes"] if n["id"] in found]
+    roles = [found[n["id"]] for n in persons]
     skills = [n["attrs"]["top_skills"] for n in persons]
     history = [b for b in result["blocks"] if b["type"] in HISTORY_BLOCKS]
     # "또는" 묶음 안 이력에 역할을 더하면, 묶음의 다른 쪽으로 답한 사람은 역할과 상관없이 남아서 만들지 않는다
