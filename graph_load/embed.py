@@ -24,7 +24,6 @@ from query_normalization.projects import DIMENSIONS, EMBED_MODEL, INDEX, embed
 LABEL = "ProjectEmbedding"
 SCHEMA = [
     f"CREATE CONSTRAINT project_embedding_id IF NOT EXISTS FOR (e:{LABEL}) REQUIRE e.id IS UNIQUE",
-    "DROP INDEX project_embedding IF EXISTS",  # 처음 PR판에서 Project.embedding에 만든 색인
     f"CREATE VECTOR INDEX {INDEX} IF NOT EXISTS FOR (e:{LABEL}) ON (e.embedding) OPTIONS {{indexConfig: "
     f"{{`vector.dimensions`: {DIMENSIONS}, `vector.similarity_function`: 'cosine'}}}}",
 ]
