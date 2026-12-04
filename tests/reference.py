@@ -129,11 +129,12 @@ def count_projects(rows):
     return len({r["project"] for r in rows if not r["pre_hire"]}) + sum(r["pre_hire"] for r in rows)
 
 
-def participation(block, person):
+def participation(block, person, pre_hire_too=False):
+    """pre_hire_too는 재는 질문의 기준 블록 (#150). 입사 전 이력만 있어도 맞는다."""
     _, rows = data()
     mine = [r for r in rows if r["person"] == person and row_ok(block, r)]
     in_house = [r for r in mine if not r["pre_hire"]]
-    if not in_house:
+    if not (mine if pre_hire_too else in_house):
         return False
     if block.get("min_count") and count_projects(mine) < block["min_count"]:
         return False
@@ -267,7 +268,9 @@ BLOCKS = {
 }
 
 
-def matches(block, person):
+def matches(block, person, measured=None):
+    if block is measured:  # 재는 질문의 기준 참여 블록 (#150)
+        return participation(block, person, pre_hire_too=True) != bool(block.get("negate"))
     return BLOCKS[block["type"]](block, person) != bool(block.get("negate"))
 
 
@@ -357,7 +360,10 @@ def grouped(blocks):
 
 def answer_today(query):
     people, _ = data()
-    found = sorted(p for p in people if all(any(matches(b, p) for b in group) for group in grouped(query["blocks"])))
+    shape_type = query["answer_shape"]["type"]
+    b = anchor(query) if shape_type in ("top_n", "group_count", "aggregate") else None
+    measured = b if b is not None and b["type"] == "participation" else None
+    found = sorted(p for p in people if all(any(matches(b, p, measured) for b in group) for group in grouped(query["blocks"])))
     shape = query["answer_shape"]
     if shape["type"] == "count":
         return [{"count": len(found)}]
