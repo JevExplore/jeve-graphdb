@@ -326,6 +326,20 @@ def test_no_second_j1_when_retry_gives_same_candidates(monkeypatch):
     assert len(asked) == 1  # 같은 후보로 같은 질문을 두 번 하지 않음
 
 
+def test_compare_sides_without_type_are_resolved(monkeypatch):
+    """비교 블록 양쪽에는 type이 없다. 사업 전 단계 확인이 KeyError 없이 지나가고 양쪽 다 정한다 (#146과 합칠 때)."""
+    called = []
+    monkeypatch.setattr(projects, "resolve", lambda question, block: called.append(block["project"]["text"]))
+    compare = {"type": "compare", "left": {"project": {"text": "A 사업", "codes": [], "status": "not_found"}},
+               "right": {"project": {"text": "B 구축", "codes": [], "status": "not_found"}}}
+    pipeline.resolve_projects("A 사업이랑 B 구축 비교", {"blocks": [compare], "names": []}, {}, {})
+    assert called == ["A 사업", "B 구축"]
+    monkeypatch.undo()
+    side = {"project": {"text": "A 1차", "codes": ["P0001"], "status": "confirmed"}}
+    projects.resolve("A 1차", side)  # 이미 정한 쪽은 그대로 (type이 없어도)
+    assert side["project"]["codes"] == ["P0001"]
+
+
 @pytest.mark.parametrize("first, prob", [(projects.jev.UNSURE_LABEL, 0.96), ("B0001", 0.54)])
 def test_no_retry_when_first_try_is_unsure_or_below_threshold(monkeypatch, first, prob):
     """판단 불가, 기준 미달은 해당 없음이 아니다. 고객사 사업 중에 후보가 있었으니 고객사 없이 다시 뽑아
@@ -338,6 +352,7 @@ def test_no_retry_when_first_try_is_unsure_or_below_threshold(monkeypatch, first
     projects.resolve("SK텔레콤 B 구축 참여자", block)
     assert calls == ["SK텔레콤"] and len(asked) == 1
     assert block["project"]["status"] == "pending"
+
 
 
 def test_program_all_stages_keeps_program_behind_many_single_projects(index, monkeypatch):
@@ -353,6 +368,7 @@ def test_program_all_stages_keeps_program_behind_many_single_projects(index, mon
     projects.resolve("A 사업 처음부터 끝까지 다 한 사람", block)
     assert [label for label in asked[0][1] if label not in projects.J1_END] == ["B0001 A 사업"]
     assert block["program"]["codes"] == ["B0001"] and block["program"]["status"] == "confirmed"
+
 
 
 def test_no_second_j1_when_retry_only_reorders_candidates(monkeypatch):

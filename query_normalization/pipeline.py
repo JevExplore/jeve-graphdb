@@ -181,7 +181,7 @@ def resolve_projects(question, result, known, used):
         field, value = projects.target(block)
         if not field:
             continue
-        if block["type"] == "program_all_stages":
+        if block.get("type") == "program_all_stages":  # 비교 블록 양쪽에는 type이 없다
             # 사업 전 단계는 사업 코드로만 정한다. 앞 판정 재사용(known, settled)은 프로젝트로 좁힌 값일 수 있어서 쓰지 않는다
             projects.resolve(question, block)
             continue

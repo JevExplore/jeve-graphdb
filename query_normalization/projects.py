@@ -168,7 +168,7 @@ def resolve(question, block):
     field, value = target(block)
     if not field:
         return
-    whole_only = block["type"] == "program_all_stages"  # 사업 전 단계 참여: 조건이 사업 코드를 받아서 사업만 고르고 소속 프로젝트는 좁히지 않는다
+    whole_only = block.get("type") == "program_all_stages"  # 사업 전 단계 참여: 조건이 사업 코드를 받아서 사업만 고르고 소속 프로젝트는 좁히지 않는다
     if value["status"] == "confirmed" and (field == "project" or len(value["codes"]) > 1 or whole_only):
         return
     _, programs, clients, _ = masters()
