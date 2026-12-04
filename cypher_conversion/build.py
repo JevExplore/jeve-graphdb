@@ -440,6 +440,9 @@ def check_query(query):
     for b in query["blocks"]:
         check_block(b)
     check_shape(query)
+    # 재는 블록(anchor)이 "또는" 묶음에 들면, 묶음의 다른 블록으로 답이 된 사람도 그 블록 기준으로 잰다
+    if query["answer_shape"]["type"] in MEASURED_SHAPES and or_groups(query["blocks"]):
+        raise ValueError(f"\"또는\" 묶음이 있는 {query['answer_shape']['type']} 질문은 Text2Cypher로 처리한다")
 
 
 # ---------------------------------------------------------------- 조합과 결과 형태
@@ -447,6 +450,8 @@ def check_query(query):
 # 블록끼리는 AND다. or_group 번호가 같은 블록끼리만 OR로 묶는다 (#142).
 # "SKT 해본 사람 중에 PM이나 자바" → SKT(번호 없음), PM(1), 자바(1) → SKT AND (PM OR 자바)
 # 번호가 같은 블록이 하나뿐이면 묶을 게 없어 AND로 본다.
+
+MEASURED_SHAPES = {"top_n", "group_count", "aggregate"}
 
 
 def or_groups(blocks):
