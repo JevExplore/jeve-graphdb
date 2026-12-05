@@ -128,8 +128,10 @@ def evidence_queries(query, ids, today=None):
         if make is None or block.get("negate"):
             continue
         # 순위의 기준 블록은 입사 전 이력도 재고 그것만으로도 후보가 되니 근거에 넣는다 (#150).
-        # 기간 순위면 기간 합에 든 입사 전 이력만 (사내 이력은 지금처럼 다 그린다)
-        made = history(block, params, True, pre_hire_started_only=days) if block is measured else make(block, params)
+        # 기간 순위면 기간 합에 든 입사 전 이력만 (사내 이력은 지금처럼 다 그린다).
+        # 최소 횟수가 있으면 시작 안 한 이력도 횟수에 들어가니 다 그린다
+        pre_started = days and block.get("min_count") is None
+        made = history(block, params, True, pre_hire_started_only=pre_started) if block is measured else make(block, params)
         made = made if isinstance(made, list) else [made]
         if block.get("or_group") in grouped:
             met = f"MATCH (p:Person) WHERE p.id IN $ids AND {block_condition(block, params)}\n"

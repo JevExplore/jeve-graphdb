@@ -103,6 +103,9 @@ def test_days_ranking_shows_only_started_pre_hire():
     assert started not in cyphers[0] and started in cyphers[1] and "today" in values
     cyphers, _ = evidence_queries(query(part(tech=all_of(v("S0096"))), shape="top_n", n=3), ["V0001"])
     assert len(cyphers) == 2 and not any(started in c for c in cyphers)
+    # 최소 횟수가 있으면 시작 안 한 입사 전 이력도 횟수에 들어가 근거에 다 그린다
+    cyphers, _ = evidence_queries(query(part(tech=all_of(v("S0096")), min_count=3), shape="top_n", n=3, by="days"), ["V0001"])
+    assert len(cyphers) == 2 and not any(started in c for c in cyphers)
 
 
 def test_worked_with_place_adds_shared_project_paths():
