@@ -96,6 +96,15 @@ def test_ranking_anchor_shows_pre_hire_history():
     assert not any("PRE_HIRE_SERVED" in c for c in cyphers)
 
 
+def test_days_ranking_shows_only_started_pre_hire():
+    """기간 순위 근거의 입사 전 이력은 기간 합에 든 줄만. 사내 이력은 지금처럼 다 그린다. 횟수 순위는 다 센다."""
+    started = "r.start <= date($today)"
+    cyphers, values = evidence_queries(CASES["입사 전에만 쓴 기술도 순위 후보"], ["V0001"])
+    assert started not in cyphers[0] and started in cyphers[1] and "today" in values
+    cyphers, _ = evidence_queries(query(part(tech=all_of(v("S0096"))), shape="top_n", n=3), ["V0001"])
+    assert len(cyphers) == 2 and not any(started in c for c in cyphers)
+
+
 def test_worked_with_place_adds_shared_project_paths():
     """같이 일한 곳이 있으면(#144) 함께 일함 선에 더해 그 곳에서 같이 한 프로젝트로 가는 두 사람의 참여 선을 그린다."""
     cyphers, _ = evidence_queries(CASES["함께 일함"], ["V0002"])

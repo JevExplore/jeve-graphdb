@@ -129,12 +129,14 @@ def count_projects(rows):
     return len({r["project"] for r in rows if not r["pre_hire"]}) + sum(r["pre_hire"] for r in rows)
 
 
-def participation(block, person, pre_hire_too=False):
-    """pre_hire_too는 재는 질문의 기준 블록 (#150). 입사 전 이력만 있어도 맞는다."""
+def participation(block, person, pre_hire_too=False, started=False):
+    """pre_hire_too는 재는 질문의 기준 블록 (#150). 입사 전 이력만 있어도 맞는다.
+    started는 기간을 재는 질문. 그때 입사 전 이력은 기간 합에 드는(시작한) 것만 본다."""
     _, rows = data()
     mine = [r for r in rows if r["person"] == person and row_ok(block, r)]
     in_house = [r for r in mine if not r["pre_hire"]]
-    if not (mine if pre_hire_too else in_house):
+    pre = [r for r in mine if r["pre_hire"] and (not started or (r["start"] and r["start"] <= today()))]
+    if not (in_house or (pre_hire_too and pre)):
         return False
     if block.get("min_count") and count_projects(mine) < block["min_count"]:
         return False
@@ -284,9 +286,9 @@ BLOCKS = {
 }
 
 
-def matches(block, person, measured=None):
+def matches(block, person, measured=None, started=False):
     if block is measured:  # 재는 질문의 기준 참여 블록 (#150)
-        return participation(block, person, pre_hire_too=True) != bool(block.get("negate"))
+        return participation(block, person, pre_hire_too=True, started=started) != bool(block.get("negate"))
     return BLOCKS[block["type"]](block, person) != bool(block.get("negate"))
 
 
@@ -380,7 +382,9 @@ def answer_today(query):
     shared_rank = shape["type"] == "top_n" and shape.get("by") == "shared_project_count"  # 함께 일함 선을 잰다
     b = anchor(query) if shape["type"] in ("top_n", "group_count", "aggregate") and not shared_rank else None
     measured = b if b is not None and b["type"] == "participation" else None
-    found = sorted(p for p in people if all(any(matches(b, p, measured) for b in group) for group in grouped(query["blocks"])))
+    started = shape["type"] == "aggregate" or (shape["type"] == "top_n" and shape.get("by") == "days")  # 기간을 잰다
+    found = sorted(p for p in people
+                   if all(any(matches(b, p, measured, started) for b in group) for group in grouped(query["blocks"])))
     if shape["type"] == "count":
         return [{"count": len(found)}]
     if shape["type"] == "group_count":

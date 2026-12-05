@@ -435,6 +435,20 @@ def test_measured_anchor_takes_pre_hire_only_people():
     assert pre_only not in cypher  # 함께 일함 선을 재니 참여 블록은 거르기만 한다
 
 
+def test_measured_days_takes_only_started_pre_hire():
+    """기간을 재는 질문(기간 순위, 평균)은 시작한 입사 전 이력이 있어야 그것만으로 후보가 된다.
+    시작일이 없는 입사 전 이력만 있는 사람이 0일로 끼지 않게. 횟수 순위, 항목별 세기는 시작 안 한 이력도 센다."""
+    def pre_only(cypher):
+        i = cypher.index("OR EXISTS { MATCH (p)-[r:PRE_HIRE_SERVED]->(c:Client)")
+        return cypher[i:cypher.index("}", i)]
+
+    started = "r.start <= date($today)"
+    for name in ("입사 전에만 쓴 기술도 순위 후보", "입사 전에만 쓴 기술도 평균"):
+        assert started in pre_only(build_cypher(CASES[name])[0])
+    for q in (CASES["입사 전에만 쓴 기술도 역할별 세기"], query(part(tech=all_of(v("S0096"))), shape="top_n", n=3)):
+        assert started not in pre_only(build_cypher(q)[0])
+
+
 def test_worked_with_place_counts_shared_projects_there():
     """"OO님이랑 하이닉스에서 같이 일한"(#144): 같이 한 프로젝트(w.project_ids) 중 하이닉스 프로젝트가 하나 이상.
     곳이 없으면 지금처럼 선의 shared_project_count를 그대로 본다."""

@@ -31,8 +31,8 @@ from datetime import date
 from neo4j import READ_ACCESS
 
 from cypher_conversion.build import (SIDES, STARTED, Params, block_condition, codes, in_house_conditions, measured_anchor,
-                                     or_groups, partner_conditions, pre_hire_conditions, shared_scope, skill_edge,
-                                     tech_codes)
+                                     measures_days, or_groups, partner_conditions, pre_hire_conditions, shared_scope,
+                                     skill_edge, tech_codes)
 from cypher_conversion.graph_format import edge_id, raw, subgraph
 from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS
@@ -53,15 +53,16 @@ def participation(block, params):
     return history(block, params, counted)
 
 
-def history(block, params, with_pre_hire, started_only=False):
+def history(block, params, with_pre_hire, started_only=False, pre_hire_started_only=False):
     """조건에 맞는 사내 이력. with_pre_hire면 입사 전 이력도 (횟수, 기간을 셀 때는 입사 전 이력도 들어가서).
-    started_only면 기간 합에 들어가는 줄(시작일이 기준일이나 그 전)만."""
+    started_only면 기간 합에 들어가는 줄(시작일이 기준일이나 그 전)만. pre_hire_started_only면 입사 전 이력만 그렇게 거른다."""
     started = [STARTED] if started_only else []
+    pre_started = [STARTED] if started_only or pre_hire_started_only else []
     out = [f"MATCH path = (p:Person)-[r:PARTICIPATED_IN]->(pj:Project) "
            f"WHERE p.id IN $ids{also([*in_house_conditions(block, params), *started])}\n{AROUND}\nRETURN [path] + around AS paths"]
     pre = pre_hire_conditions(block, params)
     if with_pre_hire and pre is not None:
-        out.append(pre_hire(block, params, [*pre, *started]))
+        out.append(pre_hire(block, params, [*pre, *pre_started]))
     return out
 
 
@@ -121,13 +122,14 @@ def evidence_queries(query, ids, today=None):
     params = Params()
     cyphers = []
     grouped = or_groups(query["blocks"])
-    measured = measured_anchor(query)
+    measured, days = measured_anchor(query), measures_days(query)
     for block in query["blocks"]:
         make = PATHS.get(block["type"])
         if make is None or block.get("negate"):
             continue
-        # 순위의 기준 블록은 입사 전 이력도 재고 그것만으로도 후보가 되니 근거에 넣는다 (#150)
-        made = history(block, params, True) if block is measured else make(block, params)
+        # 순위의 기준 블록은 입사 전 이력도 재고 그것만으로도 후보가 되니 근거에 넣는다 (#150).
+        # 기간 순위면 기간 합에 든 입사 전 이력만 (사내 이력은 지금처럼 다 그린다)
+        made = history(block, params, True, pre_hire_started_only=days) if block is measured else make(block, params)
         made = made if isinstance(made, list) else [made]
         if block.get("or_group") in grouped:
             met = f"MATCH (p:Person) WHERE p.id IN $ids AND {block_condition(block, params)}\n"

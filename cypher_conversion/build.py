@@ -164,8 +164,9 @@ def merged_days(intervals):
     return f"reduce(n = 0, m IN {merged} | n + duration.inDays(m[0], m[1]).days + 1)"
 
 
-def participation(block, params, pre_hire_too=False):
-    """사내 이력이 하나 이상 있어야 맞는다. pre_hire_too면 입사 전 이력만 있어도 맞는다 (재는 질문의 기준 블록, #150)."""
+def participation(block, params, pre_hire_too=False, started=False):
+    """사내 이력이 하나 이상 있어야 맞는다. pre_hire_too면 입사 전 이력만 있어도 맞는다 (재는 질문의 기준 블록, #150).
+    started면 그 입사 전 이력은 기간 합에 드는 줄(시작한 이력)이어야 한다 (기간을 재는 질문)."""
     in_house = in_house_conditions(block, params)
     counted = block.get("min_count") is not None
     timed = block.get("min_years") is not None or block.get("max_years") is not None
@@ -173,7 +174,7 @@ def participation(block, params, pre_hire_too=False):
 
     exists = f"EXISTS {{ MATCH {IN_HOUSE}{where(in_house)} }}"
     if pre_hire_too and pre is not None:
-        exists = f"({exists} OR EXISTS {{ MATCH {PRE_HIRE}{where(pre)} }})"
+        exists = f"({exists} OR EXISTS {{ MATCH {PRE_HIRE}{where([*pre, STARTED] if started else pre)} }})"
     out = [exists]
 
     if counted:
@@ -541,10 +542,14 @@ def and_blocks(blocks):
     return [b for b in blocks if b.get("or_group") not in grouped]
 
 
-def block_condition(block, params, measured=False):
+def block_condition(block, params, measured=False, started=False):
     """블록 하나 → 조건식. 블록 검사는 build_cypher의 check_query가 먼저 한다.
-    measured는 재는 질문의 기준 참여 블록 (measured_anchor). 입사 전 이력만 있는 사람도 후보에 든다."""
-    condition = participation(block, params, pre_hire_too=True) if measured else BLOCKS[block["type"]](block, params)
+    measured는 재는 질문의 기준 참여 블록 (measured_anchor). 입사 전 이력만 있는 사람도 후보에 든다.
+    started는 기간을 재는 질문 (measures_days). 그때 입사 전 이력은 시작한 것만 본다."""
+    if measured:
+        condition = participation(block, params, pre_hire_too=True, started=started)
+    else:
+        condition = BLOCKS[block["type"]](block, params)
     return f"NOT ({condition})" if block.get("negate") else f"({condition})"
 
 
@@ -561,13 +566,20 @@ def measured_anchor(query):
     return b if b is not None and b["type"] == "participation" else None
 
 
-def combined_conditions(blocks, params, measured=None):
+def measures_days(query):
+    """기간을 재는 질문 (기간 순위, 평균·합). 기간 합에는 시작한 이력만 들어가서, 시작일이 없거나 아직 시작 안 한
+    입사 전 이력만 있는 사람은 0일로 끼지 않게 후보에서 뺀다. 근거에서도 그 입사 전 이력은 그리지 않는다."""
+    shape = query["answer_shape"]
+    return shape["type"] == "aggregate" or (shape["type"] == "top_n" and shape.get("by") == "days")
+
+
+def combined_conditions(blocks, params, measured=None, started=False):
     """블록 순서대로 조건식 목록. "또는" 묶음은 처음 나온 자리에 OR로 묶은 식 하나로 들어간다."""
     grouped, out, done = or_groups(blocks), [], set()
     for b in blocks:
         group = b.get("or_group")
         if group not in grouped:
-            out.append(block_condition(b, params, measured=b is measured))
+            out.append(block_condition(b, params, measured=b is measured, started=started))
         elif group not in done:
             done.add(group)
             out.append("(" + " OR ".join(block_condition(g, params) for g in grouped[group]) + ")")
@@ -730,7 +742,7 @@ def build_cypher(query, today=None):
     check_query(query)
     shape = query["answer_shape"]["type"]
     params = Params()
-    conditions = combined_conditions(query["blocks"], params, measured_anchor(query))
+    conditions = combined_conditions(query["blocks"], params, measured_anchor(query), measures_days(query))
     lines = ["MATCH (p:Person)"]
     if conditions:
         lines.append("WHERE " + "\n  AND ".join(conditions))
