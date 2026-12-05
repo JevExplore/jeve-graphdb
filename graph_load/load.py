@@ -14,6 +14,10 @@
 - 공용 그래프에 다시 적재할 때는 팀에 먼저 알린다
 - 지금 그래프의 Meta(data_version, master_version, base_date)가 새로 만든 값과 같으면 건너뛴다 (--force로 무시).
   Meta는 표 내용 해시라 RDS가 안 바뀌었으면 매번 돌려도 그래프를 건드리지 않는다
+- --outbox(#163, --live 전용): RDS ops.outbox 이벤트를 먼저 잡고, 데이터만 바뀌었으면 이벤트가 가리킨 사람만 고친다
+  (사람 노드, 참여·기술 선, 그 사람에게 닿은 WORKED_WITH). 마스터·기준일·임베딩 모델이 바뀌었거나, 이벤트 없이
+  데이터가 바뀌었거나, 사람만 고친 뒤 마지막 전체 적재가 --full-every-hours(기본 24시간) 넘었으면 전체 재적재.
+  Neo4j에 반영한 뒤 잡은 이벤트를 sent로 바꾼다 (graph_load/outbox.py)
 """
 import argparse
 import hashlib
@@ -23,7 +27,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import date
 
-from graph_load import embed, rules
+from graph_load import embed, outbox, rules
 from graph_load.compare import save, to_file
 from graph_load.rds import TABLES, read_csv_dir, read_live
 
@@ -100,9 +104,20 @@ def replace(tx, graph, info, embeddings=None):
     for label in rules.LABELS:
         run_batches(tx, f"UNWIND $rows AS r CREATE (n:{label}) SET n = r", by_label[label])
 
+    create_edges(tx, graph, graph["edges"])
+
+    # 그래프를 지운 뒤(노드 잠금을 잡은 뒤) 그때 색인과 비교한다. 겹친 적재가 먼저 커밋했어도 이 그래프에 맞춘다
+    counts = embed.apply(tx, embeddings) if embeddings is not None else None
+    tx.run("CREATE (m:Meta {id: 'graph'}) SET m = $info, m.id = 'graph', m.base_date = date($info.base_date), "
+           "m.loaded_at = datetime()", info=info).consume()
+    return counts
+
+
+def create_edges(tx, graph, edges):
+    """선 만들기. 양 끝 라벨을 적어야 id 색인으로 찾는다 (라벨은 graph의 노드에서)."""
     label_of = {n["props"]["id"]: n["label"] for n in graph["nodes"]}
-    by_type = defaultdict(list)  # 양 끝 라벨을 적어야 id 색인으로 찾는다
-    for e in graph["edges"]:
+    by_type = defaultdict(list)
+    for e in edges:
         key = (e["type"], label_of[e["source"]], label_of[e["target"]])
         by_type[key].append({"source": e["source"], "target": e["target"], "props": e["props"]})
     for (type_, a, b), rows in by_type.items():
@@ -110,11 +125,57 @@ def replace(tx, graph, info, embeddings=None):
             MATCH (a:{a} {{id: r.source}}), (b:{b} {{id: r.target}})
             CREATE (a)-[e:{type_}]->(b) SET e = r.props""", rows)
 
-    # 그래프를 지운 뒤(노드 잠금을 잡은 뒤) 그때 색인과 비교한다. 겹친 적재가 먼저 커밋했어도 이 그래프에 맞춘다
-    counts = embed.apply(tx, embeddings) if embeddings is not None else None
-    tx.run("CREATE (m:Meta {id: 'graph'}) SET m = $info, m.id = 'graph', m.base_date = date($info.base_date), "
-           "m.loaded_at = datetime()", info=info).consume()
-    return counts
+
+PERSON_RELS = ("PARTICIPATED_IN", "PRE_HIRE_SERVED", "HAS_SKILL")  # 사람에서 나가는 선 (WORKED_WITH는 따로)
+
+
+def person_rows(graph, people):
+    """바뀐 사람들의 Person 노드와 선. WORKED_WITH는 한쪽 끝만 바뀐 사람이어도 넣는다 (상대의 선도 다시 셈)."""
+    nodes = [n for n in graph["nodes"] if n["label"] == "Person" and n["props"]["id"] in people]
+    edges = [e for e in graph["edges"]
+             if (e["type"] in PERSON_RELS and e["source"] in people)
+             or (e["type"] == "WORKED_WITH" and (e["source"] in people or e["target"] in people))]
+    return nodes, edges
+
+
+def patch(tx, graph, people, info):
+    """바뀐 사람만 한 트랜잭션에서 고친다 (#163). 마스터 노드는 그대로라 마스터가 같을 때만 부른다.
+    그 사람의 선을 지우고 지금 스냅샷으로 다시 만든다. RDS에서 사라진 사람은 노드도 지운다(DETACH 없이, 다른 그래프 선이
+    붙어 있으면 실패해 롤백). (고친 사람 수, 만든 선 수)"""
+    ids = sorted(people)
+    nodes, edges = person_rows(graph, people)
+    tx.run("MATCH (p:Person)-[r]->() WHERE p.id IN $ids AND type(r) IN $rels DELETE r",
+           ids=ids, rels=list(PERSON_RELS)).consume()
+    tx.run("MATCH (p:Person)-[r:WORKED_WITH]-(:Person) WHERE p.id IN $ids DELETE r", ids=ids).consume()
+    run_batches(tx, "UNWIND $rows AS r MERGE (n:Person {id: r.id}) SET n = r", [n["props"] for n in nodes])
+    if gone := sorted(people - {n["props"]["id"] for n in nodes}):
+        tx.run("MATCH (n:Person) WHERE n.id IN $ids DELETE n", ids=gone).consume()
+    create_edges(tx, graph, edges)
+    tx.run("MATCH (m:Meta {id: 'graph'}) SET m.data_version = $data, m.patched_at = datetime()",
+           data=info["data_version"]).consume()
+    return len(nodes), len(edges)
+
+
+def loaded_meta(session, full_hours):
+    """지금 그래프의 Meta. stale은 전체 적재 뒤 사람만 고친 적이 있고 그 전체 적재가 full_hours보다 오래됐는지. 없으면 None."""
+    row = session.run("MATCH (m:Meta {id: 'graph'}) RETURN m.data_version AS data, m.master_version AS master, "
+                      "toString(m.base_date) AS base, m.embedding_model AS model, "
+                      "coalesce(m.patched_at > m.loaded_at AND m.loaded_at < datetime() - duration({minutes: $minutes}), "
+                      "false) AS stale LIMIT 1", minutes=int(full_hours * 60)).single()
+    return None if row is None else dict(row)
+
+
+def plan(meta, info, people=None, force=False):
+    """full(전체 재적재) / people(바뀐 사람만) / none(그래프 그대로).
+    사람만 고치는 건 마스터·기준일·임베딩 모델이 같고, 데이터가 바뀌었고, 바뀐 사람을 outbox 이벤트로 알 때뿐이다.
+    이벤트 없이 데이터가 바뀌었으면(이벤트를 안 남기는 변경, 놓친 이벤트) 전체로 맞춘다."""
+    if force or meta is None or meta.get("stale"):
+        return "full"
+    if (meta["master"], meta["base"], meta["model"]) != (info["master_version"], info["base_date"], embed.EMBED_MODEL):
+        return "full"
+    if meta["data"] == info["data_version"]:
+        return "none"
+    return "people" if people else "full"
 
 
 def loaded_version(session):
@@ -142,6 +203,10 @@ def main():
     parser.add_argument("csv_dir", nargs="?", help="graph_load.rds의 표를 받은 CSV 폴더 (--live와 둘 중 하나)")
     parser.add_argument("--live", action="store_true",
                         help="CSV 대신 RDS를 직접 읽음 (PGHOST, PGDATABASE, PGUSER, PGPASSWORD 환경변수, 읽기 전용 스냅샷)")
+    parser.add_argument("--outbox", action="store_true",
+                        help="--live에서 RDS ops.outbox 이벤트로 바뀐 사람만 반영하고 이벤트를 sent로 바꿈 (#163)")
+    parser.add_argument("--full-every-hours", type=float, default=24,
+                        help="--outbox로 사람만 고친 뒤 전체 재적재를 다시 하는 간격 (기본 24시간)")
     parser.add_argument("--force", action="store_true", help="Meta 버전이 같아도 다시 적재")
     parser.add_argument("--base-date", required=True, help="데이터 기준일 YYYY-MM-DD (Meta.base_date, 검색 기준일)")
     parser.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 건수만 확인")
@@ -153,6 +218,28 @@ def main():
     args.base_date = date.fromisoformat(args.base_date).isoformat()  # jev의 JEVE_AS_OF(20261201)도 받는다. Meta와 비교가 어긋나지 않게 YYYY-MM-DD로 통일
     if bool(args.csv_dir) == args.live:
         sys.exit("CSV 폴더나 --live 중 하나만 준다")
+    if args.outbox and not args.live:
+        sys.exit("--outbox는 --live와 같이 준다")
+    if not args.dry_run and (not args.uri or not args.yes):
+        sys.exit("적재하려면 --uri와 --yes를 같이 준다 (대상 그래프의 이 라벨들을 지움)")
+
+    # 이벤트를 먼저 잡고 스냅샷을 읽어야 잡은 이벤트의 변경이 스냅샷에 다 들어 있다 (dry-run은 RDS에 안 씀)
+    claimed = outbox.claim() if args.outbox and not args.dry_run else None
+    if claimed is not None:
+        print(f"outbox 이벤트 {claimed.count}개, 사람 {len(claimed.people)}명")
+    try:
+        run(args, claimed)
+    except BaseException as e:
+        if claimed is not None:
+            claimed.finish(False, type(e).__name__)
+            claimed.close()
+        raise
+    if claimed is not None:
+        claimed.finish(True)  # Neo4j에 반영했거나 이미 반영돼 있음
+        claimed.close()
+
+
+def run(args, claimed=None):
     tables = read_live() if args.live else read_csv_dir(args.csv_dir)
     graph = rules.build(tables)
     info = meta(tables, args.base_date)
@@ -176,8 +263,6 @@ def main():
         print(f"저장: {args.out}")
     if args.dry_run:
         return
-    if not args.uri or not args.yes:
-        sys.exit("적재하려면 --uri와 --yes를 같이 준다 (대상 그래프의 이 라벨들을 지움)")
 
     from dotenv import load_dotenv
     from neo4j import GraphDatabase
@@ -185,19 +270,27 @@ def main():
 
     load_dotenv(ROOT / ".env")
     driver = GraphDatabase.driver(args.uri, auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
-    with driver.session(database=os.environ.get("NEO4J_DATABASE") or None) as session:  # 비면 에이전트처럼 드라이버 기본값
-        # 임베딩(OpenAI)을 부르기 전에 건너뛴다. 변경이 없으면 주기마다 돌려도 OpenAI 호출도 그래프 변경도 없다
-        if not needs_load(session, info, args.force):
-            print("변경 없음 (Meta 버전이 같음), 적재 건너뜀")
-            driver.close()
-            return
-        found, made = embed.prepare(session, embed.table_texts(tables))
-        wrote, removed = write(session, graph, {**info, "embedding_model": embed.EMBED_MODEL}, found)
-        print(f"임베딩 씀 {wrote}개, 지움 {removed}개, 새로 임베딩 {made}개")
-        counts = session.run("MATCH (n) RETURN labels(n)[0] AS l, count(*) AS n ORDER BY l").data()
-        print("적재 후", counts)
-    driver.close()
-
+    try:
+        with driver.session(database=os.environ.get("NEO4J_DATABASE") or None) as session:  # 비면 에이전트처럼 드라이버 기본값
+            if claimed is None:
+                todo = "full" if needs_load(session, info, args.force) else "none"
+            else:
+                todo = plan(loaded_meta(session, args.full_every_hours), info, claimed.people, args.force)
+            # 임베딩(OpenAI)을 부르기 전에 건너뛴다. 변경이 없으면 주기마다 돌려도 OpenAI 호출도 그래프 변경도 없다
+            if todo == "none":
+                print("변경 없음 (Meta 버전이 같음), 적재 건너뜀")
+                return
+            if todo == "people":
+                changed, edges = session.execute_write(patch, graph, claimed.people, info)
+                print(f"바뀐 사람만 반영: 사람 {changed}명, 선 {edges}개")
+                return
+            found, made = embed.prepare(session, embed.table_texts(tables))
+            wrote, removed = write(session, graph, {**info, "embedding_model": embed.EMBED_MODEL}, found)
+            print(f"임베딩 씀 {wrote}개, 지움 {removed}개, 새로 임베딩 {made}개")
+            counts = session.run("MATCH (n) RETURN labels(n)[0] AS l, count(*) AS n ORDER BY l").data()
+            print("적재 후", counts)
+    finally:
+        driver.close()
 
 if __name__ == "__main__":
     main()

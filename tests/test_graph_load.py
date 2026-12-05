@@ -351,3 +351,88 @@ def test_live_dry_run_fails_on_broken_edge_like_a_real_load(tmp_path, monkeypatc
     with pytest.raises(load.Broken):
         run_main(monkeypatch, "--live", "--base-date", "2026-12-01", "--dry-run", "--out", str(out))
     assert not out.exists()  # 실패하면 실명이 든 파일을 남기지 않는다
+
+
+# ---------------------------------------------------------------- ops.outbox 반영 (#163)
+
+FULL_META = {**SAME, "stale": False}
+
+
+def test_plan_patches_people_only_when_data_changed_with_events():
+    changed = {**FULL_META, "data": "old"}
+    assert load.plan(changed, INFO, {"V0001"}) == "people"
+    assert load.plan(changed, INFO, set()) == "full"  # 이벤트 없이 바뀐 데이터는 전체로 맞춤
+    assert load.plan(changed, INFO, None) == "full"   # outbox를 못 읽은 경우
+    assert load.plan(FULL_META, INFO, {"V0001"}) == "none"  # 이미 반영됨 (이벤트만 sent)
+
+
+def test_plan_full_when_master_base_model_meta_stale_or_forced():
+    for meta in ({**FULL_META, "data": "old", "master": "m2"},
+                 {**FULL_META, "data": "old", "base": "2026-12-02"},
+                 {**FULL_META, "data": "old", "model": "other"},
+                 {**FULL_META, "data": "old", "stale": True},
+                 None):
+        assert load.plan(meta, INFO, {"V0001"}) == "full"
+    assert load.plan({**FULL_META, "data": "old"}, INFO, {"V0001"}, force=True) == "full"
+
+
+def two_people_tables():
+    tables = full_tables()
+    tables["person"].append({"person_id": "V0002", "person_name": "나", "start_year": "", "ax_start_year": "", "revision": "1"})
+    tables["participation"].append(part(pid="V0002-001", person="V0002", start="2024-02-01", end="2024-05-31"))
+    tables["participation_segment"] = [seg("V0001-001"), seg("V0002-001", pid="V0002-001", start="2024-02-01", end="2024-05-31")]
+    tables["person_tech"] = [{"person_id": "V0002", "tech_id": "T0001", "proficiency": "중", "project_count": "1",
+                              "declared": "f", "publish_revision": "1"}]
+    return tables
+
+
+def test_person_rows_takes_their_edges_and_both_sides_of_worked_with():
+    graph = rules.build(two_people_tables())
+    nodes, edges = load.person_rows(graph, {"V0002"})
+    assert [n["props"]["id"] for n in nodes] == ["V0002"]
+    assert sorted((e["type"], e["source"], e["target"]) for e in edges) == [
+        ("HAS_SKILL", "V0002", "T0001"), ("PARTICIPATED_IN", "V0002", "P0001"), ("WORKED_WITH", "V0001", "V0002")]
+
+
+def test_patch_rewrites_only_given_people_in_one_transaction():
+    tx = FakeTx()
+    graph = rules.build(two_people_tables())
+    changed, edges = load.patch(tx, graph, {"V0002", "V0009"}, INFO)  # V0009는 RDS에서 사라진 사람
+    assert (changed, edges) == (1, 3)
+    assert "DELETE r" in tx.cyphers[0] and "WORKED_WITH" in tx.cyphers[1] and "MERGE (n:Person" in tx.cyphers[2]
+    assert any("MATCH (n:Person) WHERE n.id IN $ids DELETE n" in c for c in tx.cyphers)
+    assert "m.data_version" in tx.cyphers[-1]
+    assert not any("DETACH" in c for c in tx.cyphers)
+
+
+class FakeClaim:
+    def __init__(self, people):
+        self.people, self.count, self.done = people, len(people), []
+
+    def finish(self, ok, error=None):
+        self.done.append((ok, error))
+
+    def close(self):
+        pass
+
+
+def test_outbox_needs_live(tmp_path, monkeypatch):
+    write_csvs(tmp_path)
+    with pytest.raises(SystemExit) as stop:
+        run_main(monkeypatch, str(tmp_path), "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+    assert "--outbox" in str(stop.value)
+
+
+def test_outbox_events_are_released_when_load_fails(monkeypatch):
+    claim = FakeClaim({"V0001"})
+    monkeypatch.setattr(load.outbox, "claim", lambda: claim)
+    monkeypatch.setattr(load, "read_live", lambda: full_tables(project_client="C9999"))  # 선이 깨져서 멈춤
+    with pytest.raises(load.Broken):
+        run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+    assert claim.done == [(False, "Broken")]
+
+
+def test_outbox_is_not_claimed_on_dry_run(monkeypatch):
+    monkeypatch.setattr(load.outbox, "claim", lambda: pytest.fail("dry-run은 RDS에 안 씀"))
+    monkeypatch.setattr(load, "read_live", lambda: full_tables())
+    run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--dry-run")

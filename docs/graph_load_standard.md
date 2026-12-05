@@ -120,6 +120,36 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 
   `TABLES`가 읽는 12개 표만 준다. Secret 만드는 법과 첫 `--dry-run` 확인용 임시 방법은 `k8s/graph-reload-job.yaml` 상단
 
+### ops.outbox 반영 (#163)
+
+jev는 확정 참여·사람 기술이 바뀔 때 같은 트랜잭션에서 RDS `ops.outbox`에 `UPSERT`/`DELETE` 이벤트를 쌓는다 (jeve-jev#66부터 대기열은 이것 하나). CronJob은 `--outbox`로 이 이벤트를 읽는다 (`graph_load/outbox.py`).
+
+1. `pending`(또는 lease 15분이 지난 `sending`) 이벤트를 `sending`으로 잡고 커밋
+2. 그 뒤 RDS 스냅샷을 읽음. 잡은 이벤트는 이미 커밋된 것이라 변경이 스냅샷에 다 들어 있음
+3. 무엇을 할지 고름 (`load.plan`)
+
+| 상황 | 하는 일 |
+|---|---|
+| Meta 없음, `--force`, 마스터·기준일·임베딩 모델이 바뀜 | 전체 교체 (지금과 같음) |
+| 사람만 고친 뒤 마지막 전체 교체가 `--full-every-hours`(기본 24시간)보다 오래됨 | 전체 교체 (이벤트를 안 남기는 변경 바로잡기) |
+| 데이터가 같음 | 그래프 그대로, 이벤트만 `sent` |
+| 데이터가 바뀌었고 이벤트가 있음 | 이벤트가 가리킨 사람만 고침: Person 노드, 그 사람의 `PARTICIPATED_IN`·`PRE_HIRE_SERVED`·`HAS_SKILL`, 그 사람에게 닿은 `WORKED_WITH`. RDS에서 사라진 사람은 노드도 지움 |
+| 데이터가 바뀌었는데 이벤트가 없음 | 전체 교체 (예: 이름만 바뀐 사람, 놓친 이벤트) |
+
+4. Neo4j에 커밋한 뒤 잡은 이벤트를 `sent`로. 실패하면 `pending`으로 되돌리고 `last_error`에 오류 이름, 5번 넘게 실패하면 `failed`
+
+- 이벤트 내용(payload)은 쓰지 않고 "누가 바뀌었는지"만 본다. 그 사람의 지금 값은 스냅샷에서 `rules`로 다시 만들어서, 이벤트 순서가 섞이거나 같은 이벤트를 두 번 봐도 결과가 같다
+- 사람만 고칠 때 Meta의 `data_version`을 새 값으로, `patched_at`을 지금으로 바꾼다. 전체 교체 때는 Meta를 새로 만들어 `patched_at`이 없어진다
+- `graph-load-rds` 계정 권한 (관리자 계정으로 한 번). 없으면 경고만 찍고 전체 교체 방식으로 돈다
+
+  ```sql
+  GRANT USAGE ON SCHEMA ops TO graph_reader;
+  GRANT SELECT, UPDATE (status, attempt_count, locked_by, lease_token, lease_expires_at, last_error, sent_at)
+    ON ops.outbox TO graph_reader;
+  ```
+
+- 수동 Job(`k8s/graph-reload-job.yaml`)은 `--outbox` 없이 전체 교체만 한다
+
 ## 기준값 (2026-12-03 RDS)
 
 | 항목 | 값 |
