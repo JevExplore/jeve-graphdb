@@ -38,6 +38,8 @@ def data():
                                        "career": to_date(person["start_year"]),
                                        "held": {h["tech_id"] for h in person["held_tech"]}}
         for r in person["project"]:
+            if r["pre_hire"] and not str(r["client_id"] or "").strip():
+                continue  # 적재기도 고객사 없는 입사 전 이력에는 PRE_HIRE_SERVED 선을 만들지 않는다 (graph_load/rules.py)
             row = {"person": person["person_id"], "pre_hire": r["pre_hire"], "project": r["project_id"],
                    "role_ids": set(r["role_ids"]), "tech_ids": set(r["tech_ids"]),
                    "start": to_date(r["period_start"]), "end": to_date(r["period_end"])}
