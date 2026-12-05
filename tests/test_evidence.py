@@ -94,6 +94,15 @@ def test_ranking_anchor_shows_pre_hire_history():
     assert len(cyphers) == 1
 
 
+def test_worked_with_place_adds_shared_project_paths():
+    """같이 일한 곳이 있으면(#144) 함께 일함 선에 더해 그 곳에서 같이 한 프로젝트로 가는 두 사람의 참여 선을 그린다."""
+    cyphers, _ = evidence_queries(CASES["함께 일함"], ["V0002"])
+    assert len(cyphers) == 1
+    cyphers, _ = evidence_queries(CASES["함께 일함 + 고객사 (하이닉스에서 같이)"], ["V0002"])
+    assert len(cyphers) == 2 and "pj.id IN w.project_ids" in cyphers[1]
+    assert "(p)-[r:PARTICIPATED_IN]->(pj:Project)<-[:PARTICIPATED_IN]-(o)" in cyphers[1]
+
+
 # ---------------------------------------------------------------- Neo4j에서 실행
 
 @pytest.fixture(scope="module")
@@ -220,3 +229,15 @@ def test_compare_paths_from_both_sides(run_cypher):
     found = {person: set().union(*(roles[i] for i in edges)) for person, edges in got["paths"].items()}
     assert all("R0003" in codes for codes in found.values())
     assert any("R0013" in codes for codes in found.values())
+
+
+def test_worked_with_place_paths_only_there(run_cypher):
+    """하이닉스에서 같이 일한 사람: 근거의 프로젝트는 모두 하이닉스 프로젝트이고, 사람마다 그 프로젝트 참여 선이 있다."""
+    name = "함께 일함 + 고객사 (하이닉스에서 같이)"
+    ids = answer_ids(run_cypher, name)[:10]
+    assert ids
+    got = graph(CASES[name], ids)
+    hynix = {e["source"] for e in got["edges"] if e["type"] == "FOR_CLIENT" and e["target"] == "C0007"}
+    joined = [e for e in got["edges"] if e["type"] == "PARTICIPATED_IN"]
+    assert joined and all(e["target"] in hynix for e in joined)
+    assert all(any(i.startswith(f"{p}-PARTICIPATED_IN-") for i in got["paths"][p]) for p in ids)

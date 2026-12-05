@@ -178,8 +178,17 @@ def resolve_projects(question, result, known, used):
     질문에 그 표현이 두 번 이상 나오면 고객사가 다른 프로젝트일 수 있어("한빛 통합시스템", "새빛 통합시스템") 따로 정한다."""
     settled = defaultdict(list)
     for named, block in [*((False, b) for b in parts(result["blocks"])), *((True, n) for n in result["names"])]:
-        field, value = projects.target(block) if block.get("type", "participation") == "participation" else (None, None)
+        field, value = projects.target(block)
         if not field:
+            continue
+        if block.get("type") == "program_all_stages":  # 비교 블록 양쪽에는 type이 없다
+            # 사업 전 단계는 사업 코드로만 정한다. 앞 판정 재사용(known, settled)은 프로젝트로 좁힌 값일 수 있어서 쓰지 않는다
+            projects.resolve(question, block)
+            to, after = projects.target(block)
+            if value["status"] != "confirmed" and after["status"] == "confirmed":
+                # 새로 정한 사업은 같은 표현의 Text2Cypher names에도 넘긴다. names는 사업 전 단계가 아니라 보기가 달라
+                # 사업이 빠지면 못 찾음으로 끝날 수 있다. 못 정한 names는 project 칸에 있어서 그 키로 둔다
+                settled[("project", value["text"], value.get("conditions"))].append((to, after))
             continue
         same = (field, value["text"], value.get("conditions"))
         if named and len(settled[same]) == 1 and len(spans(question, value["text"])) == 1:

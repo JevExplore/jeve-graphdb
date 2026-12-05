@@ -121,6 +121,16 @@ def test_two_programs_split():
     assert not any("client" in b for b in blocks)
 
 
+@pytest.mark.parametrize("names", [
+    {"client": {"match": "all", "texts": ["VEKTA", "SK네트웍스 상사 무역 시스템 구축"]}},
+    {"client": {"match": "any", "texts": ["VEKTA"]}, "project": {"text": "SK네트웍스 상사 무역 시스템 구축"}},
+])
+def test_program_and_project_split(names):
+    blocks = match({"blocks": [{"type": "participation", "negate": False, **names}]})["blocks"]
+    assert [{k: b[k]["codes"] for k in ("program", "project") if k in b} for b in blocks] == [
+        {"program": ["B0004"]}, {"project": ["P0001"]}]
+
+
 def participated(*names, match_="all", **extra):
     return {"type": "participation", "negate": False, "client": {"match": match_, "texts": list(names)}, **extra}
 
@@ -154,8 +164,9 @@ def test_either_names_moving_out_unsupported(texts):
         match({"blocks": [block]})
 
 
-def test_compare_side_with_two_programs_unsupported():
-    side = {"client": {"match": "all", "texts": ["SOFA", "KEPLA"]}}
+@pytest.mark.parametrize("name", ["KEPLA", "SK네트웍스 상사 무역 시스템 구축"])
+def test_compare_side_with_two_names_unsupported(name):
+    side = {"client": {"match": "all", "texts": ["SOFA", name]}}
     with pytest.raises(Unsupported, match="비교"):
         match({"blocks": [{"type": "compare", "negate": False, "left": side, "metric": "days"}]})
 

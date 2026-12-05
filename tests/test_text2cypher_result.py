@@ -100,6 +100,29 @@ def test_bad_aggregate_shape(rows):
         shaped(rows, AVG, total=1)
 
 
+@pytest.mark.parametrize("rows", [
+    [{"role_id": "R0001", "role_name": "PM", "avg_days": 700.5}],
+    [{"domain_id": "D0001", "domain_name": "통신", "median_days": 365, "people": 4}],
+])
+def test_aggregate_legacy_group_table(rows):
+    """#142 전에 저장된 Text2Cypher 평균·합계(항목별 계산 표)는 다시 열 때만 전처럼 표로 받는다 (#145). 새 검색은 value, people."""
+    out = shaped(rows, AVG, total=1, saved=True)
+    assert out["shape"] == {"type": "table", "kind": next(iter(rows[0]))[:-3]} and out["rows"] == rows
+    with pytest.raises(BadShape):
+        shaped(rows, AVG, total=1)
+
+
+@pytest.mark.parametrize("rows", [
+    [{"role_id": "R0001", "role_name": "PM"}],                                   # 계산값 칸 없음
+    [{"role_id": "R0001", "role_name": "PM", "description": "설명"}],             # 뒤 칸이 수가 아님
+    [{"role_id": "R0001", "role_name": "PM", "people": 3}],                       # 인원수만 있음
+    [{"person_id": "V0001", "person_name": "이름", "avg_days": 1.0}],             # 사람 표는 예전 모양이 아님
+])
+def test_aggregate_legacy_needs_group_and_value(rows):
+    with pytest.raises(BadShape):
+        shaped(rows, AVG, total=1, saved=True)
+
+
 BY_ROLE = {"type": "group_count", "by": "role"}
 
 
@@ -147,3 +170,56 @@ def test_group_count_legacy_columns(by, rows, kind):
 def test_group_count_legacy_needs_matching_kind_and_count(by, rows):
     with pytest.raises(BadShape):
         shaped(rows, {"type": "group_count", "by": by}, total=1)
+
+
+@pytest.mark.parametrize("by", [["role"], {"role": 1}, None, 3, "season"])
+@pytest.mark.parametrize("rows", [
+    [{"role_id": "R0001", "role_name": "PM", "count": 3}],                       # 예전 칸
+    [{"group_id": "R0001", "group_name": "PM", "count": 3}],                     # 지금 칸
+])
+def test_group_count_broken_by_is_bad_shape(by, rows):
+    """손상된 기록의 by가 목록, dict, 모르는 기준이면 칸 모양과 상관없이 TypeError(500) 대신 BadShape(409) (#145)."""
+    with pytest.raises(BadShape):
+        shaped(rows, {"type": "group_count", "by": by}, total=1)
+
+
+TOP = {"type": "top_n", "n": 3, "by": "days"}
+
+
+@pytest.mark.parametrize("rows", [
+    [{"person_id": "V0001", "person_name": "이름", "value": 1200}, {"person_id": "V0002", "person_name": "이름", "value": 800.5}],
+    [{"person_id": "V0001", "person_name": "이름", "client": "SKT", "value": 7}],            # value가 셋째 칸이 아니어도 됨
+])
+def test_top_n_ranked(rows):
+    """"또는" 순위 질문의 Text2Cypher 응답은 순위값 value(수) 칸이 있어야 한다 (#145)."""
+    assert shaped(rows, TOP, total=len(rows))["shape"] == {"type": "table", "kind": "person"}
+
+
+@pytest.mark.parametrize("rows", [
+    [{"person_id": "V0001", "person_name": "이름"}],                                          # 사람 목록만
+    [{"person_id": "V0001", "person_name": "이름", "value": "1200"}],                         # 수가 아님
+    [{"person_id": "V0001", "person_name": "이름", "value": True}],
+    [{"person_id": "V0001", "person_name": "이름", "value": 3}, {"person_id": "V0002", "person_name": "이름", "value": None}],
+    [{"person_id": "V0001", "person_name": "이름", "value": None, "project_count": 7}],     # 다른 수 칸이 빈 순위값을 가리지 않음
+    [{"person_id": "V0001", "person_name": "이름", "days": 1200}],                          # 새 검색은 value 칸
+])
+def test_top_n_without_rank_value(rows):
+    with pytest.raises(BadShape):
+        shaped(rows, TOP, total=len(rows))
+
+
+@pytest.mark.parametrize("rows", [
+    [{"person_id": "V0001", "person_name": "이름"}],
+    [{"person_id": "V0001", "person_name": "이름", "days": 1200}],                          # 프롬프트 전 기록의 칸 이름
+])
+def test_saved_top_n_opens_without_rank_value(rows):
+    """순위값 검사(#145) 전에 저장된 순위 기록은 다시 열 수 있다. 저장할 때 통과한 모양이라서."""
+    assert shaped(rows, TOP, total=1, saved=True)["shape"] == {"type": "table", "kind": "person"}
+
+
+def test_group_kinds_follow_block_conversion():
+    """항목별 세기 by → 노드 종류는 build.py의 GROUP_KEYS에서 읽는다 (#145)."""
+    from cypher_conversion.build import GROUP_KEYS
+    from text2cypher.result import GROUP_KINDS, KINDS
+    assert GROUP_KINDS == {"role": "role", "tech": "skill", "client": "client", "domain": "domain", "program": "program"}
+    assert set(GROUP_KINDS) == set(GROUP_KEYS) and set(GROUP_KINDS.values()) <= KINDS

@@ -15,7 +15,7 @@
 |---|---|---|
 | participation | 사내 프로젝트 참여. "~프로젝트 한", "~에서 PM 한", "~쓴 프로젝트", "~를 N년 한" | project, client, domain, role, tech, period, min_count, min_years, max_years |
 | has_skill | 기술 보유. "보유한", "할 줄 아는", "잘하는", "조금 써본", "기술 + 프로젝트 N개" | tech, min_proficiency, max_proficiency, min_project_count, max_project_count |
-| worked_with | 특정 사람과 함께 일한 사람 | person, min_shared_projects |
+| worked_with | 특정 사람(person, 사람 이름)과 함께 일한 사람. 같이 한 프로젝트의 조건("홍길동이랑 SKT에서 같이 일한", "홍길동이랑 자바 프로젝트 같이 한")도 이 블록에 적는다. 찾는 사람의 역할과 기술("같이 일한 PM", "같이 일한 자바 개발자")은 participation 블록을 따로 만든다 | person, min_shared_projects, project, client, domain, tech |
 | program_all_stages | 사업의 모든 단계(처음부터 끝까지)를 한 사람 | project |
 | pre_hire | "입사 전에" 한 일 | client, domain, role, tech, period |
 | person | 특정 사람 한 명을 보여 달라 | person |
@@ -68,7 +68,7 @@
 - COMPARE: 사람끼리 비교("홍길동보다 경력이 긴", "홍길동이랑 김철수 중에 더 많이")나 compare로 못 나타내는 비교("만큼", "같은", "2배", "3개 더 많이"). compare 블록은 쓰지 않고, 비교하는 경험을 빠짐없이 participation 블록으로 넣는다
 - AGG: 중앙값, 기간이 아닌 평균·합계처럼 답 모양으로 못 하는 계산. worked_with 없이 "같이 한 프로젝트가 많은"도 AGG
 - PATH: "일한 사람들과 일한 사람"처럼 여러 단계
-- OTHER: 사람이 아닌 것을 묻는 질문
+- OTHER: 사람이 아닌 것을 묻는 질문, 같이 일한 시기("작년에 홍길동이랑 같이 일한")가 조건인 질문
 - NO_DATA: 데이터에 없는 정보를 조건으로 묻는 질문. 데이터에 있는 정보는 프로젝트 이력(프로젝트, 사업, 고객사, 도메인, 역할, 기술, 기간), 기술 보유와 숙련도, 함께 일한 사람, 입사 전 이력, 입사일, 총 경력뿐이다. 자격증, 학력, 거주지, 연봉, 나이 같은 정보가 조건이면 NO_DATA다. missing에 없는 정보 이름을 짧게 적고 ("서울 사는" → "거주지"), blocks는 비운다.
 
 fallback이 있으면(NO_DATA 제외) 질문에 나온 사람, 고객사, 사업, 프로젝트 이름을 names에 질문에 나온 순서대로 모두 적는다.

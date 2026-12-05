@@ -286,6 +286,30 @@ def test_replay_opens_legacy_group_count(replay_env, monkeypatch):
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 
+def test_replay_opens_legacy_aggregate_table(replay_env, monkeypatch):
+    """#142 전에 저장된 Text2Cypher 평균 표(role_id, role_name, avg_days)는 지금 0행이어도 다시 열린다 (#145)."""
+    params = stored_params(fallback={"reason": "AGG"})
+    params["result"]["answer_shape"] = {"type": "aggregate", "func": "avg", "field": "days"}
+    body = server.Replay(questions=["q"], cypher="MATCH (r:Role) RETURN r.id AS role_id, r.name AS role_name, 1.0 AS avg_days",
+                         cypher_params=params, user_id="u1")
+    for rows in ([{"role_id": "R0001", "role_name": "PM", "avg_days": 700.5}], []):
+        monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False, rows=rows: (
+            rows, False, ["role_id", "role_name", "avg_days"]))
+        status, got = call_result(server.post_replay(body, x_internal_token=None))
+        assert status == 200 and got["shape"] == {"type": "table", "kind": "role"} and got["total"] == len(rows)
+
+
+def test_replay_rejects_broken_group_count_by(replay_env, monkeypatch):
+    """지금 칸(group_id, group_name, count)이어도 저장된 by가 깨져 있으면 409 (#145)."""
+    params = stored_params(fallback={"reason": "AGG"})
+    params["result"]["answer_shape"] = {"type": "group_count", "by": ["role"]}
+    body = server.Replay(questions=["q"], cypher="MATCH (r:Role) RETURN r.id AS group_id, r.name AS group_name, 1 AS count",
+                         cypher_params=params, user_id="u1")
+    monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
+        [{"group_id": "R0001", "group_name": "PM", "count": 3}], False, ["group_id", "group_name", "count"]))
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
 def test_replay_keeps_good_or_group_in_decomposed(replay_env, monkeypatch):
     """번호가 맞으면(1 이상 정수) 그대로 다시 연다."""
     monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (

@@ -78,6 +78,16 @@ CASES = {
 
     "함께 일함": query(block("worked_with", person=v("V0001"))),
     "함께 일함 3번 이상": query(block("worked_with", person=v("V0001"), min_shared_projects=3)),
+    # 같이 일한 곳 (#144). 같이 한 프로젝트 중 그 곳의 프로젝트만 본다
+    "함께 일함 + 고객사 (하이닉스에서 같이)": query(block("worked_with", person=v("V0001"), client=any_of(v("C0007")))),
+    "함께 일함 + 도메인": query(block("worked_with", person=v("V0001"), domain=any_of(v(PUBLIC)))),
+    "함께 일함 + 사업": query(block("worked_with", person=v("V0001"), program=v("B0017"))),
+    "함께 일함 + 고객사 2번 이상": query(block("worked_with", person=v("V0001"), client=any_of(v(SK_INNO)), min_shared_projects=2)),
+    "함께 일함 + 고객사 + 세기": query(block("worked_with", person=v("V0001"), client=any_of(v("C0007"))), shape="count"),
+    "고객사에서 같이 제일 많이 한 3명": query(block("worked_with", person=v("V0001"), client=any_of(v(SK_INNO))),
+                                   shape="top_n", n=3, by="shared_project_count"),
+    "같이 일한 곳 NOT": query(part(client=any_of(v(SK_INNO))),
+                         {**block("worked_with", person=v("V0001"), client=any_of(v(SK_INNO))), "negate": True}),
 
     "사업 전 단계 (프로젝트 3개)": query(block("program_all_stages", program=v("B0012"))),
     "사업 전 단계 (프로젝트 7개)": query(block("program_all_stages", program=v("B0003"))),
@@ -360,6 +370,9 @@ BAD_QUERIES = {
     "기간 범위 거꾸로": query(part(client=SKT_ANY, period={"kind": "range", "from": "2023-01-01", "to": "2020-12-31"})),
     "입사 전 기간 범위 거꾸로": query(block("pre_hire", client=SKT_ANY,
                                            period={"kind": "range", "from": "2023-01-01", "to": "2020-12-31"})),
+    "함께 일함 고객사 확정 안 됨": query(block("worked_with", person=v("V0001"),
+                                             client=any_of({**v("C0007"), "status": "candidates"}))),
+    "함께 일함 역할 칸": query(block("worked_with", person=v("V0001"), role=any_of(v(PM)))),
     "or_group 0": query(grouped(0, part(client=SKT_ANY)), grouped(0, part(role=any_of(v(PM))))),
     "or_group 문자열": query(grouped("1", part(client=SKT_ANY)), grouped("1", part(role=any_of(v(PM))))),
     "or_group True": query(grouped(True, part(client=SKT_ANY))),
@@ -416,6 +429,29 @@ def test_measured_anchor_takes_pre_hire_only_people():
     assert where.count(f"OR {pre_only}") == 1  # 맨 앞 블록만
     cypher, _ = build_cypher(query(part(program=v("B0011")), shape="top_n", n=3, by="days"))
     assert pre_only not in cypher  # 사업 조건은 입사 전 이력에 걸 수 없다
+
+
+def test_worked_with_place_counts_shared_projects_there():
+    """"OO님이랑 하이닉스에서 같이 일한"(#144): 같이 한 프로젝트(w.project_ids) 중 하이닉스 프로젝트가 하나 이상.
+    곳이 없으면 지금처럼 선의 shared_project_count를 그대로 본다."""
+    cypher, params = build_cypher(CASES["함께 일함 + 고객사 (하이닉스에서 같이)"])
+    assert ("size(COLLECT { MATCH (p)-[r:PARTICIPATED_IN]->(pj:Project) WHERE pj.id IN w.project_ids "
+            "AND EXISTS { (pj)-[:FOR_CLIENT]->") in cypher and "RETURN DISTINCT pj.id" in cypher
+    assert ["C0007"] in params.values()
+    cypher, _ = build_cypher(CASES["함께 일함 + 고객사 2번 이상"])
+    assert "w.shared_project_count" not in cypher
+    cypher, _ = build_cypher(CASES["함께 일함 3번 이상"])
+    assert "w.shared_project_count >= " in cypher and "pj.id IN w.project_ids" not in cypher
+    cypher, _ = build_cypher(CASES["고객사에서 같이 제일 많이 한 3명"])
+    assert cypher.count("pj.id IN w.project_ids") == 2  # 거르기와 순위 모두 그 고객사 프로젝트만
+
+
+def test_worked_with_tech_is_on_searched_persons_shared_project():
+    """"박서준이랑 자바 프로젝트 같이 한"(#144): 같이 한 프로젝트 중 찾는 사람이 자바를 쓴 프로젝트가 하나 이상.
+    기술은 찾는 사람의 참여 선(r)에 있어서 선부터 잇는다."""
+    cypher, params = build_cypher(query(block("worked_with", person=v("V0001"), tech=all_of(v("T0001")))))
+    assert "MATCH (p)-[r:PARTICIPATED_IN]->(pj:Project) WHERE pj.id IN w.project_ids AND " in cypher
+    assert "r.tech_ids" in cypher and ["T0001"] in params.values()
 
 
 @pytest.mark.parametrize("name", BAD_QUERIES)
@@ -612,3 +648,11 @@ def test_current_matches_dates_on_graph(run_cypher):
                         "WHERE r.start <= date($day) AND (r.end IS NULL OR r.end > date($day)) "
                         "RETURN count(DISTINCT p) AS n", {"day": AS_OF})[0]["n"]
     assert got == [{"count": people}]
+
+
+def test_worked_with_place_keeps_scope_with_zero_minimum():
+    """최소 횟수 0이어도 같이 일한 곳 조건은 빠지지 않는다 (그 곳 프로젝트 하나 이상). 곳이 없으면 0은 그대로 (#144)."""
+    cypher, params = build_cypher(query(block("worked_with", person=v("V0001"), client=any_of(v("C0007")), min_shared_projects=0)))
+    assert "pj.id IN w.project_ids" in cypher and ") >= 1" in cypher and 0 not in params.values()
+    cypher, params = build_cypher(query(block("worked_with", person=v("V0001"), min_shared_projects=0)))
+    assert "w.shared_project_count >= " in cypher and 0 in params.values()
