@@ -24,7 +24,9 @@ def to_date(text):
 
 
 @cache
-def data():
+def data(unlinked_pre_hire=False):
+    """(사람, 이력 줄). 고객사 없는 입사 전 이력은 PRE_HIRE_SERVED 선이 없어서 뺀다.
+    unlinked_pre_hire면 그 줄도 둔다 (HAS_SKILL.project_count는 final.person_tech에서 따로 적재해 그 줄도 센다)."""
     projects = {p["id"]: p for p in read("n_master/project_master.json")}
     programs = {}
     for g in read("n_master/program.json"):
@@ -38,7 +40,7 @@ def data():
                                        "career": to_date(person["start_year"]),
                                        "held": {h["tech_id"] for h in person["held_tech"]}}
         for r in person["project"]:
-            if r["pre_hire"] and not str(r["client_id"] or "").strip():
+            if r["pre_hire"] and not str(r["client_id"] or "").strip() and not unlinked_pre_hire:
                 continue  # 적재기도 고객사 없는 입사 전 이력에는 PRE_HIRE_SERVED 선을 만들지 않는다 (graph_load/rules.py)
             row = {"person": person["person_id"], "pre_hire": r["pre_hire"], "project": r["project_id"],
                    "role_ids": set(r["role_ids"]), "tech_ids": set(r["tech_ids"]),
@@ -163,7 +165,7 @@ RANKS = {"상": 3, "중": 2, "하": 1}
 
 def skill_ok(block, person, tech):
     """보유 기술 하나가 숙련도, 프로젝트 수 조건에 맞는지. 프로젝트 수 = 그 기술을 쓴 이력 줄 수 (입사 전 포함)."""
-    _, rows = data()
+    _, rows = data(unlinked_pre_hire=True)
     n = sum(r["person"] == person and tech in r["tech_ids"] for r in rows)
     return ((not block.get("min_proficiency") or rank(n) >= RANKS[block["min_proficiency"]])
             and (not block.get("max_proficiency") or rank(n) <= RANKS[block["max_proficiency"]])
