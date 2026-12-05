@@ -139,6 +139,8 @@ CASES = {
     "입사 전에만 쓴 기술도 역할별 세기": query(part(tech=all_of(v("S0096"))), shape="group_count", by="role"),
     "입사 전에만 쓴 기술도 평균": query(part(tech=all_of(v("S0096"))), shape="aggregate", func="avg", field="days"),
     "일반 검색은 사내 이력만": query(part(tech=all_of(v("S0096")))),
+    "협업 횟수 순위의 참여 블록은 사내 이력만": query(part(tech=all_of(v("S0096"))), block("worked_with", person=v("V0002")),
+                                       shape="top_n", n=3, by="shared_project_count"),
     "평균 참여 기간": query(part(client=any_of(v(SKT))), shape="aggregate", func="avg", field="days"),
     "참여 기간 합": query(block("has_skill", tech=any_of(v(K8S))), shape="aggregate", func="sum", field="days"),
 
@@ -429,6 +431,8 @@ def test_measured_anchor_takes_pre_hire_only_people():
     assert where.count(f"OR {pre_only}") == 1  # 맨 앞 블록만
     cypher, _ = build_cypher(query(part(program=v("B0011")), shape="top_n", n=3, by="days"))
     assert pre_only not in cypher  # 사업 조건은 입사 전 이력에 걸 수 없다
+    cypher, _ = build_cypher(CASES["협업 횟수 순위의 참여 블록은 사내 이력만"])
+    assert pre_only not in cypher  # 함께 일함 선을 재니 참여 블록은 거르기만 한다
 
 
 def test_worked_with_place_counts_shared_projects_there():

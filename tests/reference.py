@@ -376,11 +376,11 @@ def grouped(blocks):
 
 def answer_today(query):
     people, _ = data()
-    shape_type = query["answer_shape"]["type"]
-    b = anchor(query) if shape_type in ("top_n", "group_count", "aggregate") else None
+    shape = query["answer_shape"]
+    shared_rank = shape["type"] == "top_n" and shape.get("by") == "shared_project_count"  # 함께 일함 선을 잰다
+    b = anchor(query) if shape["type"] in ("top_n", "group_count", "aggregate") and not shared_rank else None
     measured = b if b is not None and b["type"] == "participation" else None
     found = sorted(p for p in people if all(any(matches(b, p, measured) for b in group) for group in grouped(query["blocks"])))
-    shape = query["answer_shape"]
     if shape["type"] == "count":
         return [{"count": len(found)}]
     if shape["type"] == "group_count":

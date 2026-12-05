@@ -550,8 +550,12 @@ def block_condition(block, params, measured=False):
 
 def measured_anchor(query):
     """순위, 항목별 세기, 평균에서 재는 기준 참여 블록. 재는 값에 입사 전 이력이 들어가므로(2026-11-23 합의)
-    입사 전 이력만 있는 사람도 후보로 둔다 (#150). 일반 검색의 참여 블록은 지금처럼 사내 이력이 있어야 한다."""
-    if query["answer_shape"]["type"] not in MEASURED_SHAPES:
+    입사 전 이력만 있는 사람도 후보로 둔다 (#150). 일반 검색의 참여 블록은 지금처럼 사내 이력이 있어야 한다.
+    협업 횟수 순위는 함께 일함 선을 재고 참여 블록은 거르기만 하니 예외로 두지 않는다."""
+    shape = query["answer_shape"]
+    if shape["type"] not in MEASURED_SHAPES:
+        return None
+    if shape["type"] == "top_n" and shape.get("by") == "shared_project_count":
         return None
     b = anchor(query)
     return b if b is not None and b["type"] == "participation" else None

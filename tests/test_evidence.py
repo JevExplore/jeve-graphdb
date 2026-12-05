@@ -92,6 +92,8 @@ def test_ranking_anchor_shows_pre_hire_history():
     assert len(cyphers) == 2 and "PRE_HIRE_SERVED" in cyphers[1]
     cyphers, _ = evidence_queries(CASES["일반 검색은 사내 이력만"], ["V0001"])
     assert len(cyphers) == 1
+    cyphers, _ = evidence_queries(CASES["협업 횟수 순위의 참여 블록은 사내 이력만"], ["V0001"])
+    assert not any("PRE_HIRE_SERVED" in c for c in cyphers)
 
 
 def test_worked_with_place_adds_shared_project_paths():
