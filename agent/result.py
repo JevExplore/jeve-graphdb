@@ -3,7 +3,7 @@ from collections import Counter
 
 from neo4j.exceptions import ClientError
 
-from cypher_conversion.build import and_blocks, months
+from cypher_conversion.build import OVERLAPPING, and_blocks, codes, months
 from cypher_conversion.evidence import empty, graph
 from cypher_conversion.graph_format import as_date, nodes, ym
 from cypher_conversion.run import run_cypher
@@ -17,10 +17,13 @@ SKILL_QUESTION = "이 중 {} 기술을 보유한 사람"
 HISTORY_BLOCKS = {"participation", "pre_hire", "program_all_stages"}
 NO_ROLE_QUESTION = {"role", "min_count", "min_years", "max_years"}  # 역할을 더하면 그대로거나 "PL로 5번 이상"처럼 너무 좁아지는 조건
 
-# 프로젝트가 하나뿐인 사업은 단계가 없는 것으로 본다
-PROGRAM_WORK = """MATCH (p:Person)-[r:PARTICIPATED_IN]->(:Project)-[s:IN_PROGRAM]->(g:Program {id: $program}) WHERE p.id IN $ids
-RETURN p.id AS id, COLLECT { MATCH (o:Role) WHERE o.id IN r.role_ids RETURN o.name ORDER BY o.id } AS roles,
-       CASE WHEN COUNT { (:Project)-[:IN_PROGRAM]->(g) } > 1 THEN s.order END AS phase ORDER BY s.order"""
+# 프로젝트가 하나뿐인 사업은 단계가 없는 것으로 본다. {shared}는 같이 일한 사업일 때 상대와 같이 한 단계만 남기는 조건
+PROGRAM_WORK = """MATCH (p:Person)-[r:PARTICIPATED_IN]->(pj:Project)-[s:IN_PROGRAM]->(g:Program {{id: $program}}) WHERE p.id IN $ids{shared}
+RETURN p.id AS id, COLLECT {{ MATCH (o:Role) WHERE o.id IN r.role_ids RETURN o.name ORDER BY o.id }} AS roles,
+       CASE WHEN COUNT {{ (:Project)-[:IN_PROGRAM]->(g) }} > 1 THEN s.order END AS phase ORDER BY s.order"""
+# 같이 한 프로젝트 중 상대와 기간이 겹친 선 (#161과 같은 기준)
+SHARED_STAGE = (" AND EXISTS { MATCH (p)-[w:WORKED_WITH]-(o:Person) WHERE o.id IN $partners AND pj.id IN w.project_ids "
+                f"AND {OVERLAPPING} }}")
 
 
 def details(result, ids, today):
@@ -28,7 +31,8 @@ def details(result, ids, today):
     found = context(result, today)
     evidence, notes = related(result, ids, today) if ids else (empty(), [])
     del evidence["truncated"]
-    return {"context": found, "people": people(ids, evidence, found["program"]), "evidence": evidence,
+    return {"context": found, "people": people(ids, evidence, found["program"], partners(result, found["program"])),
+            "evidence": evidence,
             "follow_ups": follow_ups(result, evidence) if ids else []}, notes
 
 
@@ -84,15 +88,29 @@ def own_roles(evidence):
             for i, path in evidence["paths"].items()}
 
 
-def people(ids, evidence, program):
-    """사업을 물었으면 그 사업에서 맡은 역할과 단계, 아니면 근거 이력에서 맡은 역할."""
+def partners(result, program):
+    """사업이 같이 일한 곳(#144)으로 왔으면 그 함께 일함 블록의 상대 코드, 아니면 None.
+    "홍길동이랑 B사업에서 같이 일한"이면 카드에 홍길동과 같이 한 단계만 보여 준다 (#162)."""
+    if not program:
+        return None
+    found = [c for b in and_blocks(result["blocks"])
+             if b["type"] == "worked_with" and not b.get("negate") and b.get("program")
+             and program["code"] in codes(b["program"]) for c in codes(b["person"])]
+    return sorted(set(found)) or None
+
+
+def people(ids, evidence, program, partner_ids=None):
+    """사업을 물었으면 그 사업에서 맡은 역할과 단계, 아니면 근거 이력에서 맡은 역할.
+    partner_ids가 있으면(같이 일한 사업) 그 사람들과 같이 한 단계만."""
     persons = {n["id"]: n for n in evidence["nodes"]}
     found = own_roles(evidence)
     roles = {i: [r["name"] for r in found[i]] for i in ids}
     phases = {i: [] for i in ids}
     if program and ids:
         roles = {i: [] for i in ids}
-        for row in run_cypher(PROGRAM_WORK, {"ids": ids, "program": program["code"]}):
+        cypher = PROGRAM_WORK.format(shared=SHARED_STAGE if partner_ids else "")
+        params = {"ids": ids, "program": program["code"], **({"partners": partner_ids} if partner_ids else {})}
+        for row in run_cypher(cypher, params):
             roles[row["id"]] += row["roles"]
             phases[row["id"]] += [f"{row['phase']}차"] if row["phase"] else []
     return [person(persons[i], roles[i], phases[i]) for i in ids if i in persons]
