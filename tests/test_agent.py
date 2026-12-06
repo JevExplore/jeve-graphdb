@@ -300,6 +300,33 @@ def test_base_date(monkeypatch, found, day):
     assert server.base_date() == day
 
 
+def test_base_date_updates_version_on_patched_at(monkeypatch):
+    """outbox 부분 적재로 loaded_at은 같고 patched_at만 바뀌어도 data.version이 달라져 인물명 캐시가 갱신된다."""
+    from query_normalization import data
+
+    seen_cypher = []
+    responses = iter([
+        [{"day": Date(2026, 12, 1), "loaded_at": "2026-12-06T00:00:00Z", "patched_at": None}],
+        [{"day": Date(2026, 12, 1), "loaded_at": "2026-12-06T00:00:00Z", "patched_at": "2026-12-06T00:05:00Z"}],
+    ])
+
+    def fake_run(cypher, params):
+        seen_cypher.append(cypher)
+        return next(responses)
+
+    monkeypatch.setattr(server, "run_cypher", fake_run)
+    token = data.version.set(None)
+    try:
+        server.base_date()
+        v1 = data.version.get()
+        server.base_date()
+        v2 = data.version.get()
+    finally:
+        data.version.reset(token)
+    assert "m.patched_at" in seen_cypher[0]
+    assert v1 != v2
+
+
 @pytest.mark.needs_data
 def test_previous_session(agent):
     redis, outputs, _ = agent
