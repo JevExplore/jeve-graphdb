@@ -6,7 +6,7 @@
 노드
 
 - `Person` 사람: `id`, `name`, `ax_start_year`(입사일, date), `start_year`(경력 시작일, date)
-- `Project` 사내 프로젝트: `id`, `name`, `start`, `end`(계약 시작일, 종료일, date). 참여 인원 수 속성은 없다. 인원은 참여 선을 세서 구한다
+- `Project` 사내 프로젝트: `id`, `name`, `start`, `end`(계약 시작일, 종료일, date). 참여 인원 수 속성은 없다. 인원은 참여한 사람을 중복 없이 센다 (`count(DISTINCT p)`, 같은 사람이 두 번 참여하면 선이 두 개라서)
 - `Client` 고객사: `id`, `name`(정식 이름, 예: 에스케이브로드밴드), `official_name`(화면 이름, 예: SK브로드밴드), `abbr`(약칭), `dart_code`
 - `Program` 사업 (여러 단계 프로젝트 묶음): `id`, `name`, `type`
 - `Domain` 도메인 (업종): `id`, `name`
@@ -19,7 +19,7 @@
 
 - `(Person)-[:PARTICIPATED_IN]->(Project)` 사내 참여 이력 한 줄
   - `start`, `end`(참여 기간, date), `days`(양 끝을 포함한 일수), `role_ids`(역할 코드 목록), `tech_ids`(그 프로젝트에서 쓴 기술 코드 목록)
-  - `duration_months`: 날짜 없이 개월 수만 적힌 이력에만 있다. 그 이력에는 `start`, `end`, `days`가 없다
+  - `duration_months`: 시작일, 종료일 중 하나라도 없는 이력에 개월 수가 적혀 있으면 있다. 날짜가 하나만 있을 수도 있고, `days`는 두 날짜가 다 있을 때만 있다
   - `period_end_type`: `recorded`, 또는 종료일이 기준일 뒤인 예정 종료면 `planned`
   - 같은 사람이 같은 프로젝트에 두 번 참여하면 선도 두 개다
 - `(Person)-[:PRE_HIRE_SERVED]->(Client)` 입사 전 이력 한 줄: 사내 참여 선과 같은 속성 + `domain_id`
@@ -54,7 +54,7 @@
 
 - 입사 전 이력(`PRE_HIRE_SERVED`)도 기간, 프로젝트 수, 고객사 수 계산에 넣는다. 사업, 프로젝트 조건은 사내 이력만 맞을 수 있다.
 - 종료일(`end`)이 없으면 진행 중으로 보고 오늘까지로 친다: `coalesce(r.end, date($today))`.
-- 시작일(`start`)이 없는 이력은 기간 계산과 순서 비교에서 뺀다. 날짜 없이 개월 수(`duration_months`)만 있는 이력도 기간 합과 날짜 조건에 넣지 않는다. 프로젝트 수에는 센다.
+- 시작일(`start`)이 없는 이력은 기간 계산과 순서 비교에서 뺀다. 날짜 조건은 `duration_months`가 아니라 필요한 날짜 속성(`start`, `end`)을 직접 본다. 두 날짜가 모두 없는 이력(개월 수만 있는 이력)은 날짜 조건에 맞지 않는 것으로 보고, 프로젝트 수에는 센다.
 - 기간 합에는 오늘까지 지난 기간만 넣는다. 아직 시작 안 한 이력(시작일이 오늘 뒤)은 빼고, 종료일이 오늘 뒤인 예정 이력은 오늘까지만 센다: `CASE WHEN coalesce(r.end, date($today)) > date($today) THEN date($today) ELSE coalesce(r.end, date($today)) END`. 선의 `days`는 예정 종료일까지 센 값이라 기간 합에 쓰지 않는다.
 - 기간 합은 겹친 기간을 한 번만 센다. 이력 한 줄의 날수는 시작일과 종료일을 모두 포함한다: `duration.inDays(r.start, end).days + 1`.
 - 1년은 365일이다.
