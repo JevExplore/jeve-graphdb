@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from graph_load import load, rules
+from graph_load import load, outbox, rules
 from graph_load.compare import diff, save, to_file
 from graph_load.rds import TABLES, columns, read_csv_dir, read_live_from, stringify
 
@@ -141,20 +141,23 @@ def test_read_csv_dir_stops_on_broken_files(tmp_path):
 
 
 class FakeTx:
-    def __init__(self, crossing=0, missing_endpoints=0):
-        self.crossing, self.missing_endpoints, self.cyphers = crossing, missing_endpoints, []
-        self._last_n = crossing
+    def __init__(self, crossing=0, missing_endpoints=0, other_graph_endpoints=0):
+        self.crossing, self.missing_endpoints, self.other_graph_endpoints = crossing, missing_endpoints, other_graph_endpoints
+        self.cyphers, self.endpoint_checks, self._last = [], [], {"n": crossing}
 
     def run(self, cypher, **params):
         self.cyphers.append(cypher)
-        if "RETURN count(n) AS n" in cypher:
-            self._last_n = max(0, len(params.get("ids", [])) - self.missing_endpoints)
+        if "AS found" in cypher:  # 부분 적재의 끝점 확인: (라벨, 찾을 id들)
+            ids = params.get("ids", [])
+            self.endpoint_checks.append((cypher.split(")")[0].split(":")[-1], ids))
+            found = max(0, len(ids) - self.missing_endpoints)
+            self._last = {"found": found, "managed": found - self.other_graph_endpoints}
         else:
-            self._last_n = self.crossing
+            self._last = {"n": self.crossing}
         return self
 
     def single(self):
-        return {"n": self._last_n}
+        return self._last
 
     def consume(self):
         pass
@@ -436,6 +439,33 @@ def test_patch_raises_missing_endpoint_when_master_node_absent():
     assert not any("DELETE" in c for c in tx.cyphers)  # 쓰기 전에 롤백·전체 적재 전환 신호
 
 
+def test_patch_checks_collaborator_person_but_not_the_ones_it_writes():
+    """협업 상대 Person(V0001)이 그래프에 있어야 WORKED_WITH가 만들어지므로 확인한다. 이번에 쓰는 V0002는 확인하지 않는다."""
+    tx = FakeTx()
+    graph = rules.build(two_people_tables())
+    load.patch(tx, graph, {"V0002"}, INFO)
+    assert ("Person", ["V0001"]) in tx.endpoint_checks
+    assert all("V0002" not in ids for _, ids in tx.endpoint_checks)
+
+
+def test_patch_raises_missing_endpoint_when_collaborator_person_is_new():
+    """확보한 뒤 새로 게시된 협업 상대는 스냅샷에는 있어도 그래프에는 없다. 건너뛰지 말고 전체 적재로 넘긴다 (이벤트를 sent로 하지 않음)."""
+    tx = FakeTx(missing_endpoints=1)
+    graph = rules.build(two_people_tables())
+    with pytest.raises(load.MissingEndpoint):
+        load.patch(tx, graph, {"V0002"}, INFO)
+    assert not any("DELETE" in c for c in tx.cyphers)
+
+
+def test_patch_stops_when_new_edge_would_touch_experimental_node():
+    """연결할 끝점이 다른 그래프 라벨(:Project:JevLab 등)을 함께 갖고 있으면 선을 만들지 않고 멈춘다."""
+    tx = FakeTx(other_graph_endpoints=1)
+    graph = rules.build(two_people_tables())
+    with pytest.raises(load.Crossing):
+        load.patch(tx, graph, {"V0002"}, INFO)
+    assert not any("DELETE" in c for c in tx.cyphers)
+
+
 class FakeClaim:
     def __init__(self, people):
         self.people, self.count, self.done = people, len(people), []
@@ -467,3 +497,29 @@ def test_outbox_is_not_claimed_on_dry_run(monkeypatch):
     monkeypatch.setattr(load.outbox, "claim", lambda: pytest.fail("dry-run은 RDS에 안 씀"))
     monkeypatch.setattr(load, "read_live", lambda: full_tables())
     run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--dry-run")
+
+
+class RecordingConn:
+    def __init__(self):
+        self.calls = []
+
+    def transaction(self):
+        import contextlib
+        return contextlib.nullcontext()
+
+    def execute(self, sql, params=None):
+        self.calls.append((sql, params))
+        return self
+
+    def fetchall(self):
+        return []
+
+
+def test_claim_caps_attempts_for_expired_leases_too():
+    """작업이 제한 시간으로 끊겨 finish를 못 부르면 이벤트가 sending에 남는다. 상한에 닿은 건 다시 잡지 않고 failed로."""
+    conn = RecordingConn()
+    outbox.claim_from(conn)
+    sql, params = conn.calls[0]
+    assert params["max"] == outbox.MAX_ATTEMPTS
+    assert "attempt_count >= %(max)s" in sql and "attempt_count < %(max)s" in sql
+    assert "'failed'" in sql.split("picked AS")[0]

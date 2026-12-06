@@ -1,7 +1,8 @@
 """RDS ops.outbox → Neo4j (#163). jev가 쓴 참여·사람 기술 이벤트로 바뀐 사람만 그래프에 다시 맞춘다.
 
 load.main --live --outbox 흐름
-1. claim: pending(또는 lease가 끝난 sending) 이벤트를 sending으로 바꾸고 커밋한다
+1. claim: pending(또는 lease가 끝난 sending) 이벤트를 sending으로 바꾸고 커밋한다. lease가 끝났는데 이미 MAX_ATTEMPTS번
+   잡은 이벤트(작업이 제한 시간으로 끊겨 finish를 못 부른 경우)는 다시 잡지 않고 failed로 돌린다
 2. 그 뒤에 RDS 스냅샷을 읽는다 (read_live). 잡은 이벤트는 이미 커밋된 것이라 그 변경이 스냅샷에 다 들어 있다
 3. load.plan이 전체 재적재 / 바뀐 사람만 / 건너뜀을 고른다
 4. Neo4j 커밋 뒤 finish(ok=True)로 sent. 실패하면 pending으로 되돌리고 MAX_ATTEMPTS번 넘으면 failed
@@ -21,10 +22,15 @@ LEASE = "15 minutes"
 CLAIM_LIMIT = 20000  # 한 번에 잡는 이벤트 수. 넘으면 남은 건 다음 주기에
 
 CLAIM = """
-WITH picked AS (
+WITH expired AS (
+    UPDATE ops.outbox
+       SET status = 'failed', locked_by = NULL, lease_token = NULL, lease_expires_at = NULL,
+           last_error = 'LeaseExpired'
+     WHERE status = 'sending' AND lease_expires_at < now() AND attempt_count >= %(max)s
+), picked AS (
     SELECT event_id FROM ops.outbox
-     WHERE status = 'pending'
-        OR (status = 'sending' AND lease_expires_at < now())
+     WHERE attempt_count < %(max)s
+       AND (status = 'pending' OR (status = 'sending' AND lease_expires_at < now()))
      ORDER BY created_at
      LIMIT %(limit)s
      FOR UPDATE SKIP LOCKED
@@ -76,7 +82,8 @@ def claim_from(conn, limit=CLAIM_LIMIT):
     """열린 연결(autocommit)로 이벤트를 잡는다. 잡은 게 없어도 Claim을 돌려준다."""
     token = uuid.uuid4()
     with conn.transaction():
-        rows = conn.execute(CLAIM, {"limit": limit, "worker": worker_name(), "token": token, "lease": LEASE}).fetchall()
+        rows = conn.execute(CLAIM, {"limit": limit, "worker": worker_name(), "token": token, "lease": LEASE,
+                                    "max": MAX_ATTEMPTS}).fetchall()
     return Claim(conn, token, {row[0] for row in rows}, len(rows))
 
 

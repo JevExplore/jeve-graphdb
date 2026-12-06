@@ -162,18 +162,25 @@ def patch(tx, graph, people, info):
         raise Crossing(f"부분 적재 대상에 다른 그래프 노드 또는 연결 {blocked}개. 지우면 같이 사라져서 멈춤")
 
     nodes, edges = person_rows(graph, people)
-    # 새 프로젝트·기술 등 마스터 끝점이 아직 그래프에 없으면 롤백 후 전체 적재로 전환한다
+    # 선을 만들 상대 노드가 이미 그래프에 있는지 본다. 이번에 MERGE할 사람은 빼고, 협업 상대 Person도 본다
+    # (확보한 뒤 새로 게시된 사람은 스냅샷에는 있어도 그래프에는 아직 없을 수 있음).
+    # 없으면 롤백 후 전체 적재로 전환하고, 실험 그래프 라벨이 같이 붙은 노드면 선을 만들지 않고 멈춘다
     label_of = {n["props"]["id"]: n["label"] for n in graph["nodes"]}
+    upserted = {n["props"]["id"] for n in nodes}
     needed_by_label = defaultdict(set)
     for e in edges:
         for endpoint in (e["source"], e["target"]):
             lbl = label_of[endpoint]
-            if lbl != "Person":
+            if lbl != "Person" or endpoint not in upserted:
                 needed_by_label[lbl].add(endpoint)
     for lbl, end_ids in needed_by_label.items():
-        found = tx.run(f"MATCH (n:{lbl}) WHERE n.id IN $ids RETURN count(n) AS n", ids=sorted(end_ids)).single()["n"]
-        if found != len(end_ids):
-            raise MissingEndpoint(f"{lbl} 노드 {len(end_ids) - found}개가 그래프에 없어 전체 적재로 전환")
+        counts = tx.run(f"MATCH (n:{lbl}) WHERE n.id IN $ids RETURN count(n) AS found, "
+                        f"count(CASE WHEN {MINE.format('n')} THEN 1 END) AS managed",
+                        ids=sorted(end_ids), managed=managed).single()
+        if counts["found"] != counts["managed"]:
+            raise Crossing(f"새로 만들 선의 {lbl} 끝점에 다른 그래프 노드가 있어 멈춤")
+        if counts["managed"] != len(end_ids):
+            raise MissingEndpoint(f"{lbl} 노드 {len(end_ids) - counts['managed']}개가 그래프에 없어 전체 적재로 전환")
 
     tx.run("MATCH (p:Person)-[r]->() WHERE p.id IN $ids AND type(r) IN $rels DELETE r",
            ids=ids, rels=list(PERSON_RELS)).consume()
