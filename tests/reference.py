@@ -24,7 +24,9 @@ def to_date(text):
 
 
 @cache
-def data():
+def data(unlinked_pre_hire=False):
+    """(사람, 이력 줄). 고객사 없는 입사 전 이력은 PRE_HIRE_SERVED 선이 없어서 뺀다.
+    unlinked_pre_hire면 그 줄도 둔다 (HAS_SKILL.project_count는 final.person_tech에서 따로 적재해 그 줄도 센다)."""
     projects = {p["id"]: p for p in read("n_master/project_master.json")}
     programs = {}
     for g in read("n_master/program.json"):
@@ -38,6 +40,8 @@ def data():
                                        "career": to_date(person["start_year"]),
                                        "held": {h["tech_id"] for h in person["held_tech"]}}
         for r in person["project"]:
+            if r["pre_hire"] and not str(r["client_id"] or "").strip() and not unlinked_pre_hire:
+                continue  # 적재기도 고객사 없는 입사 전 이력에는 PRE_HIRE_SERVED 선을 만들지 않는다 (graph_load/rules.py)
             row = {"person": person["person_id"], "pre_hire": r["pre_hire"], "project": r["project_id"],
                    "role_ids": set(r["role_ids"]), "tech_ids": set(r["tech_ids"]),
                    "start": to_date(r["period_start"]), "end": to_date(r["period_end"])}
@@ -129,11 +133,14 @@ def count_projects(rows):
     return len({r["project"] for r in rows if not r["pre_hire"]}) + sum(r["pre_hire"] for r in rows)
 
 
-def participation(block, person):
+def participation(block, person, pre_hire_too=False, started=False):
+    """pre_hire_too는 재는 질문의 기준 블록 (#150). 입사 전 이력만 있어도 맞는다.
+    started는 기간을 재는 질문. 그때 입사 전 이력은 기간 합에 드는(시작한) 것만 본다."""
     _, rows = data()
     mine = [r for r in rows if r["person"] == person and row_ok(block, r)]
     in_house = [r for r in mine if not r["pre_hire"]]
-    if not in_house:
+    pre = [r for r in mine if r["pre_hire"] and (not started or (r["start"] and r["start"] <= today()))]
+    if not (in_house or (pre_hire_too and pre)):
         return False
     if block.get("min_count") and count_projects(mine) < block["min_count"]:
         return False
@@ -158,7 +165,7 @@ RANKS = {"상": 3, "중": 2, "하": 1}
 
 def skill_ok(block, person, tech):
     """보유 기술 하나가 숙련도, 프로젝트 수 조건에 맞는지. 프로젝트 수 = 그 기술을 쓴 이력 줄 수 (입사 전 포함)."""
-    _, rows = data()
+    _, rows = data(unlinked_pre_hire=True)
     n = sum(r["person"] == person and tech in r["tech_ids"] for r in rows)
     return ((not block.get("min_proficiency") or rank(n) >= RANKS[block["min_proficiency"]])
             and (not block.get("max_proficiency") or rank(n) <= RANKS[block["max_proficiency"]])
@@ -283,7 +290,9 @@ BLOCKS = {
 }
 
 
-def matches(block, person):
+def matches(block, person, measured=None, started=False):
+    if block is measured:  # 재는 질문의 기준 참여 블록 (#150)
+        return participation(block, person, pre_hire_too=True, started=started) != bool(block.get("negate"))
     return BLOCKS[block["type"]](block, person) != bool(block.get("negate"))
 
 
@@ -373,8 +382,13 @@ def grouped(blocks):
 
 def answer_today(query):
     people, _ = data()
-    found = sorted(p for p in people if all(any(matches(b, p) for b in group) for group in grouped(query["blocks"])))
     shape = query["answer_shape"]
+    shared_rank = shape["type"] == "top_n" and shape.get("by") == "shared_project_count"  # 함께 일함 선을 잰다
+    b = anchor(query) if shape["type"] in ("top_n", "group_count", "aggregate") and not shared_rank else None
+    measured = b if b is not None and b["type"] == "participation" else None
+    started = shape["type"] == "aggregate" or (shape["type"] == "top_n" and shape.get("by") == "days")  # 기간을 잰다
+    found = sorted(p for p in people
+                   if all(any(matches(b, p, measured, started) for b in group) for group in grouped(query["blocks"])))
     if shape["type"] == "count":
         return [{"count": len(found)}]
     if shape["type"] == "group_count":

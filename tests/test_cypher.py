@@ -134,6 +134,13 @@ CASES = {
     "진행 중 참여자": query(part(period={"kind": "current"}), shape="count"),
     "진행 중 + 역할": query(part(role=any_of(v(PM)), period={"kind": "current"})),
     "진행 중 프로젝트 수 (입사 전 이력은 진행 중이 없음)": query(part(period={"kind": "current"}, min_count=1), shape="count"),
+    # 재는 질문의 기준 참여 블록은 입사 전 이력만 있어도 후보 (#150). V0001은 HP-UX(S0096)를 입사 전에만 씀
+    "입사 전에만 쓴 기술도 순위 후보": query(part(tech=all_of(v("S0096"))), shape="top_n", n=3, by="days"),
+    "입사 전에만 쓴 기술도 역할별 세기": query(part(tech=all_of(v("S0096"))), shape="group_count", by="role"),
+    "입사 전에만 쓴 기술도 평균": query(part(tech=all_of(v("S0096"))), shape="aggregate", func="avg", field="days"),
+    "일반 검색은 사내 이력만": query(part(tech=all_of(v("S0096")))),
+    "협업 횟수 순위의 참여 블록은 사내 이력만": query(part(tech=all_of(v("S0096"))), block("worked_with", person=v("V0002")),
+                                       shape="top_n", n=3, by="shared_project_count"),
     "평균 참여 기간": query(part(client=any_of(v(SKT))), shape="aggregate", func="avg", field="days"),
     "참여 기간 합": query(block("has_skill", tech=any_of(v(K8S))), shape="aggregate", func="sum", field="days"),
 
@@ -409,6 +416,37 @@ def test_compare_is_not_measured():
     q = CASES["비교 + 재는 블록 순위 (D71)"]
     assert build.anchor(q) is q["blocks"][0]
     assert build.anchor(query(*q["blocks"][1:])) is None
+
+
+def test_measured_anchor_takes_pre_hire_only_people():
+    """순위, 항목별 세기, 평균의 기준 참여 블록은 입사 전 이력만 있어도 맞는다 (#150). 일반 검색과 나머지 블록은 사내 이력."""
+    pre_only = "EXISTS { MATCH (p)-[r:PRE_HIRE_SERVED]->(c:Client)"
+    cypher, _ = build_cypher(CASES["입사 전에만 쓴 기술도 순위 후보"])
+    where = cypher[cypher.index("WHERE"):cypher.index("WITH")]
+    assert f"OR {pre_only}" in where
+    cypher, _ = build_cypher(CASES["일반 검색은 사내 이력만"])
+    assert pre_only not in cypher
+    cypher, _ = build_cypher(query(part(tech=all_of(v(JAVA))), part(tech=all_of(v("S0096"))), shape="top_n", n=3, by="days"))
+    where = cypher[cypher.index("WHERE"):cypher.index("WITH")]
+    assert where.count(f"OR {pre_only}") == 1  # 맨 앞 블록만
+    cypher, _ = build_cypher(query(part(program=v("B0011")), shape="top_n", n=3, by="days"))
+    assert pre_only not in cypher  # 사업 조건은 입사 전 이력에 걸 수 없다
+    cypher, _ = build_cypher(CASES["협업 횟수 순위의 참여 블록은 사내 이력만"])
+    assert pre_only not in cypher  # 함께 일함 선을 재니 참여 블록은 거르기만 한다
+
+
+def test_measured_days_takes_only_started_pre_hire():
+    """기간을 재는 질문(기간 순위, 평균)은 시작한 입사 전 이력이 있어야 그것만으로 후보가 된다.
+    시작일이 없는 입사 전 이력만 있는 사람이 0일로 끼지 않게. 횟수 순위, 항목별 세기는 시작 안 한 이력도 센다."""
+    def pre_only(cypher):
+        i = cypher.index("OR EXISTS { MATCH (p)-[r:PRE_HIRE_SERVED]->(c:Client)")
+        return cypher[i:cypher.index("}", i)]
+
+    started = "r.start <= date($today)"
+    for name in ("입사 전에만 쓴 기술도 순위 후보", "입사 전에만 쓴 기술도 평균"):
+        assert started in pre_only(build_cypher(CASES[name])[0])
+    for q in (CASES["입사 전에만 쓴 기술도 역할별 세기"], query(part(tech=all_of(v("S0096"))), shape="top_n", n=3)):
+        assert started not in pre_only(build_cypher(q)[0])
 
 
 def test_worked_with_place_counts_shared_projects_there():
