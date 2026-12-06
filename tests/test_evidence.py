@@ -115,7 +115,7 @@ def test_worked_with_place_adds_shared_project_paths():
     cyphers, _ = evidence_queries(CASES["함께 일함 + 고객사 (하이닉스에서 같이)"], ["V0002"])
     assert len(cyphers) == 2 and "pj.id IN w.project_ids" in cyphers[1]
     assert "(p)-[r:PARTICIPATED_IN]->(pj:Project)<-[r2:PARTICIPATED_IN]-(o)" in cyphers[1]
-    assert "r.start <= r2.end AND r2.start <= r.end" in cyphers[1]  # 기간이 겹친 선끼리만 (#161)
+    assert "r.start <= r.end AND r2.start <= r2.end AND r.start <= r2.end AND r2.start <= r.end" in cyphers[1]  # 기간이 겹친 선끼리만 (#161)
 
 
 # ---------------------------------------------------------------- Neo4j에서 실행
