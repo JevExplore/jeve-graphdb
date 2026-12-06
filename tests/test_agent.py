@@ -239,6 +239,24 @@ def test_people_roles(monkeypatch):
         "skills": ["Java"], "project_count": 3, "colleague_count": 5}]
 
 
+def test_people_in_program_worked_with_shows_shared_stages(monkeypatch):
+    """사업이 같이 일한 곳이면(#162) 상대와 같이 한(기간이 겹친) 단계만 카드에 보여 준다.
+    사업이 참여 블록에서 왔으면 상대가 있어도 그 사업의 전체 단계."""
+    worked = block("worked_with", person=value("V0005"), program=value("B0001"))
+    assert result.partners({"blocks": [worked]}, {"code": "B0001"}) == ["V0005"]
+    assert result.partners({"blocks": [worked]}, {"code": "B0002"}) is None
+    assert result.partners({"blocks": [block("worked_with", person=value("V0005")), block(program=value("B0001"))]},
+                           {"code": "B0001"}) is None
+    assert result.partners({"blocks": [{**worked, "negate": True}]}, {"code": "B0001"}) is None
+    sent = []
+    monkeypatch.setattr(result, "run_cypher", lambda cypher, params: sent.append((cypher, params)) or [])
+    result.people(["V0001"], evidence(["V0001"]), {"code": "B0001"}, ["V0005"])
+    result.people(["V0001"], evidence(["V0001"]), {"code": "B0001"})
+    (shared, params), (whole, _) = sent
+    assert "o.id IN $partners AND pj.id IN w.project_ids" in shared and params["partners"] == ["V0005"]
+    assert "r.start <= r2.end" in shared and "WORKED_WITH" not in whole
+
+
 def test_people_skips_missing_node():
     """검색한 뒤 그래프를 다시 적재해 사람 노드가 사라져도 나머지 카드는 준다."""
     found = evidence(["V0001", "V0002"])
