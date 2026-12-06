@@ -3,7 +3,7 @@ from collections import Counter
 
 from neo4j.exceptions import ClientError
 
-from cypher_conversion.build import OVERLAPPING, and_blocks, codes, months
+from cypher_conversion.build import OVERLAPPING, WORK_PLACES, and_blocks, codes, months
 from cypher_conversion.evidence import empty, graph
 from cypher_conversion.graph_format import as_date, nodes, ym
 from cypher_conversion.run import run_cypher
@@ -138,9 +138,16 @@ def follow_ups(result, evidence):
     history = [b for b in result["blocks"] if b["type"] in HISTORY_BLOCKS]
     # "또는" 묶음 안 이력에 역할을 더하면, 묶음의 다른 쪽으로 답한 사람은 역할과 상관없이 남아서 만들지 않는다
     one = len(history) == 1 and history[0] in and_blocks(result["blocks"]) and not NO_ROLE_QUESTION & history[0].keys()
+    # 같이 일한 곳이 있으면 근거에 그 곳의 참여 선도 있어서, 그 곳에서만 맡은 역할이 이력 블록 질문으로 나갈 수 있다 (#162)
+    one = one and not any(placed(b) for b in result["blocks"])
     by_role = dividing(roles, asked)[:1] if one else []
     return ([ROLE_QUESTION.format(name) for name in by_role]
             + [SKILL_QUESTION.format(name) for name in dividing(skills, asked)[:2]])
+
+
+def placed(block):
+    """같이 일한 곳(#144)이 있는 함께 일함 블록. 근거에 그 곳의 참여 선이 함께 그려진다."""
+    return block["type"] == "worked_with" and not block.get("negate") and any(block.get(k) for k in WORK_PLACES)
 
 
 def dividing(refs, asked):
