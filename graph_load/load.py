@@ -138,12 +138,43 @@ def person_rows(graph, people):
     return nodes, edges
 
 
+class MissingEndpoint(RuntimeError):
+    """부분 적재에서 연결할 마스터 노드(Project, Skill 등)가 그래프에 없어 전체 적재로 전환해야 함."""
+
+
 def patch(tx, graph, people, info):
     """바뀐 사람만 한 트랜잭션에서 고친다 (#163). 마스터 노드는 그대로라 마스터가 같을 때만 부른다.
     그 사람의 선을 지우고 지금 스냅샷으로 다시 만든다. RDS에서 사라진 사람은 노드도 지운다(DETACH 없이, 다른 그래프 선이
     붙어 있으면 실패해 롤백). (고친 사람 수, 만든 선 수)"""
     ids = sorted(people)
+    managed = [*rules.LABELS, "Meta"]
+    # 부분 적재 대상 Person과 연결된 상대 중 실험 그래프(JevLab 등) 노드·관계가 있으면 중단한다
+    blocked = tx.run(
+        "MATCH (p:Person) WHERE p.id IN $ids "
+        "OPTIONAL MATCH (p)--(o) "
+        f"WITH p, o WHERE NOT ({MINE.format('p')}) "
+        f"OR (o IS NOT NULL AND NOT ({MINE.format('o')})) "
+        "RETURN count(*) AS n",
+        ids=ids,
+        managed=managed,
+    ).single()["n"]
+    if blocked:
+        raise Crossing(f"부분 적재 대상에 다른 그래프 노드 또는 연결 {blocked}개. 지우면 같이 사라져서 멈춤")
+
     nodes, edges = person_rows(graph, people)
+    # 새 프로젝트·기술 등 마스터 끝점이 아직 그래프에 없으면 롤백 후 전체 적재로 전환한다
+    label_of = {n["props"]["id"]: n["label"] for n in graph["nodes"]}
+    needed_by_label = defaultdict(set)
+    for e in edges:
+        for endpoint in (e["source"], e["target"]):
+            lbl = label_of[endpoint]
+            if lbl != "Person":
+                needed_by_label[lbl].add(endpoint)
+    for lbl, end_ids in needed_by_label.items():
+        found = tx.run(f"MATCH (n:{lbl}) WHERE n.id IN $ids RETURN count(n) AS n", ids=sorted(end_ids)).single()["n"]
+        if found != len(end_ids):
+            raise MissingEndpoint(f"{lbl} 노드 {len(end_ids) - found}개가 그래프에 없어 전체 적재로 전환")
+
     tx.run("MATCH (p:Person)-[r]->() WHERE p.id IN $ids AND type(r) IN $rels DELETE r",
            ids=ids, rels=list(PERSON_RELS)).consume()
     tx.run("MATCH (p:Person)-[r:WORKED_WITH]-(:Person) WHERE p.id IN $ids DELETE r", ids=ids).consume()
@@ -160,6 +191,7 @@ def loaded_meta(session, full_hours):
     """지금 그래프의 Meta. stale은 전체 적재 뒤 사람만 고친 적이 있고 그 전체 적재가 full_hours보다 오래됐는지. 없으면 None."""
     row = session.run("MATCH (m:Meta {id: 'graph'}) RETURN m.data_version AS data, m.master_version AS master, "
                       "toString(m.base_date) AS base, m.embedding_model AS model, "
+                      "m.patched_at IS NOT NULL AS partial, "
                       "coalesce(m.patched_at > m.loaded_at AND m.loaded_at < datetime() - duration({minutes: $minutes}), "
                       "false) AS stale LIMIT 1", minutes=int(full_hours * 60)).single()
     return None if row is None else dict(row)
@@ -167,28 +199,32 @@ def loaded_meta(session, full_hours):
 
 def plan(meta, info, people=None, force=False):
     """full(전체 재적재) / people(바뀐 사람만) / none(그래프 그대로).
-    사람만 고치는 건 마스터·기준일·임베딩 모델이 같고, 데이터가 바뀌었고, 바뀐 사람을 outbox 이벤트로 알 때뿐이다.
-    이벤트 없이 데이터가 바뀌었으면(이벤트를 안 남기는 변경, 놓친 이벤트) 전체로 맞춘다."""
+    부분 적재(partial) 뒤에는 같은 스냅샷 해시에 다른 사람의 미반영 변경이 들어 있을 수 있으므로,
+    확보한 이벤트가 있으면 해시가 같더라도 해당 사람을 갱신한다."""
     if force or meta is None or meta.get("stale"):
         return "full"
     if (meta["master"], meta["base"], meta["model"]) != (info["master_version"], info["base_date"], embed.EMBED_MODEL):
         return "full"
-    if meta["data"] == info["data_version"]:
-        return "none"
-    return "people" if people else "full"
+    same_data = meta["data"] == info["data_version"]
+    if people and (meta.get("partial") or not same_data):
+        return "people"
+    return "none" if same_data else "full"
 
 
 def loaded_version(session):
-    """지금 그래프의 (data_version, master_version, base_date, embedding_model). Meta가 없으면 None."""
+    """지금 그래프의 (data_version, master_version, base_date, embedding_model). Meta가 없거나 부분 적재 상태면 None."""
     row = session.run("MATCH (m:Meta {id: 'graph'}) RETURN m.data_version AS data, m.master_version AS master, "
-                      "toString(m.base_date) AS base, m.embedding_model AS model LIMIT 1").single()
-    return None if row is None else (row["data"], row["master"], row["base"], row["model"])
+                      "toString(m.base_date) AS base, m.embedding_model AS model, "
+                      "m.patched_at IS NOT NULL AS partial LIMIT 1").single()
+    if row is None or row.get("partial"):
+        return None
+    return (row["data"], row["master"], row["base"], row["model"])
 
 
 def needs_load(session, info, force=False):
     """적재해야 하면 True. data_version, master_version은 표 내용 해시이고 base_date는 해시에 안 들어가서 셋 다 비교한다.
     임베딩 모델도 비교한다. 임베딩 도입 전에 적재한 그래프는 버전이 같아도 벡터가 없어서 한 번은 다시 적재해야 한다.
-    Meta가 없거나 옛 적재(버전 없음)면 다르다고 보고 다시 적재한다. force면 늘 True."""
+    Meta가 없거나 부분 적재 상태(patched_at 존재)면 전체 적재한다. force면 늘 True."""
     return force or loaded_version(session) != (info["data_version"], info["master_version"], info["base_date"],
                                                  embed.EMBED_MODEL)
 
@@ -281,9 +317,12 @@ def run(args, claimed=None):
                 print("변경 없음 (Meta 버전이 같음), 적재 건너뜀")
                 return
             if todo == "people":
-                changed, edges = session.execute_write(patch, graph, claimed.people, info)
-                print(f"바뀐 사람만 반영: 사람 {changed}명, 선 {edges}개")
-                return
+                try:
+                    changed, edges = session.execute_write(patch, graph, claimed.people, info)
+                    print(f"바뀐 사람만 반영: 사람 {changed}명, 선 {edges}개")
+                    return
+                except MissingEndpoint as e:
+                    print(f"! {e}")
             found, made = embed.prepare(session, embed.table_texts(tables))
             wrote, removed = write(session, graph, {**info, "embedding_model": embed.EMBED_MODEL}, found)
             print(f"임베딩 씀 {wrote}개, 지움 {removed}개, 새로 임베딩 {made}개")
@@ -291,6 +330,7 @@ def run(args, claimed=None):
             print("적재 후", counts)
     finally:
         driver.close()
+
 
 if __name__ == "__main__":
     main()

@@ -141,15 +141,20 @@ def test_read_csv_dir_stops_on_broken_files(tmp_path):
 
 
 class FakeTx:
-    def __init__(self, crossing=0):
-        self.crossing, self.cyphers = crossing, []
+    def __init__(self, crossing=0, missing_endpoints=0):
+        self.crossing, self.missing_endpoints, self.cyphers = crossing, missing_endpoints, []
+        self._last_n = crossing
 
     def run(self, cypher, **params):
         self.cyphers.append(cypher)
+        if "RETURN count(n) AS n" in cypher:
+            self._last_n = max(0, len(params.get("ids", [])) - self.missing_endpoints)
+        else:
+            self._last_n = self.crossing
         return self
 
     def single(self):
-        return {"n": self.crossing}
+        return {"n": self._last_n}
 
     def consume(self):
         pass
@@ -355,7 +360,7 @@ def test_live_dry_run_fails_on_broken_edge_like_a_real_load(tmp_path, monkeypatc
 
 # ---------------------------------------------------------------- ops.outbox 반영 (#163)
 
-FULL_META = {**SAME, "stale": False}
+FULL_META = {**SAME, "stale": False, "partial": False}
 
 
 def test_plan_patches_people_only_when_data_changed_with_events():
@@ -363,7 +368,14 @@ def test_plan_patches_people_only_when_data_changed_with_events():
     assert load.plan(changed, INFO, {"V0001"}) == "people"
     assert load.plan(changed, INFO, set()) == "full"  # 이벤트 없이 바뀐 데이터는 전체로 맞춤
     assert load.plan(changed, INFO, None) == "full"   # outbox를 못 읽은 경우
-    assert load.plan(FULL_META, INFO, {"V0001"}) == "none"  # 이미 반영됨 (이벤트만 sent)
+    assert load.plan(FULL_META, INFO, {"V0001"}) == "none"  # 전체 적재 직후 동일 해시 (이벤트만 sent)
+
+
+def test_plan_repatches_when_previous_load_was_partial_even_if_hash_matches():
+    partial = {**FULL_META, "partial": True}
+    assert load.plan(partial, INFO, {"V0002"}) == "people"  # 이전 부분 적재에 B 변경이 해시로만 포함됐을 수 있음
+    assert load.plan(partial, INFO, set()) == "none"
+    assert load.needs_load(MetaSession(FakeTx(), partial), INFO) is True  # 부분 적재 뒤 수동 Job은 전체 적재
 
 
 def test_plan_full_when_master_base_model_meta_stale_or_forced():
@@ -399,10 +411,29 @@ def test_patch_rewrites_only_given_people_in_one_transaction():
     graph = rules.build(two_people_tables())
     changed, edges = load.patch(tx, graph, {"V0002", "V0009"}, INFO)  # V0009는 RDS에서 사라진 사람
     assert (changed, edges) == (1, 3)
-    assert "DELETE r" in tx.cyphers[0] and "WORKED_WITH" in tx.cyphers[1] and "MERGE (n:Person" in tx.cyphers[2]
+    assert "OPTIONAL MATCH (p)--(o)" in tx.cyphers[0]
+    assert any("DELETE r" in c for c in tx.cyphers)
+    assert any("WORKED_WITH" in c for c in tx.cyphers)
+    assert any("MERGE (n:Person" in c for c in tx.cyphers)
     assert any("MATCH (n:Person) WHERE n.id IN $ids DELETE n" in c for c in tx.cyphers)
     assert "m.data_version" in tx.cyphers[-1]
     assert not any("DETACH" in c for c in tx.cyphers)
+
+
+def test_patch_stops_on_crossing_with_experimental_graph():
+    tx = FakeTx(crossing=1)
+    graph = rules.build(two_people_tables())
+    with pytest.raises(load.Crossing):
+        load.patch(tx, graph, {"V0002"}, INFO)
+    assert len(tx.cyphers) == 1  # 첫 쓰기 전에 멈춤
+
+
+def test_patch_raises_missing_endpoint_when_master_node_absent():
+    tx = FakeTx(missing_endpoints=1)
+    graph = rules.build(two_people_tables())
+    with pytest.raises(load.MissingEndpoint):
+        load.patch(tx, graph, {"V0002"}, INFO)
+    assert not any("DELETE" in c for c in tx.cyphers)  # 쓰기 전에 롤백·전체 적재 전환 신호
 
 
 class FakeClaim:
