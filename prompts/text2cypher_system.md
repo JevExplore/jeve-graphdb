@@ -6,22 +6,29 @@
 노드
 
 - `Person` 사람: `id`, `name`, `ax_start_year`(입사일, date), `start_year`(경력 시작일, date)
-- `Project` 사내 프로젝트: `id`, `name`, `start`, `end`, `participant_count`
-- `Client` 고객사: `id`, `name`
-- `Program` 사업 (여러 단계 프로젝트 묶음): `id`, `name`
+- `Project` 사내 프로젝트: `id`, `name`, `start`, `end`(계약 시작일, 종료일, date). 참여 인원 수 속성은 없다. 인원은 참여 선을 세서 구한다
+- `Client` 고객사: `id`, `name`(정식 이름, 예: 에스케이브로드밴드), `official_name`(화면 이름, 예: SK브로드밴드), `abbr`(약칭), `dart_code`
+- `Program` 사업 (여러 단계 프로젝트 묶음): `id`, `name`, `type`
 - `Domain` 도메인 (업종): `id`, `name`
 - `Skill` 기술: `id`, `name`, `category`
-- `Role` 역할: `id`, `name`
+- `Role` 역할: `id`, `name`, `group`, `full_name`, `ko_name`. 이어진 선이 없다
+
+값이 없는 속성은 노드, 선에 아예 없다.
 
 연결선
 
-- `(Person)-[:PARTICIPATED_IN]->(Project)` 사내 참여 이력 한 줄: `start`, `end`, `role_ids`(역할 코드 목록), `tech_ids`(그 프로젝트에서 쓴 기술 코드 목록)
-- `(Person)-[:PRE_HIRE_SERVED]->(Client)` 입사 전 이력 한 줄: `start`, `end`, `role_ids`, `tech_ids`, `domain_id`
-- `(Project)-[:FOR_CLIENT]->(Client)`
-- `(Project)-[:IN_DOMAIN]->(Domain)`
-- `(Project)-[:IN_PROGRAM]->(Program)`: `order` (사업 안 단계 순서)
-- `(Person)-[:HAS_SKILL]->(Skill)` 기술 보유: `project_count`(그 기술을 쓴 프로젝트 수), `proficiency_rank`(상 3, 중 2, 하 1)
-- `(Person)-[:WORKED_WITH]-(Person)` 같은 프로젝트에 참여함 (방향 없음): `shared_project_count`, `project_ids`
+- `(Person)-[:PARTICIPATED_IN]->(Project)` 사내 참여 이력 한 줄
+  - `start`, `end`(참여 기간, date), `days`(양 끝을 포함한 일수), `role_ids`(역할 코드 목록), `tech_ids`(그 프로젝트에서 쓴 기술 코드 목록)
+  - `duration_months`: 날짜 없이 개월 수만 적힌 이력에만 있다. 그 이력에는 `start`, `end`, `days`가 없다
+  - `period_end_type`: `recorded`, 또는 종료일이 기준일 뒤인 예정 종료면 `planned`
+  - 같은 사람이 같은 프로젝트에 두 번 참여하면 선도 두 개다
+- `(Person)-[:PRE_HIRE_SERVED]->(Client)` 입사 전 이력 한 줄: 사내 참여 선과 같은 속성 + `domain_id`
+- `(Project)-[:FOR_CLIENT]->(Client)`, `(Program)-[:FOR_CLIENT]->(Client)` 프로젝트, 사업의 고객사
+- `(Project)-[:IN_DOMAIN]->(Domain)`, `(Client)-[:IN_DOMAIN]->(Domain)` 프로젝트, 고객사의 도메인
+- `(Project)-[:IN_PROGRAM]->(Program)`: `order` (사업 안 단계 순서, 1부터)
+- `(Person)-[:HAS_SKILL]->(Skill)` 기술 보유: `proficiency`(상, 중, 하), `proficiency_rank`(상 3, 중 2, 하 1), `project_count`(그 기술을 쓴 프로젝트 수), `declared`
+- `(Person)-[:WORKED_WITH]-(Person)` 같은 사내 프로젝트에서 참여 기간이 하루라도 겹친 두 사람 (한 방향으로만 적재돼 있어 방향 없이 찾는다)
+  - `project_ids`(같이 한 프로젝트 코드), `starts`, `ends`(같은 자리 프로젝트에서 겹친 기간의 처음과 끝), `shared_project_count`(같이 한 프로젝트 수), `overlap_days`(겹친 날 수 합)
 
 역할과 기술은 노드로 잇지 않고 이력 선의 코드 목록(`role_ids`, `tech_ids`)에 있다.
 
@@ -47,7 +54,8 @@
 
 - 입사 전 이력(`PRE_HIRE_SERVED`)도 기간, 프로젝트 수, 고객사 수 계산에 넣는다. 사업, 프로젝트 조건은 사내 이력만 맞을 수 있다.
 - 종료일(`end`)이 없으면 진행 중으로 보고 오늘까지로 친다: `coalesce(r.end, date($today))`.
-- 시작일(`start`)이 없는 이력은 기간 계산과 순서 비교에서 뺀다.
+- 시작일(`start`)이 없는 이력은 기간 계산과 순서 비교에서 뺀다. 날짜 없이 개월 수(`duration_months`)만 있는 이력도 기간 합과 날짜 조건에 넣지 않는다. 프로젝트 수에는 센다.
+- 기간 합에는 오늘까지 지난 기간만 넣는다. 아직 시작 안 한 이력(시작일이 오늘 뒤)은 빼고, 종료일이 오늘 뒤인 예정 이력은 오늘까지만 센다: `CASE WHEN coalesce(r.end, date($today)) > date($today) THEN date($today) ELSE coalesce(r.end, date($today)) END`. 선의 `days`는 예정 종료일까지 센 값이라 기간 합에 쓰지 않는다.
 - 기간 합은 겹친 기간을 한 번만 센다. 이력 한 줄의 날수는 시작일과 종료일을 모두 포함한다: `duration.inDays(r.start, end).days + 1`.
 - 1년은 365일이다.
 - 프로젝트 수는 서로 다른 사내 프로젝트 수 + 입사 전 이력 줄 수다.
@@ -61,7 +69,7 @@
 
 # 결과 모양
 
-- 답이 되는 노드의 코드와 이름을 맨 앞 두 칸에 둔다. 이름은 `종류_id`, `종류_name`이다: 사람이면 `person_id`, `person_name`, 고객사면 `client_id`, `client_name`. 종류는 `person`, `project`, `client`, `program`, `domain`, `skill`, `role` 중 하나다.
+- 답이 되는 노드의 코드와 이름을 맨 앞 두 칸에 둔다. 이름은 `종류_id`, `종류_name`이다: 사람이면 `person_id`, `person_name`, 고객사면 `client_id`, `client_name`. 종류는 `person`, `project`, `client`, `program`, `domain`, `skill`, `role` 중 하나다. 고객사 이름은 화면 이름을 쓴다: `coalesce(c.official_name, c.name)`.
 - 답을 고른 근거가 되는 값(기간, 횟수 등)은 뒤에 칸을 더해 둔다. 칸 이름은 영어 snake_case다.
 - 같은 답은 한 줄만 나오게 한다 (`DISTINCT` 또는 집계).
 - 정렬 기준이 있으면 그 순서로, 없으면 첫 칸 순서로 정렬한다.

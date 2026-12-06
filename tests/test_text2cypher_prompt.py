@@ -117,3 +117,47 @@ def test_or_group_sent_with_block():
     message, _ = build_input(ready)
     blocks = json.loads(message.split("조건 블록: ", 1)[1].split("\n", 1)[0])
     assert [b["or_group"] for b in blocks] == [1, 1]
+
+
+# ---------------------------------------------------------------- 그래프 설명이 적재 규칙과 같은지 (#157)
+
+class FullRow(dict):
+    """적재 함수가 읽는 칸마다 값이 있는 행. 날짜, 숫자 칸으로도 읽히게 'YYYYMMDD'를 준다."""
+    def __missing__(self, key):
+        return "20260101"
+
+    def get(self, key, default=None):
+        return self[key]
+
+
+def described(head):
+    """프롬프트 그래프 절에서 head로 시작하는 항목(아래 들여쓴 줄 포함)의 속성 이름.
+    항목 이름(첫 `…`) 뒤, 콜론이 있으면 콜론 뒤의 `이름`만 센다."""
+    lines = SYSTEM_PROMPT.split("\n# 입력")[0].splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"- {head}"))
+    block = [lines[start].split("`", 2)[2].split(":", 1)[-1]]
+    for line in lines[start + 1:]:
+        if not line.startswith("  "):
+            break
+        block.append(line)
+    return set(re.findall(r"`(\w+)`", " ".join(block)))
+
+
+@pytest.mark.parametrize("label", ["Person", "Project", "Client", "Program", "Domain", "Skill", "Role"])
+def test_node_properties_match_graph_load(label):
+    """노드 속성은 적재 규칙(graph_load/rules.py)이 만드는 것과 같아야 한다. 12/02에 지운 participant_count 같은 게 남지 않게."""
+    from graph_load import rules
+    props = getattr(rules, label.lower())(FullRow())["props"]
+    assert described(f"`{label}`") == set(props)
+
+
+def test_edge_properties_match_graph_load():
+    """선 속성 중 프롬프트가 적은 것은 적재 규칙이 만드는 것이어야 한다. 기술 보유, 함께 일함은 빠짐없이 적는다."""
+    from graph_load import rules
+    dated = rules.participation(FullRow(), [FullRow()], {}, {})["props"]
+    undated = rules.participation(FullRow(period_start="", period_end=""), [FullRow()], {}, {})["props"]
+    assert described("`(Person)-[:PARTICIPATED_IN]") - {"recorded", "planned"} <= set(dated) | set(undated)
+    assert described("`(Person)-[:PRE_HIRE_SERVED]") == {"domain_id"}  # 나머지는 사내 참여 선과 같다
+    assert described("`(Person)-[:HAS_SKILL]") == set(rules.has_skill(FullRow(proficiency="상"))["props"])
+    pair = [rules.participation(FullRow(person_id=p), [], {}, {}) for p in ("V0001", "V0002")]
+    assert described("`(Person)-[:WORKED_WITH]") == set(rules.worked_with(pair)[0]["props"])
