@@ -141,8 +141,9 @@ def test_read_csv_dir_stops_on_broken_files(tmp_path):
 
 
 class FakeTx:
-    def __init__(self, crossing=0, missing_endpoints=0, other_graph_endpoints=0):
+    def __init__(self, crossing=0, missing_endpoints=0, other_graph_endpoints=0, missing_ids=()):
         self.crossing, self.missing_endpoints, self.other_graph_endpoints = crossing, missing_endpoints, other_graph_endpoints
+        self.missing_ids = set(missing_ids)  # 지정하면 이 id만 그래프에 없는 것으로 (missing_endpoints는 모든 조회에서 하나씩 빠짐)
         self.cyphers, self.endpoint_checks, self._last = [], [], {"n": crossing}
 
     def run(self, cypher, **params):
@@ -150,7 +151,7 @@ class FakeTx:
         if "AS found" in cypher:  # 부분 적재의 끝점 확인: (라벨, 찾을 id들)
             ids = params.get("ids", [])
             self.endpoint_checks.append((cypher.split(")")[0].split(":")[-1], ids))
-            found = max(0, len(ids) - self.missing_endpoints)
+            found = max(0, len(set(ids) - self.missing_ids) - self.missing_endpoints)
             self._last = {"found": found, "managed": found - self.other_graph_endpoints}
         else:
             self._last = {"n": self.crossing}
@@ -276,10 +277,10 @@ class MetaSession(FakeSession):
         return self.meta
 
 
-INFO = {"data_version": "d1", "master_version": "m1", "base_date": "2026-12-01"}
+INFO = {"data_version": "d1", "master_version": "m1", "person_version": "p1", "base_date": "2026-12-01"}
 
 
-SAME = {"data": "d1", "master": "m1", "base": "2026-12-01", "model": load.embed.EMBED_MODEL}
+SAME = {"data": "d1", "master": "m1", "person": "p1", "base": "2026-12-01", "model": load.embed.EMBED_MODEL}
 
 
 def test_needs_load_false_when_meta_is_same():
@@ -381,6 +382,21 @@ def test_plan_repatches_when_previous_load_was_partial_even_if_hash_matches():
     assert load.needs_load(MetaSession(FakeTx(), partial), INFO) is True  # 부분 적재 뒤 수동 Job은 전체 적재
 
 
+def test_plan_full_when_person_values_changed_even_with_events():
+    """이름 정정은 이벤트가 없다. 다른 사람의 이벤트로 부분 적재하면 data_version만 새로 기록돼 다음 주기에 가려지므로 전체로 맞춘다."""
+    assert load.plan({**FULL_META, "data": "old", "person": "old"}, INFO, {"V0001"}) == "full"
+    assert load.plan({**FULL_META, "person": None}, INFO, {"V0001"}) == "full"  # person_version 도입 전 적재는 한 번 전체로
+
+
+def test_meta_person_version_follows_person_values_only():
+    tables = two_people_tables()
+    base = load.meta(tables, "2026-12-01")["person_version"]
+    tables["person"][0]["revision"] = "9"  # 게시마다 오르는 값은 Person 노드에 안 쓰여서 무관
+    assert load.meta(tables, "2026-12-01")["person_version"] == base
+    tables["person"][1]["person_name"] = "다른이름"
+    assert load.meta(tables, "2026-12-01")["person_version"] != base
+
+
 def test_plan_full_when_master_base_model_meta_stale_or_forced():
     for meta in ({**FULL_META, "data": "old", "master": "m2"},
                  {**FULL_META, "data": "old", "base": "2026-12-02"},
@@ -449,10 +465,11 @@ def test_patch_checks_collaborator_person_but_not_the_ones_it_writes():
 
 
 def test_patch_raises_missing_endpoint_when_collaborator_person_is_new():
-    """확보한 뒤 새로 게시된 협업 상대는 스냅샷에는 있어도 그래프에는 없다. 건너뛰지 말고 전체 적재로 넘긴다 (이벤트를 sent로 하지 않음)."""
-    tx = FakeTx(missing_endpoints=1)
+    """확보한 뒤 새로 게시된 협업 상대는 스냅샷에는 있어도 그래프에는 없다. 건너뛰지 말고 전체 적재로 넘긴다 (이벤트를 sent로 하지 않음).
+    프로젝트·기술은 있고 협업 상대 Person(V0001)만 없는 경우를 따로 본다."""
+    tx = FakeTx(missing_ids={"V0001"})
     graph = rules.build(two_people_tables())
-    with pytest.raises(load.MissingEndpoint):
+    with pytest.raises(load.MissingEndpoint, match="Person 노드"):
         load.patch(tx, graph, {"V0002"}, INFO)
     assert not any("DELETE" in c for c in tx.cyphers)
 

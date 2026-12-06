@@ -32,6 +32,7 @@ from graph_load.compare import save, to_file
 from graph_load.rds import TABLES, read_csv_dir, read_live
 
 BATCH = 1000
+PERSON_FIELDS = ("person_id", "person_name", "start_year", "ax_start_year")  # rules.person이 Person 노드에 쓰는 칸 (revision은 안 씀)
 DATA_TABLES = ("person", "participation", "participation_segment", "segment_role", "segment_tech", "person_tech")
 MASTER_TABLES = ("project", "client", "domain", "program", "tech", "role")
 REQUIRED = ("person", *MASTER_TABLES, "participation")  # 비어 있으면 잘못 연결된 DB이거나 게시가 덜 끝난 것
@@ -54,7 +55,11 @@ def version(tables, names):
 
 
 def meta(tables, base_date):
+    # person_version: Person 노드에 쓰는 값만의 해시. 이름 정정처럼 이벤트가 없는 변경이 다른 사람의 이벤트로 한 부분 적재에
+    # 가려지지 않게 한다 (부분 적재는 data_version을 통째로 기록해서 다음 주기에 "같음"으로 보임)
+    people = [{field: r[field] for field in PERSON_FIELDS} for r in tables["person"]]
     return {"data_version": version(tables, DATA_TABLES), "master_version": version(tables, MASTER_TABLES),
+            "person_version": version({"person": people}, ("person",)),
             "base_date": base_date, "source": "RDS final.*, master.*, identity.person"}
 
 
@@ -189,15 +194,15 @@ def patch(tx, graph, people, info):
     if gone := sorted(people - {n["props"]["id"] for n in nodes}):
         tx.run("MATCH (n:Person) WHERE n.id IN $ids DELETE n", ids=gone).consume()
     create_edges(tx, graph, edges)
-    tx.run("MATCH (m:Meta {id: 'graph'}) SET m.data_version = $data, m.patched_at = datetime()",
-           data=info["data_version"]).consume()
+    tx.run("MATCH (m:Meta {id: 'graph'}) SET m.data_version = $data, m.person_version = $person, "
+           "m.patched_at = datetime()", data=info["data_version"], person=info["person_version"]).consume()
     return len(nodes), len(edges)
 
 
 def loaded_meta(session, full_hours):
     """지금 그래프의 Meta. stale은 전체 적재 뒤 사람만 고친 적이 있고 그 전체 적재가 full_hours보다 오래됐는지. 없으면 None."""
     row = session.run("MATCH (m:Meta {id: 'graph'}) RETURN m.data_version AS data, m.master_version AS master, "
-                      "toString(m.base_date) AS base, m.embedding_model AS model, "
+                      "m.person_version AS person, toString(m.base_date) AS base, m.embedding_model AS model, "
                       "m.patched_at IS NOT NULL AS partial, "
                       "coalesce(m.patched_at > m.loaded_at AND m.loaded_at < datetime() - duration({minutes: $minutes}), "
                       "false) AS stale LIMIT 1", minutes=int(full_hours * 60)).single()
@@ -206,12 +211,15 @@ def loaded_meta(session, full_hours):
 
 def plan(meta, info, people=None, force=False):
     """full(전체 재적재) / people(바뀐 사람만) / none(그래프 그대로).
+    Person 노드 값(이름 등)이 바뀌었으면 이벤트와 상관없이 전체 적재한다.
     부분 적재(partial) 뒤에는 같은 스냅샷 해시에 다른 사람의 미반영 변경이 들어 있을 수 있으므로,
     확보한 이벤트가 있으면 해시가 같더라도 해당 사람을 갱신한다."""
     if force or meta is None or meta.get("stale"):
         return "full"
     if (meta["master"], meta["base"], meta["model"]) != (info["master_version"], info["base_date"], embed.EMBED_MODEL):
         return "full"
+    if meta.get("person") != info["person_version"]:
+        return "full"  # 이름 정정 등은 이벤트가 없어서, 다른 사람의 이벤트로 부분 적재하면 가려짐
     same_data = meta["data"] == info["data_version"]
     if people and (meta.get("partial") or not same_data):
         return "people"

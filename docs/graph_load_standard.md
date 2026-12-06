@@ -103,6 +103,10 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 - 클러스터에서는 두 가지. 둘 다 deploy.yml이 적용하지 않는 수동 적용 매니페스트
   - `k8s/graph-reload-job.yaml`: 수동 Job. 첫 검증과 일회성 재적재용. 첫 실행은 매니페스트 상단의 `--dry-run` 명령으로 건수부터 본다. CronJob을 켜 둔 상태에서 수동 Job을 돌리면 겹칠 수 있어서(`Forbid`는 CronJob끼리만 막음) 먼저 CronJob을 끄고, 이미 시작된 Job이 끝났는지(`ACTIVE`가 `<none>`) 확인한다. 끈 뒤에도 이미 돌던 Job은 계속 돈다
   - `k8s/graph-reload-cronjob.yaml`: 5분 주기 CronJob(`concurrencyPolicy: Forbid`, 실패해도 그래프는 한 트랜잭션이라 유지). **일시정지(`suspend: true`)로 만들어지므로** 수동 Job으로 건수를 확인한 뒤 `kubectl patch`로 켠다. 데이터를 올리는 동안에는 다시 끌 수 있다
+    - 이미 켜 둔 CronJob에 매니페스트를 다시 적용하면 `suspend: true`로 돌아가 새 Job이 안 만들어진다. 적용한 뒤 아래로 다시 켠다
+      ```sh
+      kubectl -n p2-3 patch cronjob jeve-graph-reload --type merge -p '{"spec":{"suspend":false}}'
+      ```
 - 변경이 없으면 매 주기 "변경 없음"으로 끝나 그래프를 건드리지 않는다. 변경이 있으면 다음 주기(최대 5분)에 반영된다
 - `--base-date`는 jev의 `JEVE_AS_OF`와 같은 날짜로 맞춘다. 두 매니페스트와 jev 배포(`k8s/deployment.yaml`)에 각각 적혀 있어서 기준일을 바꿀 때 같이 고친다. jev는 `20261201`, 여기는 `2026-12-01` 형식인데, `--base-date`는 둘 다 받아 `YYYY-MM-DD`로 통일해 저장한다 (Meta와 비교가 어긋나 매번 재적재되는 일이 없다)
 - 필수 표(`person`, 마스터 6개, `participation`)가 하나라도 비어 있으면 적재하지 않는다. 접속 정보가 빈 DB나 게시가 덜 끝난 DB를 가리켜도 공용 그래프를 비우지 않게 하는 안전장치다. `--live`는 `--dry-run`에서도 같은 검사를 해서 첫 확인 때 바로 드러난다
@@ -137,6 +141,7 @@ jev는 확정 참여·사람 기술이 바뀔 때 같은 트랜잭션에서 RDS 
 | 데이터가 같고 마지막 적재가 부분 적재였으며 이벤트가 없음 | 전체 교체 간격(`--full-every-hours`)이 지나기 전까지 그래프 그대로 |
 | 데이터가 바뀌었고 이벤트가 있음 | 이벤트가 가리킨 사람만 고침: Person 노드, 그 사람의 `PARTICIPATED_IN`·`PRE_HIRE_SERVED`·`HAS_SKILL`, 그 사람에게 닿은 `WORKED_WITH`. RDS에서 사라진 사람은 노드도 지움 |
 | 데이터가 바뀌었는데 이벤트가 없음 | 전체 교체 (예: 이름만 바뀐 사람, 놓친 이벤트) |
+| Person 노드 값(이름 등)이 바뀜, 이벤트가 있어도 | 전체 교체 (이름 정정은 이벤트가 없어서 다른 사람의 부분 적재에 가려지지 않게. `Meta.person_version`이 없는 옛 그래프도 한 번 전체 교체) |
 
 4. Neo4j에 커밋한 뒤 잡은 이벤트를 `sent`로. 실패하면 `pending`으로 되돌리고 `last_error`에 오류 이름, 5번 넘게 실패하면 `failed`
    - 작업이 15분 제한으로 끊겨 `sent`·`pending`으로 못 돌린 이벤트는 `sending`에 남고 lease가 끝나면 다시 잡힘. 이미 5번 잡힌 것은 다시 잡지 않고 `failed`(`last_error=LeaseExpired`)로 바뀜
