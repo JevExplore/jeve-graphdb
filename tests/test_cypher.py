@@ -119,6 +119,12 @@ CASES = {
     "프로젝트 제일 많이 한 5명": query(part(client=any_of(v(SKT))), shape="top_n", n=5, by="project_count"),
     "제일 오래 한 5명": query(part(domain=any_of(v(PUBLIC)), tech=all_of(v(JAVA))), shape="top_n", n=5, by="days"),
     "같이 제일 많이 한 3명": query(block("worked_with", person=v("V0001")), shape="top_n", n=3, by="shared_project_count"),
+    # 같이 일한 사람 항목별 세기는 같이 한 프로젝트에서 센다 (#162). 순위는 그 사람 전체 이력
+    "같이 일한 곳 + 고객사별 (같이 한 프로젝트에서)": query(block("worked_with", person=v("V0001"), domain=any_of(v(PUBLIC))),
+                                             shape="group_count", by="client"),
+    "함께 일함 + 역할별 (곳 없어도 같이 한 프로젝트에서)": query(block("worked_with", person=v("V0001")), shape="group_count", by="role"),
+    "함께 일함 + 자바 (찾는 사람이 같이 한 프로젝트에서 쓴 기술)": query(block("worked_with", person=v("V0001"), tech=all_of(v(JAVA)))),
+    "같이 일한 사람 중 프로젝트 제일 많이 한 3명 (전체 이력)": query(block("worked_with", person=v("V0001")), shape="top_n", n=3),
     "경력 많은 순 10명 (이력 전체)": query(block("hire_period", basis="career", min_years=25), shape="top_n", n=10, by="days"),
     # 입사 전 이력이 결과를 바꾸는 경우 (2026-11-23 합의: 프로젝트 수, 묶어 세기 모두 입사 전 포함)
     "프로젝트 수에 입사 전 포함 (사내만이면 27명)": query(part(tech=all_of(v(ORACLE)), min_count=3)),
@@ -483,6 +489,26 @@ def test_worked_with_place_needs_overlapping_lines():
     assert cypher.count(overlapping) == 2  # 거르기와 순위 모두
     cypher, _ = build_cypher(CASES["함께 일함 3번 이상"])
     assert "r2:PARTICIPATED_IN" not in cypher
+
+
+
+def test_worked_with_group_count_counts_shared_rows():
+    """"홍길동이랑 공공에서 같이 일한 사람 고객사별"(#162): 그 사람 전체 이력이 아니라 같이 한 공공 프로젝트에서,
+    상대와 기간이 겹친 참여 줄만 센다. 같이 한 프로젝트는 사내라 입사 전 이력은 없다. 곳이 없어도 같이 한 프로젝트에서."""
+    for name in ("같이 일한 곳 + 고객사별 (같이 한 프로젝트에서)", "함께 일함 + 역할별 (곳 없어도 같이 한 프로젝트에서)"):
+        cypher, _ = build_cypher(CASES[name])
+        counted = cypher[cypher.index("CALL (p)"):]
+        assert "pj.id IN w.project_ids AND EXISTS { MATCH (o)-[r2:PARTICIPATED_IN]->(pj)" in counted
+        assert "PRE_HIRE_SERVED" not in counted
+    cypher, _ = build_cypher(CASES["같이 일한 곳 + 고객사별 (같이 한 프로젝트에서)"])
+    assert "IN_DOMAIN" in cypher[cypher.index("CALL (p)"):]  # 같이 일한 곳(공공) 조건도 센 줄에
+
+
+def test_worked_with_ranking_measures_whole_history():
+    """"홍길동이랑 같이 일한 사람 중 프로젝트 제일 많이 한 3명"은 같이 일한 사람 중에서 전체 프로젝트 수로 매긴다.
+    같이 한 수로 매기는 건 by: shared_project_count (#162)."""
+    cypher, _ = build_cypher(CASES["같이 일한 사람 중 프로젝트 제일 많이 한 3명 (전체 이력)"])
+    assert cypher.count("WORKED_WITH") == 1 and "PRE_HIRE_SERVED" in cypher[cypher.index("WITH"):]
 
 
 @pytest.mark.parametrize("name", BAD_QUERIES)

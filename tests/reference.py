@@ -207,21 +207,34 @@ def coworkers_on(day):
     return shared
 
 
-@cache
-def project_rows():
-    """사내 프로젝트 → 그 프로젝트의 고객사, 도메인, 사업이 든 줄 (같이 일한 곳 조건을 row_ok로 보려고)."""
+WORK_PLACES = ("project", "program", "client", "domain", "tech")  # build.py와 같다
+
+
+def overlapping(a, b):
+    """두 참여 줄이 하루라도 겹친다. 적재기(WORKED_WITH), build.py OVERLAP과 같게 두 날짜가 다 있고 순서가 맞는 줄만."""
+    if not (a["start"] and a["end"] and b["start"] and b["end"]):
+        return False
+    return a["start"] <= a["end"] and b["start"] <= b["end"] and a["start"] <= b["end"] and b["start"] <= a["end"]
+
+
+def shared_lines(block, person, other):
+    """찾는 사람이 상대와 같이 한 프로젝트의 참여 줄 (#161, #162). 같이 일한 곳이 있으면 그 곳에 맞는 줄만.
+    기술은 찾는 사람이 그 줄에서 쓴 것이고, 줄은 상대의 같은 프로젝트 줄과 기간이 겹쳐야 한다."""
     _, rows = data()
-    return {r["project"]: r for r in rows if not r["pre_hire"]}
+    places = {k: block[k] for k in WORK_PLACES if block.get(k)}
+    theirs = {}
+    for r in rows:
+        if r["person"] == other and not r["pre_hire"]:
+            theirs.setdefault(r["project"], []).append(r)
+    return [r for r in rows if r["person"] == person and not r["pre_hire"] and row_ok(places, r)
+            and any(overlapping(r, o) for o in theirs.get(r["project"], []))]
 
 
 def shared_in(block, person, other):
-    """두 사람이 같이 한 프로젝트. 같이 일한 곳(#144)이 있으면 그 곳의 프로젝트만."""
-    found = coworkers().get((person, other), set())
-    places = {k: block[k] for k in ("project", "program", "client", "domain") if block.get(k)}
-    if not places:
-        return found
-    info = project_rows()
-    return {pj for pj in found if row_ok(places, info[pj])}
+    """두 사람이 같이 한 프로젝트. 같이 일한 곳(#144)이 있으면 그 곳의 프로젝트만 (기술 포함, #162)."""
+    if not any(block.get(k) for k in WORK_PLACES):
+        return coworkers().get((person, other), set())
+    return {r["project"] for r in shared_lines(block, person, other)}
 
 
 def worked_with(block, person):
@@ -310,11 +323,15 @@ def all_codes(field):
 
 
 def measured(query, person):
-    """기준 블록에 맞는 그 사람의 이력 줄 (입사 전 포함)."""
+    """기준 블록에 맞는 그 사람의 이력 줄 (입사 전 포함).
+    항목별 세기에서 기준 블록 없이 함께 일함 블록이 있으면 상대와 같이 한 프로젝트의 줄 (#162, build.py measured_rows)."""
     _, rows = data()
     mine = [r for r in rows if r["person"] == person]
     b = anchor(query)
     if b is None:
+        partner = next((w for w in query["blocks"] if w["type"] == "worked_with" and not w.get("negate")), None)
+        if partner and query["answer_shape"]["type"] == "group_count":
+            return [r for o in partner["person"]["codes"] for r in shared_lines(partner, person, o)]
         return mine
     if b["type"] == "participation":
         return [r for r in mine if row_ok(b, r)]

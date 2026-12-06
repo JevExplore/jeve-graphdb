@@ -614,10 +614,25 @@ def anchor(query):
     return None
 
 
+def shared_rows(block, params):
+    """함께 일함 블록의 상대와 같이 한 프로젝트의 참여 줄 조건 (찾는 사람의 선 r). 같이 일한 곳이 있으면 그 곳만.
+    상대와 기간이 겹친 선만 (#161). 같이 한 프로젝트는 사내 프로젝트라 입사 전 이력은 없다."""
+    partner = f"EXISTS {{ MATCH (p)-[w:WORKED_WITH]-(o:Person) WHERE o.id IN {params.add(codes(block['person']))} " \
+              f"AND pj.id IN w.project_ids AND {OVERLAPPING} }}"
+    return [*shared_scope(block, params), partner]
+
+
 def measured_rows(query, params):
-    """(사내 이력 조건, 입사 전 이력 조건 또는 None). 입사 전 이력도 함께 잰다 (2026-11-23 합의)."""
+    """(사내 이력 조건, 입사 전 이력 조건 또는 None). 입사 전 이력도 함께 잰다 (2026-11-23 합의).
+    항목별 세기에서 참여, 기술 보유 기준 블록이 없고 함께 일함 블록이 있으면 같이 한 프로젝트의 참여 줄을 센다 (#162).
+    "홍길동이랑 공공 프로젝트에서 같이 일한 사람 고객사별"은 그 사람의 전체 이력이 아니라 같이 한 공공 프로젝트에서 센다.
+    순위, 평균은 그대로 그 사람 전체 이력을 잰다. "홍길동이랑 같이 일한 사람 중 프로젝트 제일 많이 한 3명"은
+    같이 일한 사람 중에서 전체 프로젝트 수로 매긴다 (같이 한 수로 매기는 건 by: shared_project_count)."""
     b = anchor(query)
     if b is None:
+        partner = next((w for w in query["blocks"] if w["type"] == "worked_with" and not w.get("negate")), None)
+        if partner and query["answer_shape"]["type"] == "group_count":
+            return shared_rows(partner, params), None
         return [], []
     if b["type"] == "participation":
         return in_house_conditions(b, params), pre_hire_conditions(b, params)
