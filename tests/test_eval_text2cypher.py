@@ -47,6 +47,12 @@ def test_extra_and_missing_ids_reported():
     assert problems == ["정답에 없는 1개: ['V9999']", f"빠진 1개: ['{WANT[0]}']"]
 
 
+def test_wrong_shape_is_wrong_even_with_right_ids():
+    """서비스와 같은 결과 모양 검사. 칸 이름이 틀리면 id가 맞아도 오답이고, 목록 값이 와도 멈추지 않는다."""
+    assert score(CASE, [{"id": i, "name": "이름"} for i in WANT])[0].startswith("결과 모양 오류")
+    assert score(CASE, [{"person_id": WANT, "person_name": "이름"}])  # collect(p.id)
+
+
 def test_run_case_scores_query_result():
     cypher, problems = run_case(CASE, "2026-12-01", llm=llm(), run=returning(rows(WANT)))
     assert cypher.startswith("MATCH") and problems == []

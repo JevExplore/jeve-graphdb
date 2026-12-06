@@ -1,6 +1,5 @@
 """Text2Cypher 평가 (#157). tests/text2cypher_cases.json의 질문을 실제 LLM과 Neo4j로 돌려 정답 id와 비교한다.
 
-프롬프트를 고치기 전·후를 비교할 때 브랜치만 바꿔 같은 명령으로 돌린다.
 정답(expected)은 적재본에 따라 달라지니, 먼저 scripts/text2cypher_expected.py로 지금 그래프 기준인지 본다.
 
 실행:
@@ -8,6 +7,12 @@
   python scripts/eval_text2cypher.py --only T01,T05   일부만
   --out results.json                                  케이스별 결과(쿼리, 문제) 저장
   --today YYYY-MM-DD                                  기준일 (기본: 케이스 파일의 as_of)
+  --prompt FILE                                       다른 시스템 프롬프트로 돌린다
+
+고치기 전·후 비교 (같은 평가 코드로 프롬프트만 바꾼다):
+  git show origin/main:prompts/text2cypher_system.md > old_prompt.md
+  python scripts/eval_text2cypher.py --prompt old_prompt.md --out before.json
+  python scripts/eval_text2cypher.py --out after.json
 
 접속: OPENAI_API_KEY, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD (.env 또는 환경 변수)
 """
@@ -24,22 +29,32 @@ import openai  # noqa: E402
 from neo4j.exceptions import ClientError  # noqa: E402
 
 from text2cypher.answer import query_failure  # noqa: E402
+from text2cypher import llm as text2cypher_llm  # noqa: E402
 from text2cypher.guard import CypherRejected, run_checked  # noqa: E402
 from text2cypher.llm import MODEL, generate_cypher  # noqa: E402
 from text2cypher.prompt import build_input  # noqa: E402
+from text2cypher.result import BadShape, columns_of, shape_of  # noqa: E402
 
 CASES = ROOT / "tests" / "text2cypher_cases.json"
 MAX_ROWS = 5000  # 정답과 비교하려고 화면용 100줄 제한 없이 다 받는다 (정답은 많아야 200명 안쪽)
 
 
-def answer_ids(rows):
-    """첫 칸(종류_id) 값의 집합. 결과 모양 규칙상 답 노드 코드가 맨 앞이다."""
-    return {next(iter(r.values())) for r in rows if r}
-
-
 def score(case, rows):
-    """문제 목록. 비면 정답. 케이스가 모두 find라 순서 없이 집합으로 본다."""
-    want, got = set(case["expected"]["ids"]), answer_ids(rows)
+    """문제 목록. 비면 정답. 케이스가 모두 find라 순서 없이 첫 칸(종류_id) 값의 집합으로 본다.
+    서비스와 같은 결과 모양 검사(칸 이름 등)를 먼저 해서, 모양이 틀리면 id가 맞아도 오답이다."""
+    got = set()
+    if rows:
+        columns = columns_of(rows)
+        try:
+            shape_of(columns, rows, case["input"]["answer_shape"])
+        except BadShape as e:
+            return [f"결과 모양 오류: {e}"]
+        ids = [r[columns[0]] for r in rows]
+        if not all(isinstance(i, str) for i in ids):  # collect(p.id) 같은 목록이 오면 집합을 못 만든다
+            bad = next(i for i in ids if not isinstance(i, str))
+            return [f"{columns[0]} 칸 값이 코드 글자가 아님 ({type(bad).__name__})"]
+        got = set(ids)
+    want = set(case["expected"]["ids"])
     out = []
     if extra := sorted(got - want):
         out.append(f"정답에 없는 {len(extra)}개: {extra[:10]}")
@@ -75,8 +90,11 @@ def main():
     parser.add_argument("--only", help="쉼표로 구분한 케이스 ID")
     parser.add_argument("--today", help="기준일 YYYY-MM-DD (기본: 케이스 파일의 as_of)")
     parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--prompt", help="시스템 프롬프트 파일 (기본: prompts/text2cypher_system.md). 고치기 전 프롬프트와 비교할 때")
     parser.add_argument("--out")
     args = parser.parse_args()
+    if args.prompt:  # generate_cypher가 부를 때마다 이 값을 읽는다
+        text2cypher_llm.SYSTEM_PROMPT = Path(args.prompt).read_text(encoding="utf-8")
 
     data = json.loads(CASES.read_text(encoding="utf-8"))
     today = args.today or data["as_of"]
