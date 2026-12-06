@@ -239,7 +239,8 @@ def shared_scope(block, params):
 
 # 찾는 사람의 참여 선 r과 상대 o의 같은 프로젝트 참여 선 r2가 하루라도 겹친다. WORKED_WITH 적재 기준과 같다
 # (graph_load/rules.py worked_with, 시작일·종료일이 다 있는 선만). 같은 프로젝트에 다시 투입된 기간은 같이 일한 게 아니다 (#161)
-OVERLAP = "r.start <= r2.end AND r2.start <= r.end"
+# 적재기는 max(시작일) <= min(종료일)로 보니, 시작일이 종료일보다 늦은 선은 겹친 것으로 보지 않는다
+OVERLAP = "r.start <= r.end AND r2.start <= r2.end AND r.start <= r2.end AND r2.start <= r.end"
 OVERLAPPING = f"EXISTS {{ MATCH (o)-[r2:PARTICIPATED_IN]->(pj) WHERE {OVERLAP} }}"
 
 
