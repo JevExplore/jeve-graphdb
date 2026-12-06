@@ -284,6 +284,11 @@ def ref(code):
     ("find", [block(client=clients("C0001")), {**block("has_skill", tech=clients("S0002")), "or_group": 1},
               {**block("has_skill", tech=clients("S0003")), "or_group": 1}],
      ["이 중 R0001 역할을 맡은 사람", "이 중 S0001 기술을 보유한 사람"]),
+    # 같이 일한 곳이 있으면 근거에 그 곳의 참여 선도 있어 역할 질문은 만들지 않는다 (#162). 곳이 없으면 그대로
+    ("find", [block("worked_with", person=value("V0005"), client=clients("C0003")), block(client=clients("C0001"))],
+     ["이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
+    ("find", [block("worked_with", person=value("V0005")), block(client=clients("C0001"))],
+     ["이 중 R0001 역할을 맡은 사람", "이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
 ])
 def test_follow_ups(shape, blocks, expected):
     """절반에 가깝게 나누는 것부터. 모두 가진 것(S0009), 질문에 나온 것, 결과에 없는 사람(V0009)의 것, 이름이 없는 것은 뺀다."""
