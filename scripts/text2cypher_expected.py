@@ -90,8 +90,11 @@ def span(r, today):
 
 
 def merged_days(rows, today):
-    """겹친 기간은 한 번만 센 날수 (시작일, 종료일 포함)."""
-    spans = sorted(s for r in rows if (s := span(r, today)))
+    """겹친 기간은 한 번만 센 날수 (시작일, 종료일 포함).
+    기간 합은 블록 변환(build.py SPAN, STARTED), Text2Cypher 프롬프트와 같게 오늘까지 지난 기간만 센다 (#157).
+    아직 시작 안 한 이력은 빼고, 종료일이 오늘 뒤면 오늘까지. 한 건씩 재는 row_days는 그대로다."""
+    known = [s for r in rows if (s := span(r, today))]
+    spans = sorted((start, min(end, today)) for start, end in known if start <= today)
     total, cur = 0, None
     for s, e in spans:
         if cur and s <= cur[1]:
