@@ -3,7 +3,7 @@ import copy
 import json
 import os
 import time
-from datetime import date
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.responses import JSONResponse
@@ -329,10 +329,18 @@ def test_ready_has_follow_ups(agent, monkeypatch):
 
 
 @pytest.mark.parametrize("found", [[{"loaded_at": "2026-12-06T00:00:00Z", "patched_at": None}], []])
-def test_base_date_is_today(monkeypatch, found):
-    """기준일은 그래프 Meta.base_date와 상관없이 실제 오늘이다."""
+def test_base_date_is_today_in_korea(monkeypatch, found):
+    """기준일은 그래프 Meta.base_date와 상관없이 한국 시간 오늘이고, 요청마다 다시 구해 자정이 지나면 바로 다음 날이 된다."""
+    instants = iter([datetime(2026, 12, 6, 14, 59, tzinfo=timezone.utc), datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc)])
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return next(instants).astimezone(tz)
+
     monkeypatch.setattr(server, "run_cypher", lambda *_: found)
-    assert server.base_date() == date.today().isoformat()
+    monkeypatch.setattr(server, "datetime", Clock)
+    assert (server.base_date(), server.base_date()) == ("2026-12-06", "2026-12-07")
 
 
 def test_base_date_reads_dictionary_revision_only_for_questions(monkeypatch):

@@ -13,7 +13,7 @@ import math
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import datetime, timedelta, timezone
 from functools import cache
 from time import monotonic
 from typing import Annotated
@@ -57,6 +57,7 @@ STATUS = {
 # 외부 호출 실패와 시간 초과(TimeoutError는 OSError). Jev는 HTTP 오류를 RuntimeError로 올린다
 UPSTREAM = (openai.APIError, Neo4jError, DriverError, redis.RedisError, OSError, RuntimeError)
 SESSION_KEY = "ask:session:{}"
+KST = timezone(timedelta(hours=9))  # 실행 환경 TZ와 상관없이 한국 날짜로 검색한다
 PersonCode = Annotated[str, Field(pattern=r"^V[0-9]{1,10}$")]
 
 load_dotenv(ROOT / ".env")
@@ -465,12 +466,12 @@ def replayed(body):
 
 
 def base_date(dictionary=False):
-    """검색 기준일. 그래프 Meta.base_date(데이터 기준일)가 아니라 실제 오늘('YYYY-MM-DD')이다.
+    """검색 기준일. 그래프 Meta.base_date(데이터 기준일)가 아니라 한국 시간 기준 오늘('YYYY-MM-DD')이다.
     Meta는 캐시 판단에만 읽는다. 전체 적재(loaded_at)뿐 아니라 outbox 부분 적재(patched_at)로 사람이 바뀌었을 때도 이름 목록 캐시를 새로 읽게 한다.
     사전 판(RDS)이 바뀌어도 사전을 새로 읽는데, 질문을 정규화하는 경로(dictionary=True)만 본다."""
     rows = run_cypher("MATCH (m:Meta) RETURN m.loaded_at AS loaded_at, m.patched_at AS patched_at LIMIT 1", {})
     data.version.set(str((rows, data.dictionary_revision() if dictionary else None)))
-    return date.today().isoformat()
+    return datetime.now(KST).date().isoformat()
 
 
 def plain(rows):
