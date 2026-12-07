@@ -5,7 +5,7 @@ from collections import defaultdict
 from itertools import chain
 
 from cypher_conversion.build import or_groups
-from query_normalization.data import cached, master, people, read
+from query_normalization.data import cached, dictionary, master, people
 
 NAME_FIELDS = ["person", "client", "program", "project"]
 MASTER_FIELDS = {"domain": ["name"], "tech": ["name"], "role": ["name", "full_name", "ko_name"]}
@@ -59,14 +59,14 @@ def indexes(kind):
     found = {"master": unique_index((lookup_key(n), code, f) for n, code, f in names)}
     if kind == "domain":
         return found
-    dictionary = read(f"nor_dict/{kind}.json")
-    excluded = {lookup_key(t) for e in dictionary["entries"] for t in e.get("context_required") or []}
-    aliases = ((lookup_key(a), e["id"], "dictionary") for e in dictionary["entries"] for a in e["aliases"])
+    words = dictionary(kind)
+    excluded = {lookup_key(t) for t in words["excluded"]}
+    aliases = ((lookup_key(a), code, "dictionary") for a, code in words["aliases"])
     found["dictionary"] = unique_index(aliases, excluded)
     if kind == "tech":
         found["loose"] = unique_index((loose_key(n), code, "loose") for n, code, _ in names)
     if kind == "role":
-        found["no_answer"] = {lookup_key(t) for t in dictionary["lookup"].get("no_answer") or []}
+        found["no_answer"] = {lookup_key(t) for t in words["no_answer"]}
         roles = master("role")
         found["groups"] = defaultdict(list)
         for r in roles:
@@ -114,9 +114,9 @@ def name_index():
         for field in ("name", "display_name", "abbr"):
             add("client", client["id"], [client.get(field)], field, client_key)
     client_ids = {client["id"] for client in clients}
-    for entry in read("nor_dict/client.json")["entries"]:
-        if entry["id"] in client_ids:
-            add("client", entry["id"], entry["aliases"], "dictionary", client_key)
+    for alias, code in dictionary("client")["aliases"]:
+        if code in client_ids:
+            add("client", code, [alias], "dictionary", client_key)
     programs, projects = master("program"), master("project_master")
     aliases = program_aliases(programs, projects)
     for program in programs:

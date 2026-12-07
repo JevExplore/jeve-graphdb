@@ -74,12 +74,31 @@ def test_master_from_neo4j_after_reload(monkeypatch, tmp_path):
 
 def test_dictionary_alias_of_missing_client(monkeypatch):
     """목록에서 없어진 고객사는 표기 사전에 별칭이 남아 있어도 찾지 않는다."""
-    entries = [{"id": "C9001", "aliases": ["가나"]}, {"id": "C9002", "aliases": ["다라"]}]
+    words = {"aliases": [("가나", "C9001"), ("다라", "C9002")], "excluded": [], "no_answer": []}
     monkeypatch.setattr(matching, "master", lambda kind: [{"id": "C9001"}] if kind == "client" else [])
-    monkeypatch.setattr(matching, "read", lambda _: {"entries": entries})
+    monkeypatch.setattr(matching, "dictionary", lambda _: words)
     monkeypatch.setattr(matching, "program_aliases", lambda *_: {})
     matching.name_index.cache_clear()
     try:
         assert matching.name_index()["client"] == {"가나": {"C9001": "dictionary"}}
     finally:
         matching.name_index.cache_clear()
+
+
+def test_dictionary_from_rds_after_revision(monkeypatch, tmp_path):
+    """배포에서는 RDS 최신 규칙에서 켜진 별칭만 쓰고, 애매해서 막힌 표기는 뺀다. 사전 판이 바뀌면 다시 읽는다."""
+    rules = [{"alias_key": "skt", "id": "C0001", "status": "active", "block_reason": None},
+             {"alias_key": "옛표기", "id": "C0001", "status": "inactive", "block_reason": None},
+             {"alias_key": "sk", "id": None, "status": "blocked", "block_reason": "AMBIGUOUS"}]
+    monkeypatch.setattr(data, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(data, "from_rds", lambda *_: list(rules))
+    token = data.version.set("판 1")
+    try:
+        assert data.dictionary("client") == {"aliases": [("skt", "C0001")], "excluded": ["sk"], "no_answer": []}
+        rules.append({"alias_key": "삼전", "id": "C0002", "status": "active", "block_reason": None})
+        assert len(data.dictionary("client")["aliases"]) == 1
+        data.version.set("판 2")
+        assert ("삼전", "C0002") in data.dictionary("client")["aliases"]
+    finally:
+        data.version.reset(token)
+        data.dictionary.cache_clear()

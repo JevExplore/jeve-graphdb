@@ -21,7 +21,13 @@ RETURN p.id AS id, p.name AS name, c.id AS client_id, coalesce(replace(toString(
     "role": "MATCH (r:Role) RETURN r.id AS id, r.group AS group, r.name AS name, r.full_name AS full_name, r.ko_name AS ko_name ORDER BY id",
     "tech": "MATCH (s:Skill) RETURN s.id AS id, s.name AS name, s.category AS category ORDER BY id",
 }
-version = ContextVar("version", default=None)  # 요청마다 보는 그래프 적재 시각. 바뀌면 cached 함수가 새로 계산한다
+# jev(app/db.py LATEST_RULES_SQL)와 같은 기준. 규칙마다 최신 판만 본다
+RULES = """SELECT v.entity_type AS kind, v.alias_key, v.status, v.block_reason,
+       CASE v.entity_type WHEN 'client' THEN v.client_id WHEN 'tech' THEN v.tech_id WHEN 'role' THEN v.role_id END AS id
+  FROM dictionary.rule_version v
+ WHERE v.entity_type = %s
+   AND NOT EXISTS (SELECT 1 FROM dictionary.rule_version newer WHERE newer.rule_id = v.rule_id AND newer.revision > v.revision)"""
+version = ContextVar("version", default=None)  # 요청마다 보는 그래프 적재 시각과 사전 판. 바뀌면 cached 함수가 새로 계산한다
 
 
 def cached(function):
@@ -49,6 +55,38 @@ def from_graph(kind):
     if not (rows := run_cypher(QUERIES[kind], {})):
         raise RuntimeError(f"Neo4j에 {kind} 목록이 없습니다")  # 적재 중에 읽은 빈 목록이 캐시에 남지 않게
     return rows
+
+
+def from_rds(sql, *params):
+    """RDS 읽기 전용 조회. 접속 정보는 libpq 환경변수(PGHOST 등)에서 받는다."""
+    import psycopg
+    from psycopg.rows import dict_row
+    with psycopg.connect("", connect_timeout=5, options="-c default_transaction_read_only=on", row_factory=dict_row) as conn:
+        return conn.execute(sql, params).fetchall()
+
+
+def file_dictionary():
+    return (data_dir() / "nor_dict").exists()
+
+
+def dictionary_revision():
+    """RDS 사전 판. 별칭을 추가하거나 끄면 올라간다. 로컬(nor_dict 파일)은 None."""
+    return None if file_dictionary() else from_rds("SELECT revision FROM dictionary.catalog")[0]["revision"]
+
+
+@cached
+def dictionary(kind):
+    """표기 사전 {aliases: [(표기, 코드)], excluded: 애매해서 안 쓰는 표기, no_answer}. nor_dict가 없으면(배포) RDS에서 읽는다."""
+    if file_dictionary():
+        found = read(f"nor_dict/{kind}.json")
+        return {"aliases": [(a, e["id"]) for e in found["entries"] for a in e["aliases"]],
+                "excluded": [t for e in found["entries"] for t in e.get("context_required") or []],
+                "no_answer": found["lookup"].get("no_answer") or []}
+    if not (rows := from_rds(RULES, kind)):
+        raise RuntimeError(f"RDS에 {kind} 사전이 없습니다")
+    return {"aliases": [(r["alias_key"], r["id"]) for r in rows if r["status"] == "active" and r["id"]],
+            "excluded": [r["alias_key"] for r in rows if r["status"] == "blocked" and r["block_reason"] == "AMBIGUOUS"],
+            "no_answer": []}
 
 
 @cached
