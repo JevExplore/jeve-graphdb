@@ -135,6 +135,10 @@ CASES = {
     "두 사업 모두 같이 일한 사람 사업별 (두 사업 다)": query(
         block("worked_with", person=v("V0010"), program=v("B0036")),
         block("worked_with", person=v("V0010"), program=v("B0037")), shape="group_count", by="program"),
+    # 사업별은 입사 전 이력에 사업이 없어 입사 전 이력 블록이 있어도 같이 한 프로젝트(D0001)에서 센다
+    "입사 전 이력 + 같이 일한 곳 + 사업별 (같이 한 곳의 사업만)": query(
+        block("pre_hire"), block("worked_with", person=v("V0010"), domain=any_of(v("D0001"))),
+        shape="group_count", by="program"),
     "함께 일함 + 자바 (찾는 사람이 같이 한 프로젝트에서 쓴 기술)": query(block("worked_with", person=v("V0001"), tech=all_of(v(JAVA)))),
     "같이 일한 사람 중 프로젝트 제일 많이 한 3명 (전체 이력)": query(block("worked_with", person=v("V0001")), shape="top_n", n=3),
     "경력 많은 순 10명 (이력 전체)": query(block("hire_period", basis="career", min_years=25), shape="top_n", n=10, by="days"),
@@ -534,10 +538,11 @@ def test_worked_with_ranking_measures_whole_history():
 
 @pytest.mark.parametrize("name, expected", [
     ("두 사업 모두 같이 일한 사람 사업별 (두 사업 다)", ["B0036", "B0037"]),
+    ("입사 전 이력 + 같이 일한 곳 + 사업별 (같이 한 곳의 사업만)", ["B0005", "B0006"]),
 ])
 def test_worked_with_group_count_groups(run_cypher, name, expected):
     """정답 계산도 같은 방식으로 집계 범위를 정하므로 묶인 사업 코드를 직접 확인한다 (#162).
-    두 블록이면 블록 순서와 상관없이 두 사업 다."""
+    두 블록이면 블록 순서와 상관없이 두 사업 다, 입사 전 이력이 있어도 같이 일한 곳(D0001)의 사업만."""
     query = CASES[name]
     for blocks in (query["blocks"], query["blocks"][::-1]):
         got = run_cypher(*build_cypher({**query, "blocks": blocks}, today=AS_OF))

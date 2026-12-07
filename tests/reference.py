@@ -326,11 +326,11 @@ def all_codes(field):
 
 def shared_partners(query):
     """항목별 세기에서 같이 한 프로젝트로 셀 함께 일함 블록들 (build.py shared_partners).
-    입사 전 이력 블록이 있으면 빈 목록."""
+    입사 전 이력 블록이 있으면 빈 목록 (사업별은 입사 전 이력에 사업이 없어 그대로)."""
     shape = query["answer_shape"]
     if anchor(query) is not None or shape["type"] != "group_count":
         return []
-    if any(b["type"] == "pre_hire" and not b.get("negate") for b in query["blocks"]):
+    if shape["by"] != "program" and any(b["type"] == "pre_hire" and not b.get("negate") for b in query["blocks"]):
         return []
     return [w for w in query["blocks"] if w["type"] == "worked_with" and not w.get("negate")]
 
