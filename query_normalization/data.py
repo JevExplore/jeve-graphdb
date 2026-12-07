@@ -61,8 +61,11 @@ def from_rds(sql, *params):
     """RDS 읽기 전용 조회. 접속 정보는 libpq 환경변수(PGHOST 등)에서 받는다."""
     import psycopg
     from psycopg.rows import dict_row
-    with psycopg.connect("", connect_timeout=5, options="-c default_transaction_read_only=on", row_factory=dict_row) as conn:
-        return conn.execute(sql, params).fetchall()
+    try:
+        with psycopg.connect("", connect_timeout=5, options="-c default_transaction_read_only=on", row_factory=dict_row) as conn:
+            return conn.execute(sql, params).fetchall()
+    except psycopg.Error as e:  # 검색 API가 외부 장애(502)로 응답하게 한다
+        raise RuntimeError(f"RDS 조회 실패: {type(e).__name__}") from e
 
 
 def file_dictionary():
