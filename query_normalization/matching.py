@@ -61,7 +61,8 @@ def indexes(kind):
         return found
     words = dictionary(kind)
     excluded = {lookup_key(t) for t in words["excluded"]}
-    aliases = ((lookup_key(a), code, "dictionary") for a, code in words["aliases"])
+    ids = {code for _, code, _ in names}  # 그래프에 아직 없는 코드는 별칭으로 정하지 않는다
+    aliases = ((lookup_key(a), code, "dictionary") for a, code in words["aliases"] if code in ids)
     found["dictionary"] = unique_index(aliases, excluded)
     if kind == "tech":
         found["loose"] = unique_index((loose_key(n), code, "loose") for n, code, _ in names)

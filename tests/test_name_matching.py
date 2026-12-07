@@ -131,3 +131,15 @@ def test_rds_failure_is_upstream_error(monkeypatch):
     monkeypatch.setenv("PGPORT", "1")
     with pytest.raises(RuntimeError, match="RDS 조회 실패"):
         data.from_rds("SELECT 1")
+
+
+def test_dictionary_alias_of_missing_tech(monkeypatch):
+    """재적재 전이라 그래프에 아직 없는 기술 코드는 별칭이 있어도 정하지 않는다."""
+    words = {"aliases": [("파이썬", "S0001"), ("새기술", "S9999")], "excluded": [], "no_answer": []}
+    monkeypatch.setattr(matching, "master", lambda kind: [{"id": "S0001", "name": "Python"}])
+    monkeypatch.setattr(matching, "dictionary", lambda _: words)
+    matching.indexes.cache_clear()
+    try:
+        assert matching.indexes("tech")["dictionary"] == {"파이썬": ("S0001", "dictionary")}
+    finally:
+        matching.indexes.cache_clear()
