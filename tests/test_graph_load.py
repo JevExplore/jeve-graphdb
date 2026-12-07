@@ -141,13 +141,17 @@ def test_read_csv_dir_stops_on_broken_files(tmp_path):
 
 
 class FakeTx:
-    def __init__(self, crossing=0, missing_endpoints=0, other_graph_endpoints=0, missing_ids=()):
+    def __init__(self, crossing=0, missing_endpoints=0, other_graph_endpoints=0, missing_ids=(), blocked_people=()):
         self.crossing, self.missing_endpoints, self.other_graph_endpoints = crossing, missing_endpoints, other_graph_endpoints
+        self.blocked_people = set(blocked_people)  # 실험 그래프와 이어진 사람 (patch가 건너뜀)
         self.missing_ids = set(missing_ids)  # 지정하면 이 id만 그래프에 없는 것으로 (missing_endpoints는 모든 조회에서 하나씩 빠짐)
         self.cyphers, self.endpoint_checks, self._last = [], [], {"n": crossing}
 
     def run(self, cypher, **params):
         self.cyphers.append(cypher)
+        if "RETURN DISTINCT p.id AS id" in cypher:  # 실험 그래프와 이어진 사람 조회
+            self._rows = [{"id": i} for i in params.get("ids", []) if i in self.blocked_people]
+            return self
         if "AS found" in cypher:  # 부분 적재의 끝점 확인: (라벨, 찾을 id들)
             ids = params.get("ids", [])
             self.endpoint_checks.append((cypher.split(")")[0].split(":")[-1], ids))
@@ -159,6 +163,9 @@ class FakeTx:
 
     def single(self):
         return self._last
+
+    def __iter__(self):
+        return iter(self._rows)
 
     def consume(self):
         pass
@@ -388,17 +395,11 @@ def test_plan_full_when_person_values_changed_even_with_events():
     assert load.plan({**FULL_META, "person": None}, INFO, {"V0001"}) == "full"  # person_version 도입 전 적재는 한 번 전체로
 
 
-def test_plan_with_failed_events_skips_when_graph_is_already_latest_full_load():
-    """장애 복구 중 수동 Job이 이미 최신 스냅샷을 전체 적재했으면(수동 Job은 outbox를 안 건드림) 다음 CronJob이 같은 그래프를 다시 교체하지 않는다."""
-    assert load.plan(FULL_META, INFO, set(), reconcile_failed=True) == "none"
-    assert load.plan(FULL_META, INFO, {"V0001"}, reconcile_failed=True) == "none"
-
-
-def test_plan_with_failed_events_reloads_when_graph_is_behind_or_partial():
-    assert load.plan({**FULL_META, "data": "old"}, INFO, {"V0001"}, reconcile_failed=True) == "full"  # 그래프가 옛 데이터
-    assert load.plan({**FULL_META, "partial": True}, INFO, set(), reconcile_failed=True) == "full"  # 부분 적재 뒤라 어느 사람이 빠졌는지 모름
-    assert load.plan({**FULL_META, "master": "old"}, INFO, set(), reconcile_failed=True) == "full"
-    assert load.plan({**FULL_META, "person": "old"}, INFO, set(), reconcile_failed=True) == "full"
+def test_plan_applies_failed_and_unclaimed_people_like_claimed_ones():
+    """failed·미확보 이벤트의 사람은 people_to_apply가 합쳐서 넘기므로 plan은 사람 집합 하나만 본다."""
+    partial = {**FULL_META, "partial": True}
+    assert load.plan(partial, INFO, {"V0002"}) == "people"  # 부분 적재 뒤 해시가 같아도 그 사람은 다시 고침
+    assert load.plan(FULL_META, INFO, {"V0002"}) == "none"  # 수동 Job으로 이미 최신 전체 적재면 다시 교체하지 않음
 
 
 def test_meta_person_version_follows_person_values_only():
@@ -441,8 +442,8 @@ def test_person_rows_takes_their_edges_and_both_sides_of_worked_with():
 def test_patch_rewrites_only_given_people_in_one_transaction():
     tx = FakeTx()
     graph = rules.build(two_people_tables())
-    changed, edges = load.patch(tx, graph, {"V0002", "V0009"}, INFO)  # V0009는 RDS에서 사라진 사람
-    assert (changed, edges) == (1, 3)
+    changed, edges, blocked = load.patch(tx, graph, {"V0002", "V0009"}, INFO)  # V0009는 RDS에서 사라진 사람
+    assert (changed, edges, blocked) == (1, 3, set())
     assert "OPTIONAL MATCH (p)--(o)" in tx.cyphers[0]
     assert any("DELETE r" in c for c in tx.cyphers)
     assert any("WORKED_WITH" in c for c in tx.cyphers)
@@ -452,12 +453,24 @@ def test_patch_rewrites_only_given_people_in_one_transaction():
     assert not any("DETACH" in c for c in tx.cyphers)
 
 
-def test_patch_stops_on_crossing_with_experimental_graph():
-    tx = FakeTx(crossing=1)
+def test_patch_skips_only_people_attached_to_experimental_graph():
+    """V0002만 실험 그래프와 이어져 있으면 V0002는 건너뛰고(선을 안 지움) 나머지 사람은 그대로 고친다. 한 사람이 배치를 막지 않는다."""
+    tx = FakeTx(blocked_people={"V0002"})
     graph = rules.build(two_people_tables())
-    with pytest.raises(load.Crossing):
-        load.patch(tx, graph, {"V0002"}, INFO)
-    assert len(tx.cyphers) == 1  # 첫 쓰기 전에 멈춤
+    changed, edges, blocked = load.patch(tx, graph, {"V0001", "V0002"}, INFO)
+    assert blocked == {"V0002"}
+    assert changed == 1  # V0001만
+    merged = [c for c in tx.cyphers if "MERGE (n:Person" in c]
+    assert merged  # 나머지는 고침
+    assert all("V0002" not in str(c) for c in tx.cyphers)  # V0002에 대한 쓰기는 없음
+
+
+def test_patch_writes_nothing_when_everyone_is_attached_to_experimental_graph():
+    tx = FakeTx(blocked_people={"V0002"})
+    graph = rules.build(two_people_tables())
+    assert load.patch(tx, graph, {"V0002"}, INFO) == (0, 0, {"V0002"})
+    assert len(tx.cyphers) == 1  # 조회만 하고 지우기, Meta 갱신은 안 함
+    assert not any("DELETE" in c or "SET m." in c for c in tx.cyphers)
 
 
 def test_patch_raises_missing_endpoint_when_master_node_absent():
@@ -497,14 +510,18 @@ def test_patch_stops_when_new_edge_would_touch_experimental_node():
 
 
 class FakeClaim:
-    def __init__(self, people, failed=()):
-        self.people, self.count, self.done, self.failed = people, len(people), [], list(failed)
+    def __init__(self, people, failed=(), unclaimed=()):
+        self.people, self.count, self.done = people, len(people), []
+        self.failed, self.unclaimed = list(failed), set(unclaimed)  # failed: [(event_id, person_id)]
 
-    def failed_event_ids(self):
+    def failed_events(self):
         return self.failed
 
-    def finish(self, ok, error=None, reconciled_failed_ids=()):
-        self.done.append((ok, error, list(reconciled_failed_ids)))
+    def unclaimed_people(self):
+        return self.unclaimed
+
+    def finish(self, ok, error=None, reconciled_failed_ids=(), skip_people=()):
+        self.done.append((ok, error, list(reconciled_failed_ids), set(skip_people)))
 
     def close(self):
         pass
@@ -523,7 +540,7 @@ def test_outbox_events_are_released_when_load_fails(monkeypatch):
     monkeypatch.setattr(load, "read_live", lambda: full_tables(project_client="C9999"))  # 선이 깨져서 멈춤
     with pytest.raises(load.Broken):
         run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
-    assert claim.done == [(False, "Broken", [])]
+    assert claim.done == [(False, "Broken", [], set())]
 
 
 def test_outbox_is_not_claimed_on_dry_run(monkeypatch):
@@ -558,50 +575,85 @@ def test_claim_caps_attempts_for_expired_leases_too():
     assert "'failed'" in sql.split("picked AS")[0]
 
 
-def test_failed_events_are_reconciled_and_marked_sent_after(monkeypatch):
-    """A 부분 적재 → B 이벤트가 장애로 failed → 복구 뒤 실행. 확보한 이벤트가 없어도 failed가 있으면 그래프를 맞추고(plan), 그 이벤트를 sent로 돌린다."""
-    claim = FakeClaim(set(), failed=["e1", "e2"])
+def test_people_to_apply_merges_claimed_failed_and_unclaimed_people():
+    """잡은 이벤트 + failed 이벤트(재시도 상한) + 스냅샷 뒤에도 안 잡힌 pending 이벤트의 사람을 한 번에 고친다."""
+    claim = FakeClaim({"V0001"}, failed=[("e1", "V0002")], unclaimed={"V0003"})
+    assert load.people_to_apply(claim, claim.failed) == {"V0001", "V0002", "V0003"}
+    assert load.people_to_apply(FakeClaim(set()), []) == set()
+
+
+def test_failed_events_are_passed_to_run_and_marked_sent_after(monkeypatch):
+    """A 부분 적재 뒤 B 이벤트가 장애로 failed → 복구 뒤 실행. failed 이벤트의 사람을 run에 넘기고(전체 적재를 강제하지 않음),
+    성공하면 그 이벤트를 sent로 돌린다."""
+    claim = FakeClaim(set(), failed=[("e1", "V0002"), ("e2", "V0002")])
     monkeypatch.setattr(load.outbox, "claim", lambda: claim)
     seen = {}
-    monkeypatch.setattr(load, "run", lambda args, claimed=None, reconcile_failed=False: seen.update(
-        force=args.force, reconcile=reconcile_failed))
+    monkeypatch.setattr(load, "run", lambda args, claimed=None, failed=(): seen.update(force=args.force, failed=list(failed)))
     run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
-    assert seen == {"force": False, "reconcile": True}  # --force를 켜지 않는다. 그래프가 이미 최신이면 plan이 건너뜀
-    assert claim.done == [(True, None, ["e1", "e2"])]
+    assert seen == {"force": False, "failed": [("e1", "V0002"), ("e2", "V0002")]}
+    assert claim.done == [(True, None, ["e1", "e2"], set())]
 
 
-def test_no_failed_events_keep_normal_plan(monkeypatch):
+def test_no_failed_events_keep_normal_flow(monkeypatch):
     claim = FakeClaim({"V0001"})
     monkeypatch.setattr(load.outbox, "claim", lambda: claim)
     seen = {}
-    monkeypatch.setattr(load, "run", lambda args, claimed=None, reconcile_failed=False: seen.update(
-        force=args.force, reconcile=reconcile_failed))
+    monkeypatch.setattr(load, "run", lambda args, claimed=None, failed=(): seen.update(force=args.force, failed=list(failed)))
     run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
-    assert seen == {"force": False, "reconcile": False}
-    assert claim.done == [(True, None, [])]
+    assert seen == {"force": False, "failed": []}
+    assert claim.done == [(True, None, [], set())]
 
 
-def test_failed_events_stay_failed_when_full_load_fails(monkeypatch):
-    claim = FakeClaim(set(), failed=["e1"])
+def test_events_of_people_skipped_for_experimental_graph_are_not_marked_sent(monkeypatch):
+    """실험 그래프와 이어져 건너뛴 사람의 이벤트(잡은 것, failed인 것)는 sent로 안 바꾼다. 나머지는 바꾼다."""
+    claim = FakeClaim({"V0001", "V0002"}, failed=[("e1", "V0002"), ("e2", "V0003")])
     monkeypatch.setattr(load.outbox, "claim", lambda: claim)
-    monkeypatch.setattr(load, "run", lambda args, claimed=None, reconcile_failed=False: (_ for _ in ()).throw(RuntimeError("neo4j down")))
+    monkeypatch.setattr(load, "run", lambda args, claimed=None, failed=(): {"V0002"})
+    run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+    assert claim.done == [(True, None, ["e1", "e2"], {"V0002"})]  # finish가 skip_people로 V0002를 거른다
+
+
+def test_failed_events_stay_failed_when_load_fails(monkeypatch):
+    claim = FakeClaim(set(), failed=[("e1", "V0002")])
+    monkeypatch.setattr(load.outbox, "claim", lambda: claim)
+    monkeypatch.setattr(load, "run", lambda args, claimed=None, failed=(): (_ for _ in ()).throw(RuntimeError("neo4j down")))
     with pytest.raises(RuntimeError):
         run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
-    assert claim.done == [(False, "RuntimeError", [])]  # sent로 돌리지 않는다
+    assert claim.done == [(False, "RuntimeError", [], set())]  # sent로 돌리지 않는다
 
 
-def test_claim_marks_reconciled_failed_events_sent_only_if_still_failed():
+def test_claim_marks_reconciled_failed_events_sent_only_if_still_failed_and_not_skipped():
     conn = RecordingConn()
-    outbox.Claim(conn, "token", set(), 0).finish(True, reconciled_failed_ids=["e1", "e2"])
-    sql, params = conn.calls[-1]
-    assert params == {"ids": ["e1", "e2"]}
-    assert "status = 'sent'" in sql and "status = 'failed'" in sql  # 그 사이 다시 잡힌 이벤트는 건드리지 않는다
+    outbox.Claim(conn, "token", set(), 0).finish(True, reconciled_failed_ids=["e1", "e2"], skip_people=["V0002"])
+    release, sent, reconciled = conn.calls[-3:]
+    assert "person_id = ANY(%(skip)s)" in release[0] and release[1]["skip"] == ["V0002"]  # 건너뛴 사람의 잡은 이벤트는 되돌림
+    assert "status = 'sent'" in sent[0]
+    sql, params = reconciled
+    assert params == {"ids": ["e1", "e2"], "skip": ["V0002"]}
+    assert "status = 'failed'" in sql and "person_id <> ALL(%(skip)s)" in sql  # 그 사이 다시 잡힌 이벤트, 건너뛴 사람은 건드리지 않는다
 
 
-def test_claim_lists_failed_events_before_snapshot():
+def test_claim_without_skipped_people_does_not_release_anything():
+    conn = RecordingConn()
+    outbox.Claim(conn, "token", set(), 0).finish(True)
+    assert len(conn.calls) == 1 and "status = 'sent'" in conn.calls[0][0]
+
+
+def test_claim_lists_failed_events_with_their_people():
     class Rows(RecordingConn):
         def fetchall(self):
-            return [("e1",), ("e2",)]
+            return [("e1", "V0001"), ("e2", "V0002")]
     conn = Rows()
-    assert outbox.Claim(conn, "token", set(), 0).failed_event_ids() == ["e1", "e2"]
+    assert outbox.Claim(conn, "token", set(), 0).failed_events() == [("e1", "V0001"), ("e2", "V0002")]
     assert "status = 'failed'" in conn.calls[0][0]
+
+
+def test_claim_lists_pending_events_it_did_not_claim():
+    class Rows(RecordingConn):
+        def fetchall(self):
+            return [("V0007",), ("V0008",)]
+    conn = Rows()
+    assert outbox.Claim(conn, "token", set(), 0).unclaimed_people() == {"V0007", "V0008"}
+    sql, params = conn.calls[0]
+    assert "status IN ('pending', 'sending')" in sql and "lease_token IS DISTINCT FROM" in sql  # 내가 잡은 것은 뺀다
+    assert params == {"token": "token"}

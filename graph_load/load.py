@@ -151,20 +151,22 @@ def patch(tx, graph, people, info):
     """바뀐 사람만 한 트랜잭션에서 고친다 (#163). 마스터 노드는 그대로라 마스터가 같을 때만 부른다.
     그 사람의 선을 지우고 지금 스냅샷으로 다시 만든다. RDS에서 사라진 사람은 노드도 지운다(DETACH 없이, 다른 그래프 선이
     붙어 있으면 실패해 롤백). (고친 사람 수, 만든 선 수)"""
-    ids = sorted(people)
     managed = [*rules.LABELS, "Meta"]
-    # 부분 적재 대상 Person과 연결된 상대 중 실험 그래프(JevLab 등) 노드·관계가 있으면 중단한다
-    blocked = tx.run(
+    # 다른 그래프(JevLab 등 실험)의 노드·관계가 붙은 사람은 지우면 그쪽 선도 같이 사라지니 건너뛴다. 한 사람 때문에 다른 사람의 반영이
+    # 막히지 않게 그 사람만 빼고 나머지를 고친다 (건너뛴 사람의 이벤트는 sent로 안 바뀌어 연결을 정리한 뒤 다시 반영된다)
+    blocked = {row["id"] for row in tx.run(
         "MATCH (p:Person) WHERE p.id IN $ids "
         "OPTIONAL MATCH (p)--(o) "
         f"WITH p, o WHERE NOT ({MINE.format('p')}) "
         f"OR (o IS NOT NULL AND NOT ({MINE.format('o')})) "
-        "RETURN count(*) AS n",
-        ids=ids,
+        "RETURN DISTINCT p.id AS id",
+        ids=sorted(people),
         managed=managed,
-    ).single()["n"]
-    if blocked:
-        raise Crossing(f"부분 적재 대상에 다른 그래프 노드 또는 연결 {blocked}개. 지우면 같이 사라져서 멈춤")
+    )}
+    people = people - blocked
+    if not people:
+        return 0, 0, blocked
+    ids = sorted(people)
 
     nodes, edges = person_rows(graph, people)
     # 선을 만들 상대 노드가 이미 그래프에 있는지 본다. 이번에 MERGE할 사람은 빼고, 협업 상대 Person도 본다
@@ -196,7 +198,14 @@ def patch(tx, graph, people, info):
     create_edges(tx, graph, edges)
     tx.run("MATCH (m:Meta {id: 'graph'}) SET m.data_version = $data, m.person_version = $person, "
            "m.patched_at = datetime()", data=info["data_version"], person=info["person_version"]).consume()
-    return len(nodes), len(edges)
+    return len(nodes), len(edges), blocked
+
+
+def people_to_apply(claimed, failed):
+    """이번에 고칠 사람 = 잡은 이벤트의 사람 + failed 이벤트의 사람 + 스냅샷 뒤에도 안 잡힌 pending·sending 이벤트의 사람.
+    스냅샷을 읽은 뒤에 불러야 한다. 이벤트는 변경과 같은 트랜잭션에서 쌓이니, 스냅샷에 든 변경은 잡았거나(잡은 이벤트),
+    못 잡았어도 이 시점에 pending·sending으로 보이거나, 상한에 닿아 failed인 이벤트로 남아 있다."""
+    return set(claimed.people) | {person for _, person in failed} | claimed.unclaimed_people()
 
 
 def loaded_meta(session, full_hours):
@@ -209,9 +218,9 @@ def loaded_meta(session, full_hours):
     return None if row is None else dict(row)
 
 
-def plan(meta, info, people=None, force=False, reconcile_failed=False):
+def plan(meta, info, people=None, force=False):
     """full(전체 재적재) / people(바뀐 사람만) / none(그래프 그대로).
-    Person 노드 값(이름 등)이 바뀌었으면 이벤트와 상관없이 전체 적재한다. reconcile_failed는 failed 이벤트가 남아 있다는 뜻이다.
+    Person 노드 값(이름 등)이 바뀌었으면 이벤트와 상관없이 전체 적재한다.
     부분 적재(partial) 뒤에는 같은 스냅샷 해시에 다른 사람의 미반영 변경이 들어 있을 수 있으므로,
     확보한 이벤트가 있으면 해시가 같더라도 해당 사람을 갱신한다."""
     if force or meta is None or meta.get("stale"):
@@ -221,10 +230,6 @@ def plan(meta, info, people=None, force=False, reconcile_failed=False):
     if meta.get("person") != info["person_version"]:
         return "full"  # 이름 정정 등은 이벤트가 없어서, 다른 사람의 이벤트로 부분 적재하면 가려짐
     same_data = meta["data"] == info["data_version"]
-    if reconcile_failed:
-        # failed 이벤트(재시도 상한에 닿아 다시 안 잡힘)가 있으면 어느 사람이 안 맞는지 모른다. 그래프가 이미 지금 스냅샷의
-        # 전체 적재(수동 Job으로 복구한 경우)면 그대로 두고 이벤트만 sent로, 아니면 전체 적재
-        return "none" if same_data and not meta.get("partial") else "full"
     if people and (meta.get("partial") or not same_data):
         return "people"
     return "none" if same_data else "full"
@@ -282,23 +287,26 @@ def main():
     claimed = outbox.claim() if args.outbox and not args.dry_run else None
     if claimed is not None:
         print(f"outbox 이벤트 {claimed.count}개, 사람 {len(claimed.people)}명")
-    failed_ids = []
+    failed = []
+    skipped = set()
     try:
-        if claimed is not None and (failed_ids := claimed.failed_event_ids()):
-            # 재시도 상한에 닿은 이벤트는 다시 잡히지 않으니, 그래프가 최신이 아니면 전체 재적재로 한 번 맞춘다
-            print(f"! 재시도 상한에 닿아 failed인 이벤트 {len(failed_ids)}개 있음, 그래프가 최신이 아니면 전체 적재로 반영")
-        run(args, claimed, reconcile_failed=bool(failed_ids))
+        if claimed is not None and (failed := claimed.failed_events()):
+            # 재시도 상한에 닿은 이벤트는 다시 잡히지 않으니 그 사람도 이번에 같이 고친다
+            print(f"! 재시도 상한에 닿아 failed인 이벤트 {len(failed)}개 (사람 {len({p for _, p in failed})}명)도 같이 반영")
+        skipped = run(args, claimed, failed) or set()
     except BaseException as e:
         if claimed is not None:
             claimed.finish(False, type(e).__name__)
             claimed.close()
         raise
     if claimed is not None:
-        claimed.finish(True, reconciled_failed_ids=failed_ids)  # Neo4j에 반영했거나 이미 반영돼 있음
+        # Neo4j에 반영했거나 이미 반영돼 있음. 실험 그래프와 이어져 건너뛴 사람의 이벤트는 sent로 안 바꾼다
+        claimed.finish(True, reconciled_failed_ids=[event for event, _ in failed], skip_people=skipped)
         claimed.close()
 
 
-def run(args, claimed=None, reconcile_failed=False):
+def run(args, claimed=None, failed=()):
+    """적재하고, 실험 그래프와 이어져 건너뛴 사람(부분 적재)의 집합을 돌려준다."""
     tables = read_live() if args.live else read_csv_dir(args.csv_dir)
     graph = rules.build(tables)
     info = meta(tables, args.base_date)
@@ -321,7 +329,7 @@ def run(args, claimed=None, reconcile_failed=False):
         save(args.out, to_file(graph))
         print(f"저장: {args.out}")
     if args.dry_run:
-        return
+        return set()
 
     from dotenv import load_dotenv
     from neo4j import GraphDatabase
@@ -331,20 +339,23 @@ def run(args, claimed=None, reconcile_failed=False):
     driver = GraphDatabase.driver(args.uri, auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
     try:
         with driver.session(database=os.environ.get("NEO4J_DATABASE") or None) as session:  # 비면 에이전트처럼 드라이버 기본값
+            people = set()
             if claimed is None:
                 todo = "full" if needs_load(session, info, args.force) else "none"
             else:
-                todo = plan(loaded_meta(session, args.full_every_hours), info, claimed.people, args.force,
-                            reconcile_failed=reconcile_failed)
+                people = people_to_apply(claimed, failed)  # 스냅샷을 읽은 뒤에 불러야 스냅샷에 든 변경을 다 덮는다
+                todo = plan(loaded_meta(session, args.full_every_hours), info, people, args.force)
             # 임베딩(OpenAI)을 부르기 전에 건너뛴다. 변경이 없으면 주기마다 돌려도 OpenAI 호출도 그래프 변경도 없다
             if todo == "none":
                 print("변경 없음 (Meta 버전이 같음), 적재 건너뜀")
-                return
+                return set()
             if todo == "people":
                 try:
-                    changed, edges = session.execute_write(patch, graph, claimed.people, info)
+                    changed, edges, blocked = session.execute_write(patch, graph, people, info)
                     print(f"바뀐 사람만 반영: 사람 {changed}명, 선 {edges}개")
-                    return
+                    if blocked:
+                        print(f"! 다른 그래프와 이어진 사람 {len(blocked)}명은 건너뜀, 그 이벤트는 sent로 안 바꿈: {sorted(blocked)[:5]}")
+                    return blocked
                 except MissingEndpoint as e:
                     print(f"! {e}")
             found, made = embed.prepare(session, embed.table_texts(tables))
