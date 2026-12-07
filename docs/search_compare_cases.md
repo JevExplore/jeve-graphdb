@@ -21,7 +21,7 @@
 - L2의 첫 칸은 L1 태그를 다시 쓴다. 칸 이름은 `participation.client`지만 같이 붙은 `participation.tech`, `participation.role`이 이 단계에서 보는 것이다
 - L6은 `text2cypher_cases.json`에서 사람이 답이고 정답이 60명 이하인 케이스를 골라 옮긴다. `source`에 원래 id를 적는다
 - L7은 RAG만 답할 수 있는 질문이다. 원천 프로필의 `certifications`, `awards`, `expert_activities`, `job_profile`, `career_history`, `project[].achievement`는 그래프에 싣지 않는다. 우리 검색은 이런 조건을 `NO_DATA`로 안내하고 끝난다 (`prompts/decompose_system.md`)
-- L7 질문은 원천 200명 기준으로 정답이 1~60명인 값만 골랐다 (정보처리기사 49명, 올해의 PL 6명 등). 원천은 팀 공유본 `d_raw`(12/03)이고, RAG가 적재한 S3 `n_data/n_raw`와 같은지 확인이 남았다
+- 모든 질문은 정답이 1~60명이 되게 골랐다. 0명이면 비교가 안 되고, 60명을 넘으면 RAG 후보 상한에 걸린다
 
 ## 2. 넣지 않는 것
 
@@ -38,7 +38,7 @@
 {"id": "S17", "level": "L2", "covers": ["participation.client", "participation.tech"], "side": "both",
  "answer_shape": "find", "question": "SKT 프로젝트에서 Kafka 써 본 사람",
  "interpretation": "고객사 SKT 프로젝트 참여 중 그 참여에 Kafka를 쓴 사람", "source": null,
- "expected": {"ids": [], "evidence": {}}}
+ "expected": {"ids": ["V0025", ...], "names": ["김상철", ...], "evidence": {"V0025": ["V0025-004", "V0025-016"], ...}}}
 ```
 
 | 칸 | 값 |
@@ -51,10 +51,13 @@
 | `interpretation` | 정답을 뽑은 해석. 기준일, 본인 포함 여부, 기간 계산 같은 애매한 점을 여기서 정한다 |
 | `source` | 다른 케이스 파일에서 옮겼으면 원래 id (`T02`), 아니면 `null` |
 | `note` | 확인할 것이 남았을 때만 |
-| `expected.ids` | 정답 사람 ID (`V0001`) |
-| `expected.evidence` | 사람별 근거 원천 행 ID. `{"V0001": ["row_id", ...]}` |
+| `expected.ids` | 정답 사람 ID (`V0001`). `top_n`은 순위 순서, 나머지는 ID 순 |
+| `expected.names` | `ids`와 같은 순서의 이름. 동명이인도 사람 수만큼 둔다 (4절 이름 채점) |
+| `expected.count` | `count` 질문의 정답 숫자 |
+| `expected.n` | `top_n` 질문의 n |
+| `expected.evidence` | 사람별 근거. 원천 행 ID(`V0005-006`) 또는 사람 속성으로 맞은 칸 이름(`held_tech`, `ax_start_year`, `certifications`, `awards`, `expert_activities`, `job_profile`, `career_history`). L6은 비어 있다 |
 
-파일 위의 `data_version`, `as_of`는 정답을 뽑은 데이터와 기준일이다. RAG 적재본(`n_data/n_raw`)과 같은 시점으로 맞추고, 그래프 쪽 검토 대기 카드 수도 결과 표에 같이 적는다.
+파일 위의 `data_version`, `as_of`는 정답을 뽑은 데이터와 기준일(2026-12-01, 그래프 `Meta.base_date`)이다. 그래프 쪽 검토 대기 카드 수도 결과 표에 같이 적는다.
 
 ## 4. 채점
 
@@ -66,17 +69,33 @@
 | `count` | 숫자 일치, 사람 목록은 `find`와 같이 |
 | `top_n` | 순서까지 일치, 순서 무시한 겹침도 같이 기록 |
 
+- 채점은 사람 ID로 한다. 그래프 답은 ID라 그대로 비교한다
+- RAG 답은 사람 ID나 근거 행이 있으면 그것으로 사람을 정한다 (행 ID 앞부분 `V0015-003` → V0015)
+- 이름만 있으면 정답 ID를 원천 이름표(`person_id` → `person_name`)로 이름 목록으로 바꿔 이름끼리 비교한다. 같은 이름이 정답에 둘이면 목록에도 두 번 두고, 답의 이름 한 줄은 그중 하나하고만 짝짓는다
 - 우리 검색이 되묻기(`Ready`)나 `NO_DATA`로 끝나면 빼지 않고 "답 없음"으로 센다
 - 근거 일치는 정답 사람마다 `expected.evidence` 행 중 하나라도 돌려줬는지로 본다
 - 단계(`level`), `side`별로 따로 집계한다. 전체 평균만 보면 L6, L7처럼 한쪽만 되는 질문이 서로 상쇄된다
 
 ## 5. 정답 뽑기
 
-`scripts/text2cypher_expected.py`를 넓혀 이 파일 정답도 같은 방식(그래프 이력 줄을 읽어 `interpretation`대로 계산)으로 뽑는다. 정답 값을 두 파일에서 따로 고치지 않게 하려는 것이다. L6 케이스는 `source` 케이스와 정답이 같아야 한다.
+정답은 그래프가 아니라 n_data에서 계산한다. 그래프는 우리 정규화 결과라 그걸로 정답을 만들면 정규화 오류가 정답에 섞여 우리 쪽만 유리해진다.
 
-L7은 그래프에 없는 정보라 원천 프로필 JSON에서 바로 계산한다. 근거 행은 원천의 `row_id`(`V0005-001`)를 쓴다. 자격증, 포상처럼 프로젝트 행이 아닌 칸은 근거 행 없이 사람 ID만 채점한다.
+```bash
+DATA_DIR=<n_data 폴더> .venv/bin/python scripts/search_compare_expected.py           # 지금 값과 다른 케이스만 출력
+DATA_DIR=<n_data 폴더> .venv/bin/python scripts/search_compare_expected.py --write   # expected, data_version, as_of를 고쳐 씀
+```
+
+| 단계 | 계산 |
+|---|---|
+| L1~L5 | 스크립트의 `QUERIES`에 케이스마다 조건 블록(코드)을 두고 `tests/reference.py`로 정규화 정답(`n_nor`, `n_master`)에서 계산 |
+| L6 | `scripts/text2cypher_expected.py`의 케이스 규칙(`t02` 등)을 `n_nor` 이력에 돌림. `text2cypher_cases.json` 정답은 그래프에서 뽑은 값이라 이 파일 정답과 다를 수 있다 |
+| L7 | 원천(`n_raw`)의 `certifications`, `awards`, `expert_activities`, `job_profile`, `career_history`, `project[].achievement`에서 바로 봄 |
+
+- 원천은 팀 공유본 `d_raw`(12/03)가 최신이다. `d_raw`는 n_data(11/25) `n_raw`의 329행(고객사, 기술, 역할, 프로젝트 이름)에 오타를 넣은 판이고 행 ID, 사람, 자격증 등 나머지는 같다. 정규화 정답은 오타와 상관없이 같아서 `n_nor`로 계산한다
+- 질문을 바꾸면 `interpretation`과 스크립트 `QUERIES`(또는 `RAW_RULES`)를 같이 고치고 `--write`로 다시 뽑는다
 
 ## 6. 진행 상태
 
 - 질문 초안 72개 (L1 16, L2 10, L3 14, L4 4, L5 8, L6 8, L7 12). `side`는 `both` 45, `graph` 15, `rag` 12. 김영환, 박세현과 같이 확정한다
-- 정답, 근거 행은 아직 비어 있다
+- 정답 72개 모두 채움 (1~60명)
+- RAG가 S3에 적재한 원천이 `d_raw`(오타 판)인지 확인 필요. 결과 해석이 달라진다
