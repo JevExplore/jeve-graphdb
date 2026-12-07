@@ -166,7 +166,7 @@ def post_graph_query(
         prior = load(body.session_id, body.user_id)
         if not prior or "question" not in prior:
             raise Rejected("SESSION_NOT_FOUND")
-        today = base_date() or date.today().isoformat()
+        today = base_date(dictionary=True) or date.today().isoformat()
         return graph.query_graph(
             body.session_id,
             body.question,
@@ -232,7 +232,7 @@ def handle(prepare, user_id, token):
     def work():
         call, sessions = prepare()
         loaded = set(sessions)
-        today = base_date() or date.today().isoformat()
+        today = base_date(dictionary=True) or date.today().isoformat()
         return shown(call(sessions, today), sessions, today), sessions, loaded
 
     result = dispatch(work, token, required=REQUIRED)
@@ -464,15 +464,15 @@ def replayed(body):
     return body_out, sid, rebuilt
 
 
-def base_date():
+def base_date(dictionary=False):
     """그래프 Meta의 데이터 기준일('YYYY-MM-DD'). 없으면 None이라 실제 오늘로 계산한다.
     전체 적재(loaded_at)뿐 아니라 outbox 부분 적재(patched_at)로 사람이 바뀌었을 때도 이름 목록 캐시를 새로 읽게 한다.
-    사전 판(RDS)이 바뀌어도 사전을 새로 읽는다."""
+    사전 판(RDS)이 바뀌어도 사전을 새로 읽는데, 질문을 정규화하는 경로(dictionary=True)만 본다."""
     rows = run_cypher(
         "MATCH (m:Meta) RETURN m.base_date AS day, m.loaded_at AS loaded_at, m.patched_at AS patched_at LIMIT 1",
         {},
     )
-    data.version.set(str((rows, data.dictionary_revision())))
+    data.version.set(str((rows, data.dictionary_revision() if dictionary else None)))
     return str(rows[0]["day"]) if rows and rows[0]["day"] else None
 
 

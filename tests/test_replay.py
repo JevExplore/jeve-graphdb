@@ -28,7 +28,7 @@ def replay_env(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("JEV_API_KEY", raising=False)
     monkeypatch.setattr(server, "store", lambda: redis)
-    monkeypatch.setattr(server, "base_date", lambda: "2026-12-01")
+    monkeypatch.setattr(server, "base_date", lambda **_: "2026-12-01")
     monkeypatch.setattr(result_mod, "nodes", lambda ids, today: [{"id": i, "name": "이름"} for i in ids])
     monkeypatch.setattr(result_mod, "graph", lambda query, ids, today: evidence(ids))
     return redis
