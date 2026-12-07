@@ -33,8 +33,7 @@ def env(monkeypatch):
         monkeypatch.setenv(key, os.environ.get(key) or "test")
     monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
     monkeypatch.setattr(server, "store", lambda: redis)
-    monkeypatch.setattr(server, "run_cypher", lambda *_: [{"day": Date(2026, 12, 1)}])
-    monkeypatch.setattr(server.data, "dictionary_revision", lambda: None)
+    monkeypatch.setattr(server, "base_date", lambda **_: "2026-12-01")
     return redis
 
 

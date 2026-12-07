@@ -159,7 +159,7 @@ def cut(ids, rels, limit=MAX_NODES):
 
 def graph(query, ids, today=None, excluded=()):
     """답인 사람(ids)과 근거 경로 → {nodes, edges, paths, truncated}. 숫자로 답하는 질문이면 빈 그래프.
-    today는 기준일 (Meta.base_date). 기간 조건과 경력 연수에 같이 쓴다.
+    today는 기준일 (에이전트는 실제 오늘). 기간 조건과 경력 연수에 같이 쓴다.
     excluded에 있는 노드는 500개 상한 자르기(cut) 전에 빼서 정상 노드 자리를 차지하지 않게 한다."""
     if query["answer_shape"]["type"] in NUMBER_SHAPES:
         return empty()
