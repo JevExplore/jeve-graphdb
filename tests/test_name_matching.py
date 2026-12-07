@@ -99,6 +99,13 @@ def test_blocked_client_alias_is_not_matched(monkeypatch):
         matching.name_index.cache_clear()
 
 
+@pytest.mark.parametrize("rows", [[], [{"revision": None}]])
+def test_missing_dictionary_revision_is_upstream_error(monkeypatch, tmp_path, rows):
+    monkeypatch.setattr(data, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(data, "from_rds", lambda *_: rows)
+    with pytest.raises(RuntimeError, match="사전 판"):
+        data.dictionary_revision()
+
 def test_dictionary_from_rds_after_revision(monkeypatch, tmp_path):
     """배포에서는 RDS 최신 규칙에서 켜진 별칭만 쓰고, 애매해서 막힌 표기는 뺀다. 사전 판이 바뀌면 다시 읽는다."""
     rules = [{"alias_key": "skt", "id": "C0001", "status": "active", "block_reason": None},

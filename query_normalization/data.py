@@ -62,7 +62,7 @@ def from_rds(sql, *params):
     import psycopg
     from psycopg.rows import dict_row
     try:
-        with psycopg.connect("", connect_timeout=5, options="-c default_transaction_read_only=on", row_factory=dict_row) as conn:
+        with psycopg.connect("", connect_timeout=5, options="-c default_transaction_read_only=on -c statement_timeout=5000", row_factory=dict_row) as conn:
             return conn.execute(sql, params).fetchall()
     except psycopg.Error as e:  # 검색 API가 외부 장애(502)로 응답하게 한다
         raise RuntimeError(f"RDS 조회 실패: {type(e).__name__}") from e
@@ -74,7 +74,11 @@ def file_dictionary():
 
 def dictionary_revision():
     """RDS 사전 판. 별칭을 추가하거나 끄면 올라간다. 로컬(nor_dict 파일)은 None."""
-    return None if file_dictionary() else from_rds("SELECT revision FROM dictionary.catalog")[0]["revision"]
+    if file_dictionary():
+        return None
+    if len(rows := from_rds("SELECT revision FROM dictionary.catalog")) != 1 or rows[0]["revision"] is None:
+        raise RuntimeError("RDS 사전 판을 확인할 수 없습니다")
+    return rows[0]["revision"]
 
 
 @cached
