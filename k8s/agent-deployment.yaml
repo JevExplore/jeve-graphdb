@@ -32,7 +32,8 @@ spec:
             - |
               : "${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN이 비어 있음}"
               # 표기 사전을 RDS에서 한 번 읽어 본다. 접속이 안 되거나 사전이 비면 트래픽 받기 전에 여기서 멈춘다
-              python -c 'from query_normalization.data import dictionary
+              python -c 'from query_normalization.data import dictionary, dictionary_revision
+              dictionary_revision()
               [dictionary(kind) for kind in ("client", "role", "tech")]'
               exec uvicorn agent.server:app --host 0.0.0.0 --port 8000
           ports:
