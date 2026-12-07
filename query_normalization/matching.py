@@ -114,8 +114,10 @@ def name_index():
         for field in ("name", "display_name", "abbr"):
             add("client", client["id"], [client.get(field)], field, client_key)
     client_ids = {client["id"] for client in clients}
-    for alias, code in dictionary("client")["aliases"]:
-        if code in client_ids:
+    words = dictionary("client")
+    excluded = {client_key(t) for t in words["excluded"]}
+    for alias, code in words["aliases"]:
+        if code in client_ids and client_key(alias) not in excluded:
             add("client", code, [alias], "dictionary", client_key)
     programs, projects = master("program"), master("project_master")
     aliases = program_aliases(programs, projects)
