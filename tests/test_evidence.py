@@ -86,6 +86,28 @@ def test_compare_shows_both_sides():
     assert len(cyphers) == 4 and all("r.start <= date($today)" in c for c in cyphers)  # days는 기간 합에 든 줄만
 
 
+def test_ranking_anchor_shows_pre_hire_history():
+    """순위의 기준 참여 블록은 입사 전 이력도 재고 그것만으로 후보가 되니 근거에 넣는다 (#150). 일반 검색은 사내 이력만."""
+    cyphers, _ = evidence_queries(CASES["입사 전에만 쓴 기술도 순위 후보"], ["V0001"])
+    assert len(cyphers) == 2 and "PRE_HIRE_SERVED" in cyphers[1]
+    cyphers, _ = evidence_queries(CASES["일반 검색은 사내 이력만"], ["V0001"])
+    assert len(cyphers) == 1
+    cyphers, _ = evidence_queries(CASES["협업 횟수 순위의 참여 블록은 사내 이력만"], ["V0001"])
+    assert not any("PRE_HIRE_SERVED" in c for c in cyphers)
+
+
+def test_days_ranking_shows_only_started_pre_hire():
+    """기간 순위 근거의 입사 전 이력은 기간 합에 든 줄만. 사내 이력은 지금처럼 다 그린다. 횟수 순위는 다 센다."""
+    started = "r.start <= date($today)"
+    cyphers, values = evidence_queries(CASES["입사 전에만 쓴 기술도 순위 후보"], ["V0001"])
+    assert started not in cyphers[0] and started in cyphers[1] and "today" in values
+    cyphers, _ = evidence_queries(query(part(tech=all_of(v("S0096"))), shape="top_n", n=3), ["V0001"])
+    assert len(cyphers) == 2 and not any(started in c for c in cyphers)
+    # 최소 횟수가 있으면 시작 안 한 입사 전 이력도 횟수에 들어가 근거에 다 그린다
+    cyphers, _ = evidence_queries(query(part(tech=all_of(v("S0096")), min_count=3), shape="top_n", n=3, by="days"), ["V0001"])
+    assert len(cyphers) == 2 and not any(started in c for c in cyphers)
+
+
 def test_worked_with_place_adds_shared_project_paths():
     """같이 일한 곳이 있으면(#144) 함께 일함 선에 더해 그 곳에서 같이 한 프로젝트로 가는 두 사람의 참여 선을 그린다."""
     cyphers, _ = evidence_queries(CASES["함께 일함"], ["V0002"])
