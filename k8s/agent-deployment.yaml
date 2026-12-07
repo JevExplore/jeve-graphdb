@@ -21,28 +21,8 @@ spec:
       labels:
         app: jeve-search-agent
     spec:
-      serviceAccountName: s3-access
       # 검색 한 건이 최대 55초(DEADLINE_SECONDS), Spring은 65초까지 기다린다. 롤링 배포 때 진행 중인 검색이 끝날 시간을 준다
       terminationGracePeriodSeconds: 70
-      # 데이터 파일은 이미지에 넣지 않고 뜰 때마다 S3에서 받는다. 앱이 읽는 파일이 하나라도 없거나 비면 여기서 멈춘다
-      initContainers:
-        - name: fetch-data
-          image: amazon/aws-cli:2.22.0
-          command: ["sh", "-ec"]
-          args:
-            - |
-              # --delete: initContainer가 다시 돌 때 emptyDir에 남은 옛 파일이 검사를 통과하지 않게 S3 기준으로 맞춘다
-              aws s3 sync "s3://${S3_BUCKET}/n_data/nor_dict" /data/nor_dict --delete --only-show-errors
-              for f in nor_dict/client nor_dict/role nor_dict/tech; do
-                [ -s "/data/$f.json" ] || { echo "s3 n_data/$f.json 없음"; exit 1; }
-              done
-          envFrom:
-            - configMapRef: { name: s3-config }
-          volumeMounts:
-            - { name: data, mountPath: /data }
-          resources:
-            requests: { cpu: 100m, memory: 128Mi }
-            limits:   { cpu: 500m, memory: 256Mi }
       containers:
         - name: jeve-search-agent
           image: __IMAGE__
@@ -51,16 +31,17 @@ spec:
           args:
             - |
               : "${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN이 비어 있음}"
-              # 표기 사전을 앱 로더로 한 번 읽어 본다. JSON이 깨졌거나 필요한 칸이 없으면 트래픽 받기 전에 여기서 멈춘다
-              python -c 'from query_normalization.data import read
-              [(e["id"], *e["aliases"]) for kind in ("client", "role", "tech") for e in read(f"nor_dict/{kind}.json")["entries"]]
-              read("nor_dict/role.json")["lookup"].get("no_answer")'
+              # 표기 사전을 RDS에서 한 번 읽어 본다. 접속이 안 되거나 사전이 비면 트래픽 받기 전에 여기서 멈춘다
+              python -c 'from query_normalization.data import dictionary
+              [dictionary(kind) for kind in ("client", "role", "tech")]'
               exec uvicorn agent.server:app --host 0.0.0.0 --port 8000
           ports:
             - name: http
               containerPort: 8000
           envFrom:
             - configMapRef: { name: jeve-search-agent-config }
+            # 표기 사전(dictionary.*) 읽기 전용 접속. 재적재 Job과 같은 Secret (PGHOST 등 libpq 환경변수)
+            - secretRef: { name: graph-load-rds }
           # app-secrets는 쓰는 키만 받는다(JWT_SECRET, 로그인용 REDIS_* 제외). 키가 없으면 파드가 안 떠서 배포가 멈춘다
           env:
             - name: OPENAI_API_KEY
