@@ -614,25 +614,30 @@ def anchor(query):
     return None
 
 
-def shared_rows(block, params):
-    """함께 일함 블록의 상대와 같이 한 프로젝트의 참여 줄 조건 (찾는 사람의 선 r). 같이 일한 곳이 있으면 그 곳만.
-    상대와 기간이 겹친 선만 (#161). 같이 한 프로젝트는 사내 프로젝트라 입사 전 이력은 없다."""
-    partner = f"EXISTS {{ MATCH (p)-[w:WORKED_WITH]-(o:Person) WHERE o.id IN {params.add(codes(block['person']))} " \
-              f"AND pj.id IN w.project_ids AND {OVERLAPPING} }}"
-    return [*shared_scope(block, params), partner]
+def shared_matches(block, params):
+    """함께 일함 블록에 맞는 상대와 같이 한 프로젝트의 찾는 사람 참여 선 r, 프로젝트 pj를 잇는 MATCH (#162).
+    상대는 블록 조건(같이 일한 곳, 최소 횟수)을 다 채운 사람만이고, 선은 그 곳에 맞고 상대와 기간이 겹친 것만 (#161).
+    동명이인 후보 둘 중 최소 횟수를 못 채운 쪽과 같이 한 프로젝트는 넣지 않는다.
+    같이 한 프로젝트는 사내 프로젝트라 입사 전 이력은 없다. 상대가 여럿이면 같은 선이 여러 번 나온다."""
+    lines = [*shared_scope(block, params), "pj.id IN w.project_ids", OVERLAPPING]
+    return (f"MATCH (p)-[w:WORKED_WITH]-(o:Person){where(partner_conditions(block, params))} "
+            f"MATCH {IN_HOUSE}{where(lines)}")
+
+
+def shared_partner(query):
+    """항목별 세기에서 같이 한 프로젝트로 셀 함께 일함 블록. 참여, 기술 보유 기준 블록이 있으면 그쪽을 센다 (None)."""
+    if anchor(query) is not None or query["answer_shape"]["type"] != "group_count":
+        return None
+    return next((w for w in query["blocks"] if w["type"] == "worked_with" and not w.get("negate")), None)
 
 
 def measured_rows(query, params):
     """(사내 이력 조건, 입사 전 이력 조건 또는 None). 입사 전 이력도 함께 잰다 (2026-11-23 합의).
-    항목별 세기에서 참여, 기술 보유 기준 블록이 없고 함께 일함 블록이 있으면 같이 한 프로젝트의 참여 줄을 센다 (#162).
-    "홍길동이랑 공공 프로젝트에서 같이 일한 사람 고객사별"은 그 사람의 전체 이력이 아니라 같이 한 공공 프로젝트에서 센다.
-    순위, 평균은 그대로 그 사람 전체 이력을 잰다. "홍길동이랑 같이 일한 사람 중 프로젝트 제일 많이 한 3명"은
-    같이 일한 사람 중에서 전체 프로젝트 수로 매긴다 (같이 한 수로 매기는 건 by: shared_project_count)."""
+    순위, 평균은 기준 블록이 없으면 그 사람 전체 이력을 잰다. "홍길동이랑 같이 일한 사람 중 프로젝트 제일 많이 한 3명"은
+    같이 일한 사람 중에서 전체 프로젝트 수로 매긴다 (같이 한 수로 매기는 건 by: shared_project_count).
+    항목별 세기의 함께 일함 기준은 group_count가 shared_matches로 센다 (#162)."""
     b = anchor(query)
     if b is None:
-        partner = next((w for w in query["blocks"] if w["type"] == "worked_with" and not w.get("negate")), None)
-        if partner and query["answer_shape"]["type"] == "group_count":
-            return shared_rows(partner, params), None
         return [], []
     if b["type"] == "participation":
         return in_house_conditions(b, params), pre_hire_conditions(b, params)
@@ -692,6 +697,7 @@ def group_count(query, params):
     """기준 블록에 맞는 이력 줄(입사 전 포함)에서 by 값을 꺼내 값마다 사람 수를 센다. 한 사람이 여러 값에 들어갈 수 있다.
 
     기준 블록이 그 칸을 조건으로 가졌으면 ("Java나 Python 쓴 사람 기술별") 그 값들만 보여 준다.
+    함께 일함 기준도 같이 일한 곳 칸으로 같다 ("홍길동이랑 Java나 Python으로 같이 일한 사람 기술별", #162).
     """
     by = query["answer_shape"]["by"]
     in_key, pre_key, label = GROUP_KEYS[by]
@@ -701,15 +707,22 @@ def group_count(query, params):
         lines = [f"MATCH (p)-[h:HAS_SKILL]->(s:Skill) WHERE {skill_edge_conditions(b, params, 's.id IN ' + params.add(tech_codes(b)))}",
                  "WITH p, s.id AS key"]
         return lines + group_tail(label)
-    # top_n, aggregate와 같은 이력 줄 (참여 기준이면 그 조건, 기술 보유 기준이면 그 기술을 쓴 이력)
-    in_house, pre = measured_rows(query, params)
+    partner = shared_partner(query)
     keep = None
-    if b is not None and b["type"] == "participation" and b.get(by):
-        field = b[by]
+    keyed = b if b is not None else partner
+    if keyed is not None and keyed["type"] in {"participation", "worked_with"} and keyed.get(by):
+        field = keyed[by]
         keep = sorted({c for v in field["values"] for c in codes(v)}) if "values" in field else codes(field)
-    keys = f"MATCH {IN_HOUSE}{where(in_house)} {in_key} RETURN key"
-    if pre is not None and pre_key is not None:
-        keys += f" UNION MATCH {PRE_HIRE}{where(pre)} {pre_key} RETURN key"
+    if partner is not None:
+        # 기준 블록 없이 함께 일함만 있으면 같이 한 프로젝트의 참여 줄에서 센다 (#162).
+        # "홍길동이랑 공공 프로젝트에서 같이 일한 사람 고객사별"은 그 사람의 전체 이력이 아니라 같이 한 공공 프로젝트에서
+        keys = f"{shared_matches(partner, params)} {in_key} RETURN key"
+    else:
+        # top_n, aggregate와 같은 이력 줄 (참여 기준이면 그 조건, 기술 보유 기준이면 그 기술을 쓴 이력)
+        in_house, pre = measured_rows(query, params)
+        keys = f"MATCH {IN_HOUSE}{where(in_house)} {in_key} RETURN key"
+        if pre is not None and pre_key is not None:
+            keys += f" UNION MATCH {PRE_HIRE}{where(pre)} {pre_key} RETURN key"
     lines = [f"CALL (p) {{ {keys} }}"]
     if keep is not None:
         lines.append(f"WITH p, key WHERE key IN {params.add(keep)}")

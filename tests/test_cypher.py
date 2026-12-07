@@ -123,6 +123,11 @@ CASES = {
     "같이 일한 곳 + 고객사별 (같이 한 프로젝트에서)": query(block("worked_with", person=v("V0001"), domain=any_of(v(PUBLIC))),
                                              shape="group_count", by="client"),
     "함께 일함 + 역할별 (곳 없어도 같이 한 프로젝트에서)": query(block("worked_with", person=v("V0001")), shape="group_count", by="role"),
+    # 동명이인 후보 둘 중 최소 횟수를 채운 쪽과 같이 한 프로젝트만 센다 (V0015와는 한 번만 같이 한 사람이 있다)
+    "후보 둘 + 최소 2번 + 고객사별 (채운 상대와 한 것만)": query(
+        block("worked_with", person=v("V0003", "V0015"), min_shared_projects=2), shape="group_count", by="client"),
+    "자바나 파이썬으로 같이 일한 사람 기술별 (그 두 기술만)": query(
+        block("worked_with", person=v("V0001"), tech=any_of(v(JAVA), v(PYTHON))), shape="group_count", by="tech"),
     "함께 일함 + 자바 (찾는 사람이 같이 한 프로젝트에서 쓴 기술)": query(block("worked_with", person=v("V0001"), tech=all_of(v(JAVA)))),
     "같이 일한 사람 중 프로젝트 제일 많이 한 3명 (전체 이력)": query(block("worked_with", person=v("V0001")), shape="top_n", n=3),
     "경력 많은 순 10명 (이력 전체)": query(block("hire_period", basis="career", min_years=25), shape="top_n", n=10, by="days"),
@@ -502,6 +507,12 @@ def test_worked_with_group_count_counts_shared_rows():
         assert "PRE_HIRE_SERVED" not in counted
     cypher, _ = build_cypher(CASES["같이 일한 곳 + 고객사별 (같이 한 프로젝트에서)"])
     assert "IN_DOMAIN" in cypher[cypher.index("CALL (p)"):]  # 같이 일한 곳(공공) 조건도 센 줄에
+    # 상대는 최소 횟수까지 채운 사람만 (같이 한 수를 세는 조건이 센 줄 안에)
+    cypher, params = build_cypher(CASES["후보 둘 + 최소 2번 + 고객사별 (채운 상대와 한 것만)"])
+    assert "w.shared_project_count >= $" in cypher[cypher.index("CALL (p)"):]
+    # 같이 일한 곳의 기술로 묶으면 그 기술만 보여 준다
+    cypher, params = build_cypher(CASES["자바나 파이썬으로 같이 일한 사람 기술별 (그 두 기술만)"])
+    assert "WITH p, key WHERE key IN $" in cypher and [JAVA, PYTHON] in params.values()
 
 
 def test_worked_with_ranking_measures_whole_history():
