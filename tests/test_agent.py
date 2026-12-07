@@ -240,21 +240,31 @@ def test_people_roles(monkeypatch):
 
 
 def test_people_in_program_worked_with_shows_shared_stages(monkeypatch):
-    """사업이 같이 일한 곳이면(#162) 상대와 같이 한(기간이 겹친) 단계만 카드에 보여 준다.
-    사업이 참여 블록에서 왔으면 상대가 있어도 그 사업의 전체 단계."""
-    worked = block("worked_with", person=value("V0005"), program=value("B0001"))
-    assert result.partners({"blocks": [worked]}, {"code": "B0001"}) == ["V0005"]
-    assert result.partners({"blocks": [worked]}, {"code": "B0002"}) is None
+    """사업이 같이 일한 곳이면(#162) 블록 조건에 맞는 상대와 같이 한(기간이 겹친) 단계만 카드에 보여 준다.
+    기술 같은 다른 곳 조건, 최소 횟수도 그대로 건다. 사업이 참여 블록에서 왔으면 상대가 있어도 그 사업의 전체 단계."""
+    java = {"match": "all", "values": [value("S0001")]}
+    worked = block("worked_with", person=value("V0005"), program=value("B0001"), tech=java, min_shared_projects=2)
+    assert result.partners({"blocks": [worked]}, {"code": "B0001"}) == [worked]
+    assert result.partners({"blocks": [worked]}, {"code": "B0002"}) == []
     assert result.partners({"blocks": [block("worked_with", person=value("V0005")), block(program=value("B0001"))]},
-                           {"code": "B0001"}) is None
-    assert result.partners({"blocks": [{**worked, "negate": True}]}, {"code": "B0001"}) is None
+                           {"code": "B0001"}) == []
+    assert result.partners({"blocks": [{**worked, "negate": True}]}, {"code": "B0001"}) == []
     sent = []
     monkeypatch.setattr(result, "run_cypher", lambda cypher, params: sent.append((cypher, params)) or [])
-    result.people(["V0001"], evidence(["V0001"]), {"code": "B0001"}, ["V0005"])
+    result.people(["V0001"], evidence(["V0001"]), {"code": "B0001"}, [worked])
     result.people(["V0001"], evidence(["V0001"]), {"code": "B0001"})
     (shared, params), (whole, _) = sent
-    assert "o.id IN $partners AND pj.id IN w.project_ids" in shared and params["partners"] == ["V0005"]
-    assert "r.start <= r2.end" in shared and "WORKED_WITH" not in whole
+    assert "MATCH (p)-[w:WORKED_WITH]-(o:Person)" in shared and "r.start <= r2.end" in shared
+    assert "r.tech_ids" in shared and "COLLECT" in shared  # 기술 조건과 최소 횟수(같이 한 수 세기)도 건다
+    assert ["V0005"] in params.values() and ["S0001"] in params.values() and params["program"] == "B0001"
+    assert "WORKED_WITH" not in whole
+
+
+def test_details_without_people_skips_partners(monkeypatch):
+    """사람이 없는 답(Text2Cypher 집계 등)은 카드가 없어 상대를 읽지 않는다. 상대가 빠진 저장 블록이어도 멈추지 않는다."""
+    monkeypatch.setattr(result, "nodes", lambda ids, today: [{"id": i, "name": "이름"} for i in ids])
+    out, _ = result.details({"blocks": [block("worked_with", program=value("B0001"))]}, [], "2026-12-01")
+    assert out["people"] == [] and out["context"]["program"] == {"code": "B0001", "name": "이름"}
 
 
 def test_people_skips_missing_node():
