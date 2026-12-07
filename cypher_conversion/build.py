@@ -237,13 +237,21 @@ def shared_scope(block, params):
     return in_house_conditions({k: block[k] for k in WORK_PLACES if block.get(k)}, params)
 
 
+# 찾는 사람의 참여 선 r과 상대 o의 같은 프로젝트 참여 선 r2가 하루라도 겹친다. WORKED_WITH 적재 기준과 같다
+# (graph_load/rules.py worked_with, 시작일·종료일이 다 있는 선만). 같은 프로젝트에 다시 투입된 기간은 같이 일한 게 아니다 (#161)
+# 적재기는 max(시작일) <= min(종료일)로 보니, 시작일이 종료일보다 늦은 선은 겹친 것으로 보지 않는다
+OVERLAP = "r.start <= r.end AND r2.start <= r2.end AND r.start <= r2.end AND r2.start <= r.end"
+OVERLAPPING = f"EXISTS {{ MATCH (o)-[r2:PARTICIPATED_IN]->(pj) WHERE {OVERLAP} }}"
+
+
 def shared_count(scope):
     """같이 한 프로젝트 수. 곳 조건이 있으면 그 곳의 프로젝트만 센다.
-    기술 조건은 찾는 사람의 참여 선(r)을 봐서 선부터 잇는다. 같은 프로젝트에 두 번 참여하면 선이 둘이라 프로젝트 코드로 센다."""
+    기술 조건은 찾는 사람의 참여 선(r)을 봐서 선부터 잇는다. 그 선은 상대와 기간이 겹친 선이어야 한다 (#161).
+    같은 프로젝트에 두 번 참여하면 선이 둘이라 프로젝트 코드로 센다."""
     if not scope:
         return "w.shared_project_count"
     return (f"size(COLLECT {{ MATCH (p)-[r:PARTICIPATED_IN]->(pj:Project) WHERE pj.id IN w.project_ids "
-            f"AND {' AND '.join(scope)} RETURN DISTINCT pj.id }})")
+            f"AND {' AND '.join(scope)} AND {OVERLAPPING} RETURN DISTINCT pj.id }})")
 
 
 def partner_conditions(block, params):

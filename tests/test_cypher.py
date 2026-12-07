@@ -472,6 +472,19 @@ def test_worked_with_tech_is_on_searched_persons_shared_project():
     assert "r.tech_ids" in cypher and ["T0001"] in params.values()
 
 
+def test_worked_with_place_needs_overlapping_lines():
+    """같이 일한 곳은 찾는 사람의 선(r)이 상대의 같은 프로젝트 선(r2)과 기간이 겹쳐야 센다 (#161).
+    같은 프로젝트에 다시 투입된 기간에 쓴 기술은 같이 한 게 아니다. 곳이 없으면 적재된 선의 횟수를 그대로 본다."""
+    overlapping = ("EXISTS { MATCH (o)-[r2:PARTICIPATED_IN]->(pj) WHERE r.start <= r.end AND r2.start <= r2.end "
+                   "AND r.start <= r2.end AND r2.start <= r.end }")  # 날짜가 거꾸로 된 선은 겹친 게 아니다
+    cypher, _ = build_cypher(query(block("worked_with", person=v("V0001"), tech=all_of(v("T0001")))))
+    assert f"AND {overlapping} RETURN DISTINCT pj.id" in cypher
+    cypher, _ = build_cypher(CASES["고객사에서 같이 제일 많이 한 3명"])
+    assert cypher.count(overlapping) == 2  # 거르기와 순위 모두
+    cypher, _ = build_cypher(CASES["함께 일함 3번 이상"])
+    assert "r2:PARTICIPATED_IN" not in cypher
+
+
 @pytest.mark.parametrize("name", BAD_QUERIES)
 def test_bad_input_is_value_error(name):
     """잘못된 입력은 KeyError, TypeError로 새지 않고 모두 ValueError로 멈춘다."""

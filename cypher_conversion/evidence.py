@@ -30,9 +30,9 @@ from datetime import date
 
 from neo4j import READ_ACCESS
 
-from cypher_conversion.build import (SIDES, STARTED, Params, block_condition, codes, in_house_conditions, measured_anchor,
-                                     measures_days, or_groups, partner_conditions, pre_hire_conditions, shared_scope,
-                                     skill_edge, tech_codes)
+from cypher_conversion.build import (OVERLAP, SIDES, STARTED, Params, block_condition, codes, in_house_conditions,
+                                     measured_anchor, measures_days, or_groups, partner_conditions, pre_hire_conditions,
+                                     shared_scope, skill_edge, tech_codes)
 from cypher_conversion.graph_format import edge_id, raw, subgraph
 from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS
@@ -91,9 +91,10 @@ def worked_with(block, params):
     pair = f"MATCH (p:Person)-[w:WORKED_WITH]-(o:Person) WHERE p.id IN $ids{also(conditions)}"
     out = [f"MATCH path = (p:Person)-[w:WORKED_WITH]-(o:Person) WHERE p.id IN $ids{also(conditions)}\nRETURN [path] AS paths"]
     if scope := shared_scope(block, params):
-        # 기술 조건은 찾는 사람의 참여 선(r)을 보므로, 그 조건에 맞는 선을 그린다
-        out.append(f"{pair}\nMATCH path = (p)-[r:PARTICIPATED_IN]->(pj:Project)<-[:PARTICIPATED_IN]-(o) "
-                   f"WHERE pj.id IN w.project_ids{also(scope)}\n{AROUND}\nRETURN [path] + around AS paths")
+        # 기술 조건은 찾는 사람의 참여 선(r)을 보므로, 그 조건에 맞는 선을 그린다.
+        # 두 사람 선은 기간이 겹친 것끼리만 (같은 프로젝트에 다시 투입된 기간은 같이 일한 근거가 아님, #161)
+        out.append(f"{pair}\nMATCH path = (p)-[r:PARTICIPATED_IN]->(pj:Project)<-[r2:PARTICIPATED_IN]-(o) "
+                   f"WHERE pj.id IN w.project_ids{also([*scope, OVERLAP])}\n{AROUND}\nRETURN [path] + around AS paths")
     return out
 
 
