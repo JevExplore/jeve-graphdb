@@ -220,6 +220,8 @@ def overlapping(a, b):
 def shared_lines(block, person, other):
     """찾는 사람이 상대와 같이 한 프로젝트의 참여 줄 (#161, #162). 같이 일한 곳이 있으면 그 곳에 맞는 줄만.
     기술은 찾는 사람이 그 줄에서 쓴 것이고, 줄은 상대의 같은 프로젝트 줄과 기간이 겹쳐야 한다."""
+    if person == other:  # 자기 자신과는 같이 일한 게 아니다 (적재기 WORKED_WITH도 다른 사람끼리만)
+        return []
     _, rows = data()
     places = {k: block[k] for k in WORK_PLACES if block.get(k)}
     theirs = {}
