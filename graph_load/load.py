@@ -219,6 +219,19 @@ def apply_patch(session, graph, people, info):
     return blocked
 
 
+def adopt_person_version(session, current, info, force=False):
+    """person_version 도입 전에 적재한 그래프(Meta에 없음)가 data·master·기준일·임베딩 모델은 모두 지금 스냅샷과 같으면 이미 최신이다.
+    전체 교체 없이 이 해시만 기록한다 (배포 첫 실행이 실험 그래프 연결 등으로 막히거나 이미 반영된 이벤트가 안 정리되는 일을 막음).
+    data_version에 person 표가 들어 있어서 data_version이 같으면 Person 노드 값도 같다. 기록했으면 True."""
+    if current is None or current.get("person") is not None or needs_load(session, info, force):
+        return False
+    session.run("MATCH (m:Meta {id: 'graph'}) WHERE m.person_version IS NULL SET m.person_version = $version",
+                version=info["person_version"]).consume()
+    current["person"] = info["person_version"]
+    print("Meta에 person_version을 기록함 (그래프는 이미 최신, 전체 적재 안 함)")
+    return True
+
+
 def people_to_apply(claimed, failed):
     """이번에 고칠 사람 = 잡은 이벤트의 사람 + failed 이벤트의 사람 + 스냅샷 뒤에도 안 잡힌 pending·sending 이벤트의 사람.
     스냅샷을 읽은 뒤에 불러야 한다. 이벤트는 변경과 같은 트랜잭션에서 쌓이니, 스냅샷에 든 변경은 잡았거나(잡은 이벤트),
@@ -368,6 +381,7 @@ def run(args, claimed=None, failed=()):
             else:
                 people = people_to_apply(claimed, failed)  # 스냅샷을 읽은 뒤에 불러야 스냅샷에 든 변경을 다 덮는다
                 current = loaded_meta(session, args.full_every_hours)
+                adopt_person_version(session, current, info, args.force)
                 todo = plan(current, info, people, args.force)
             # 임베딩(OpenAI)을 부르기 전에 건너뛴다. 변경이 없으면 주기마다 돌려도 OpenAI 호출도 그래프 변경도 없다
             if todo == "none":

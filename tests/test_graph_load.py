@@ -396,6 +396,29 @@ def test_plan_full_when_person_values_changed_even_with_events():
     assert load.plan({**FULL_META, "person": None}, INFO, {"V0001"}) == "full"  # person_version 도입 전 적재는 한 번 전체로
 
 
+def test_adopt_person_version_records_hash_only_when_graph_is_already_latest():
+    """person_version 도입 전 그래프(Meta에 없음)는 다른 버전이 다 같으면 전체 교체 없이 해시만 기록한다."""
+    latest = {"data": "d1", "master": "m1", "base": "2026-12-01", "model": load.embed.EMBED_MODEL, "partial": False}
+    current = {**FULL_META, "person": None}
+    session = MetaSession(FakeTx(), latest)
+    assert load.adopt_person_version(session, current, INFO) is True
+    assert current["person"] == "p1"  # 이어서 plan이 전체 교체를 고르지 않음
+    assert load.plan(current, INFO, set()) == "none"
+    assert any("SET m.person_version" in c for c in session.cyphers)
+
+
+def test_adopt_person_version_does_nothing_when_graph_is_not_latest_or_has_it():
+    latest = {"data": "d1", "master": "m1", "base": "2026-12-01", "model": load.embed.EMBED_MODEL, "partial": False}
+    behind = MetaSession(FakeTx(), {**latest, "data": "old"})
+    current = {**FULL_META, "person": None}
+    assert load.adopt_person_version(behind, current, INFO) is False and current["person"] is None  # 데이터가 다르면 전체 교체로
+    assert load.plan(current, INFO, set()) == "full"
+    assert load.adopt_person_version(MetaSession(FakeTx(), latest), {**FULL_META, "person": None}, INFO, force=True) is False
+    assert load.adopt_person_version(MetaSession(FakeTx(), latest), {**FULL_META}, INFO) is False  # 이미 있음
+    assert load.adopt_person_version(MetaSession(FakeTx(), latest), None, INFO) is False  # Meta 없음
+    assert not any("SET m.person_version" in c for c in behind.cyphers)
+
+
 def test_plan_applies_failed_and_unclaimed_people_like_claimed_ones():
     """failed·미확보 이벤트의 사람은 people_to_apply가 합쳐서 넘기므로 plan은 사람 집합 하나만 본다."""
     partial = {**FULL_META, "partial": True}
