@@ -99,7 +99,8 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 - `--live`는 CSV 대신 RDS를 읽는다. 접속 정보는 libpq 환경변수(`PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`)로만 받고, 하나의 `REPEATABLE READ` 읽기 전용 트랜잭션이라 jev 워커가 쓰는 중에도 표끼리 시점이 같다
 - DB 값은 CSV 경로와 같은 글자로 바꿔서(`stringify`: NULL은 빈 글자, boolean은 `t`/`f`, 날짜는 `YYYY-MM-DD`) 같은 데이터면 CSV든 live든 같은 `data_version`이 나온다
 - 적재 전에 지금 그래프의 `Meta`(`data_version`, `master_version`, `base_date`, `embedding_model`)와 비교해 모두 같으면 건너뛴다. 임베딩 도입 전에 적재한 그래프는 `embedding_model`이 없어서 한 번은 다시 적재된다. `data_version`은 표 내용 해시라 RDS가 안 바뀌면 그래프를 건드리지 않는다. `base_date`는 해시에 안 들어가서 따로 비교한다. `--force`로 무시할 수 있다. 버전 비교는 RDS 데이터와 임베딩 모델만 보므로, 적재 규칙(`rules.py`)이나 스키마를 바꾼 배포 뒤에는 `--force`로 한 번 돌린다
-- 이벤트(`ops.outbox`)를 읽지 않는다. outbox에는 participation, person_tech만 있고 person, project, master 변경이 없으며 `WORKED_WITH`, `IN_PROGRAM.order`는 파생값이라 전체 교체가 안전하다. RDS 쓰기 권한도 필요 없다
+- 수동 Job(`--outbox` 없이)은 이벤트(`ops.outbox`)를 읽지 않고 표 해시로 전체 교체 여부만 정한다. outbox에는 participation, person_tech만 있고 person, project, master 변경이 없으며 `WORKED_WITH`, `IN_PROGRAM.order`는 파생값이라 전체 교체가 안전하다. 이 방식은 RDS 쓰기 권한이 필요 없다
+- CronJob은 `--outbox`로 돈다(아래 "ops.outbox 반영"). `ops.outbox` 갱신 권한(`UPDATE` 일부 열)을 `graph_reader`에 주기 전에는 경고만 남기고 위와 같이 표 해시로 판단하니, 권한 부여 전에 배포해도 동작은 같다
 - 클러스터에서는 두 가지. 둘 다 deploy.yml이 적용하지 않는 수동 적용 매니페스트
   - `k8s/graph-reload-job.yaml`: 수동 Job. 첫 검증과 일회성 재적재용. 첫 실행은 매니페스트 상단의 `--dry-run` 명령으로 건수부터 본다. CronJob을 켜 둔 상태에서 수동 Job을 돌리면 겹칠 수 있어서(`Forbid`는 CronJob끼리만 막음) 먼저 CronJob을 끄고, 이미 시작된 Job이 끝났는지(`ACTIVE`가 `<none>`) 확인한다. 끈 뒤에도 이미 돌던 Job은 계속 돈다
   - `k8s/graph-reload-cronjob.yaml`: 5분 주기 CronJob(`concurrencyPolicy: Forbid`, 실패해도 그래프는 한 트랜잭션이라 유지). **일시정지(`suspend: true`)로 만들어지므로** 수동 Job으로 건수를 확인한 뒤 `kubectl patch`로 켠다. 데이터를 올리는 동안에는 다시 끌 수 있다
@@ -112,7 +113,7 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 - 필수 표(`person`, 마스터 6개, `participation`)가 하나라도 비어 있으면 적재하지 않는다. 접속 정보가 빈 DB나 게시가 덜 끝난 DB를 가리켜도 공용 그래프를 비우지 않게 하는 안전장치다. `--live`는 `--dry-run`에서도 같은 검사를 해서 첫 확인 때 바로 드러난다
 - 표는 한 스냅샷(`REPEATABLE READ`)이고, jev는 한 사람의 `final.participation`과 `final.person_tech`를 같은 연결(`rds_sync.sync_final_participations`)에서 반영해서 한 사람 안에서 둘이 어긋나지 않는다. 사람마다 따로 반영되므로 스냅샷에 일부 사람만 새 값일 수 있는데, 다음 주기에 `data_version`이 바뀌어 바로잡힌다
 - Neo4j 데이터베이스는 `NEO4J_DATABASE`가 있으면 그것을, 없으면 드라이버 기본값을 쓴다. 검색 에이전트(`cypher_conversion/run.py`)도 `database`를 지정하지 않아 같은 곳을 읽고 쓴다
-- Secret `graph-load-rds`에는 `PGSSLMODE`도 넣는다. RDS 읽기 트랜잭션은 이 연결에만 걸려서, 이 Secret의 계정에 쓰기 권한이 있으면 Job이 RDS를 바꿀 수도 있다. 그래서 **전용 읽기 계정**을 만들어 쓴다 (관리자 계정으로 `psql`에서 한 번):
+- Secret `graph-load-rds`에는 `PGSSLMODE`도 넣는다. RDS 읽기 트랜잭션은 이 연결에만 걸려서, 이 Secret의 계정에 쓰기 권한이 있으면 Job이 RDS를 바꿀 수도 있다. 그래서 **전용 계정**(표 `SELECT`만, `--outbox`를 쓰면 `ops.outbox`의 일부 열 `UPDATE` 추가)을 만들어 쓴다 (관리자 계정으로 `psql`에서 한 번):
 
   ```sql
   CREATE ROLE graph_reader LOGIN PASSWORD '<비밀번호는 Secret에만>';
@@ -146,7 +147,7 @@ jev는 확정 참여·사람 기술이 바뀔 때 같은 트랜잭션에서 RDS 
 4. Neo4j에 커밋한 뒤 잡은 이벤트를 `sent`로. 실패하면 `pending`으로 되돌리고 `last_error`에 오류 이름, 5번 넘게 실패하면 `failed`
    - 작업이 15분 제한으로 끊겨 `sent`·`pending`으로 못 돌린 이벤트는 `sending`에 남고 lease가 끝나면 다시 잡힘. 이미 5번 잡힌 것은 다시 잡지 않고 `failed`(`last_error=LeaseExpired`)로 바뀜
    - 부분 적재에서 새로 이을 상대(협업 상대 Person 포함)가 그래프에 없으면 롤백하고 전체 교체로 넘어가며, 상대가 다른 그래프 라벨을 함께 갖고 있으면 선을 만들지 않고 멈춤
-   - `failed` 이벤트는 다시 잡히지 않는다. Neo4j 장애로 상한에 닿은 이벤트가 있으면 스냅샷을 읽기 전에 ID를 봐 두고, 장애가 끝난 뒤 첫 실행이 전체 교체로 반영한다. 전체 교체가 커밋되면 그 ID 중 아직 `failed`인 것만 `sent`로 돌린다(전체 교체가 실패하면 그대로 두고 다음 주기에 다시 한다)
+   - `failed` 이벤트는 다시 잡히지 않는다. Neo4j 장애로 상한에 닿은 이벤트가 있으면 스냅샷을 읽기 전에 ID를 봐 두고, 장애가 끝난 뒤 첫 실행이 그래프를 맞춘다. 그래프가 이미 지금 스냅샷으로 전체 적재돼 있으면(수동 Job으로 복구한 경우) 다시 적재하지 않고 이벤트만 `sent`로, 아니면(옛 데이터, 부분 적재 뒤, 마스터·기준일·모델·사람 값 변경) 전체 교체한다. 커밋(또는 건너뜀) 뒤 그 ID 중 아직 `failed`인 것만 `sent`로 돌린다(전체 교체가 실패하면 그대로 두고 다음 주기에 다시 한다)
 
 - 이벤트 내용(payload)은 쓰지 않고 "누가 바뀌었는지"만 본다. 그 사람의 지금 값은 스냅샷에서 `rules`로 다시 만들어서, 이벤트 순서가 섞이거나 같은 이벤트를 두 번 봐도 결과가 같다
 - 사람만 고칠 때 Meta의 `data_version`을 새 값으로, `patched_at`을 지금으로 바꾼다. 전체 교체 때는 Meta를 새로 만들어 `patched_at`이 없어진다
