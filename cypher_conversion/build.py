@@ -625,8 +625,11 @@ def shared_matches(block, params):
 
 
 def shared_partner(query):
-    """항목별 세기에서 같이 한 프로젝트로 셀 함께 일함 블록. 참여, 기술 보유 기준 블록이 있으면 그쪽을 센다 (None)."""
+    """항목별 세기에서 같이 한 프로젝트로 셀 함께 일함 블록. 참여, 기술 보유 기준 블록이 있으면 그쪽을 센다 (None).
+    입사 전 이력 블록이 있으면 입사 전 이력도 세야 해서 같이 한 프로젝트(사내)로 좁히지 않고 전과 같이 전체 이력을 센다."""
     if anchor(query) is not None or query["answer_shape"]["type"] != "group_count":
+        return None
+    if any(b["type"] == "pre_hire" and not b.get("negate") for b in query["blocks"]):
         return None
     return next((w for w in query["blocks"] if w["type"] == "worked_with" and not w.get("negate")), None)
 
