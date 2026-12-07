@@ -85,6 +85,20 @@ def test_dictionary_alias_of_missing_client(monkeypatch):
         matching.name_index.cache_clear()
 
 
+
+def test_blocked_client_alias_is_not_matched(monkeypatch):
+    """막힌 표기(가온)와 법인 표기를 뗀 별칭(주식회사 가온)이 같은 키면 고객사로 정하지 않는다."""
+    words = {"aliases": [("주식회사 가온", "C9001")], "excluded": ["가온"], "no_answer": []}
+    monkeypatch.setattr(matching, "master", lambda kind: [{"id": "C9001"}] if kind == "client" else [])
+    monkeypatch.setattr(matching, "dictionary", lambda _: words)
+    monkeypatch.setattr(matching, "program_aliases", lambda *_: {})
+    matching.name_index.cache_clear()
+    try:
+        assert matching.name_index()["client"] == {}
+    finally:
+        matching.name_index.cache_clear()
+
+
 def test_dictionary_from_rds_after_revision(monkeypatch, tmp_path):
     """배포에서는 RDS 최신 규칙에서 켜진 별칭만 쓰고, 애매해서 막힌 표기는 뺀다. 사전 판이 바뀌면 다시 읽는다."""
     rules = [{"alias_key": "skt", "id": "C0001", "status": "active", "block_reason": None},
