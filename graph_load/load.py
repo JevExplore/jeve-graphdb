@@ -169,6 +169,14 @@ def patch(tx, graph, people, info):
     ids = sorted(people)
 
     nodes, edges = person_rows(graph, people)
+    gone = sorted(people - {n["props"]["id"] for n in nodes})
+    # 건너뛴 사람(blocked)의 참여 선은 옛 상태로 남으므로, 그 사람과 닿는 WORKED_WITH도 생성·삭제 양쪽에서 건드리지 않는다
+    # (연결을 정리한 뒤 남아 있는 이벤트로 다시 계산된다. 단, RDS에서 사라져 삭제될 사람은 선을 지워야 노드 삭제가 가능하다)
+    if blocked:
+        edges = [
+            e for e in edges
+            if e["type"] != "WORKED_WITH" or not (e["source"] in blocked or e["target"] in blocked)
+        ]
     # 선을 만들 상대 노드가 이미 그래프에 있는지 본다. 이번에 MERGE할 사람은 빼고, 협업 상대 Person도 본다
     # (확보한 뒤 새로 게시된 사람은 스냅샷에는 있어도 그래프에는 아직 없을 수 있음).
     # 없으면 롤백 후 전체 적재로 전환하고, 실험 그래프 라벨이 같이 붙은 노드면 선을 만들지 않고 멈춘다
@@ -191,14 +199,24 @@ def patch(tx, graph, people, info):
 
     tx.run("MATCH (p:Person)-[r]->() WHERE p.id IN $ids AND type(r) IN $rels DELETE r",
            ids=ids, rels=list(PERSON_RELS)).consume()
-    tx.run("MATCH (p:Person)-[r:WORKED_WITH]-(:Person) WHERE p.id IN $ids DELETE r", ids=ids).consume()
+    tx.run("MATCH (p:Person)-[r:WORKED_WITH]-(o:Person) "
+           "WHERE p.id IN $ids AND (p.id IN $gone OR NOT (o.id IN $blocked)) DELETE r",
+           ids=ids, gone=gone, blocked=sorted(blocked)).consume()
     run_batches(tx, "UNWIND $rows AS r MERGE (n:Person {id: r.id}) SET n = r", [n["props"] for n in nodes])
-    if gone := sorted(people - {n["props"]["id"] for n in nodes}):
+    if gone:
         tx.run("MATCH (n:Person) WHERE n.id IN $ids DELETE n", ids=gone).consume()
     create_edges(tx, graph, edges)
     tx.run("MATCH (m:Meta {id: 'graph'}) SET m.data_version = $data, m.person_version = $person, "
            "m.patched_at = datetime()", data=info["data_version"], person=info["person_version"]).consume()
     return len(nodes), len(edges), blocked
+
+
+def apply_patch(session, graph, people, info):
+    changed, edges, blocked = session.execute_write(patch, graph, people, info)
+    print(f"바뀐 사람만 반영: 사람 {changed}명, 선 {edges}개")
+    if blocked:
+        print(f"! 다른 그래프와 이어진 사람 {len(blocked)}명은 건너뜀, 그 이벤트는 sent로 안 바꿈: {sorted(blocked)[:5]}")
+    return blocked
 
 
 def people_to_apply(claimed, failed):
@@ -296,8 +314,12 @@ def main():
         skipped = run(args, claimed, failed) or set()
     except BaseException as e:
         if claimed is not None:
-            claimed.finish(False, type(e).__name__)
-            claimed.close()
+            try:
+                claimed.finish(False, type(e).__name__)
+            except Exception as release_err:
+                print(f"! outbox 되돌리기 실패 ({type(release_err).__name__}), lease 만료 후 재시도됨")
+            finally:
+                claimed.close()
         raise
     if claimed is not None:
         # Neo4j에 반영했거나 이미 반영돼 있음. 실험 그래프와 이어져 건너뛴 사람의 이벤트는 sent로 안 바꾼다
@@ -340,29 +362,41 @@ def run(args, claimed=None, failed=()):
     try:
         with driver.session(database=os.environ.get("NEO4J_DATABASE") or None) as session:  # 비면 에이전트처럼 드라이버 기본값
             people = set()
+            current = None
             if claimed is None:
                 todo = "full" if needs_load(session, info, args.force) else "none"
             else:
                 people = people_to_apply(claimed, failed)  # 스냅샷을 읽은 뒤에 불러야 스냅샷에 든 변경을 다 덮는다
-                todo = plan(loaded_meta(session, args.full_every_hours), info, people, args.force)
+                current = loaded_meta(session, args.full_every_hours)
+                todo = plan(current, info, people, args.force)
             # 임베딩(OpenAI)을 부르기 전에 건너뛴다. 변경이 없으면 주기마다 돌려도 OpenAI 호출도 그래프 변경도 없다
             if todo == "none":
                 print("변경 없음 (Meta 버전이 같음), 적재 건너뜀")
                 return set()
             if todo == "people":
                 try:
-                    changed, edges, blocked = session.execute_write(patch, graph, people, info)
-                    print(f"바뀐 사람만 반영: 사람 {changed}명, 선 {edges}개")
-                    if blocked:
-                        print(f"! 다른 그래프와 이어진 사람 {len(blocked)}명은 건너뜀, 그 이벤트는 sent로 안 바꿈: {sorted(blocked)[:5]}")
-                    return blocked
+                    return apply_patch(session, graph, people, info)
                 except MissingEndpoint as e:
                     print(f"! {e}")
             found, made = embed.prepare(session, embed.table_texts(tables))
-            wrote, removed = write(session, graph, {**info, "embedding_model": embed.EMBED_MODEL}, found)
+            try:
+                wrote, removed = write(session, graph, {**info, "embedding_model": embed.EMBED_MODEL}, found)
+            except Crossing:
+                # 주기 전체 교체(stale)가 실험 그래프 연결로 막혀도, 주기 조건만 빼면 부분 적재/건너뜀이 가능하면 무관한 사람 반영을 계속한다
+                if current is None or not current.get("stale"):
+                    raise
+                fallback = plan({**current, "stale": False}, info, people, args.force)
+                if fallback == "none":
+                    print("! 실험 그래프 연결로 주기 전체 적재를 미룸 (변경 없음)")
+                    return set()
+                if fallback == "people":
+                    print("! 실험 그래프 연결로 주기 전체 적재를 미루고 바뀐 사람만 반영")
+                    return apply_patch(session, graph, people, info)
+                raise
             print(f"임베딩 씀 {wrote}개, 지움 {removed}개, 새로 임베딩 {made}개")
             counts = session.run("MATCH (n) RETURN labels(n)[0] AS l, count(*) AS n ORDER BY l").data()
             print("적재 후", counts)
+            return set()
     finally:
         driver.close()
 

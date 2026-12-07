@@ -145,10 +145,11 @@ class FakeTx:
         self.crossing, self.missing_endpoints, self.other_graph_endpoints = crossing, missing_endpoints, other_graph_endpoints
         self.blocked_people = set(blocked_people)  # 실험 그래프와 이어진 사람 (patch가 건너뜀)
         self.missing_ids = set(missing_ids)  # 지정하면 이 id만 그래프에 없는 것으로 (missing_endpoints는 모든 조회에서 하나씩 빠짐)
-        self.cyphers, self.endpoint_checks, self._last = [], [], {"n": crossing}
+        self.cyphers, self.calls, self.endpoint_checks, self._last = [], [], [], {"n": crossing}
 
     def run(self, cypher, **params):
         self.cyphers.append(cypher)
+        self.calls.append((cypher, params))
         if "RETURN DISTINCT p.id AS id" in cypher:  # 실험 그래프와 이어진 사람 조회
             self._rows = [{"id": i} for i in params.get("ids", []) if i in self.blocked_people]
             return self
@@ -454,15 +455,21 @@ def test_patch_rewrites_only_given_people_in_one_transaction():
 
 
 def test_patch_skips_only_people_attached_to_experimental_graph():
-    """V0002만 실험 그래프와 이어져 있으면 V0002는 건너뛰고(선을 안 지움) 나머지 사람은 그대로 고친다. 한 사람이 배치를 막지 않는다."""
+    """V0002만 실험 그래프와 이어져 있으면 V0002와 V0001-V0002 WORKED_WITH는 건드리지 않고 V0001만 고친다."""
     tx = FakeTx(blocked_people={"V0002"})
     graph = rules.build(two_people_tables())
     changed, edges, blocked = load.patch(tx, graph, {"V0001", "V0002"}, INFO)
     assert blocked == {"V0002"}
     assert changed == 1  # V0001만
+    assert edges == 1    # V0001의 PARTICIPATED_IN만 (V0001-V0002 WORKED_WITH 제외)
+    # WORKED_WITH 삭제에서 건너뛴 사람(V0002)과의 선은 유지
+    ww_del = next((c, p) for c, p in tx.calls if "WORKED_WITH" in c and "DELETE r" in c)
+    assert "NOT (o.id IN $blocked)" in ww_del[0] and ww_del[1]["blocked"] == ["V0002"]
+    # V0002는 끝점 검사·선 생성 어디에도 포함되지 않음 (V0002 자체에 실험 라벨이 있어도 V0001 배치가 막히지 않음)
+    assert all("V0002" not in ids for _, ids in tx.endpoint_checks)
+    assert not any("CREATE (a)-[e:WORKED_WITH]" in c for c in tx.cyphers)
     merged = [c for c in tx.cyphers if "MERGE (n:Person" in c]
     assert merged  # 나머지는 고침
-    assert all("V0002" not in str(c) for c in tx.cyphers)  # V0002에 대한 쓰기는 없음
 
 
 def test_patch_writes_nothing_when_everyone_is_attached_to_experimental_graph():
@@ -657,3 +664,114 @@ def test_claim_lists_pending_events_it_did_not_claim():
     sql, params = conn.calls[0]
     assert "status IN ('pending', 'sending')" in sql and "lease_token IS DISTINCT FROM" in sql  # 내가 잡은 것은 뺀다
     assert params == {"token": "token"}
+
+
+def _stub_neo4j(monkeypatch, session):
+    """load.run()이 실제 Neo4j·dotenv 없이 FakeSession으로 돌도록 주입한다."""
+    import sys
+    import types
+
+    class FakeDriver:
+        def session(self, **kw):
+            return self
+
+        def __enter__(self):
+            return session
+
+        def __exit__(self, *args):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setenv("NEO4J_PASSWORD", "test")
+    monkeypatch.setitem(sys.modules, "dotenv", types.SimpleNamespace(load_dotenv=lambda *a, **kw: None))
+    monkeypatch.setitem(
+        sys.modules,
+        "neo4j",
+        types.SimpleNamespace(GraphDatabase=types.SimpleNamespace(driver=lambda *a, **kw: FakeDriver())),
+    )
+
+
+def test_stale_full_reload_crossing_falls_back_to_patch_for_unrelated_people(monkeypatch):
+    """24시간 경과(stale)로 전체 적재를 시도하다 Crossing이 나도, 무관한 사람의 부분 적재는 계속하고 이벤트는 sent로 돌린다."""
+    tables = two_people_tables()
+    info = load.meta(tables, "2026-12-01")
+    stale_meta = {
+        "data": "old", "master": info["master_version"], "person": info["person_version"],
+        "base": "2026-12-01", "model": load.embed.EMBED_MODEL, "partial": True, "stale": True,
+    }
+    tx = FakeTx(crossing=1, blocked_people={"V0002"})
+    session = MetaSession(tx, stale_meta)
+    claim = FakeClaim({"V0001", "V0002"})
+
+    _stub_neo4j(monkeypatch, session)
+    monkeypatch.setattr(load.outbox, "claim", lambda: claim)
+    monkeypatch.setattr(load, "read_live", lambda: tables)
+    monkeypatch.setattr(load.embed, "prepare", lambda s, texts: ({}, 0))
+    run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+
+    # 전체 적재는 Crossing으로 중단됐지만 부분 적재로 폴백해 V0001만 반영하고 V0002만 skip_people로 남김
+    assert any("MERGE (n:Person" in c for c in tx.cyphers)
+    assert claim.done == [(True, None, [], {"V0002"})]
+
+
+def test_stale_full_reload_crossing_defers_cleanly_when_no_changes(monkeypatch):
+    """24시간 경과(stale)에 바뀐 데이터·이벤트가 없을 때 Crossing이 나면 실패하지 않고 주기 전체 적재만 미룬다."""
+    tables = two_people_tables()
+    info = load.meta(tables, "2026-12-01")
+    stale_meta = {
+        "data": info["data_version"], "master": info["master_version"], "person": info["person_version"],
+        "base": "2026-12-01", "model": load.embed.EMBED_MODEL, "partial": True, "stale": True,
+    }
+    tx = FakeTx(crossing=1)
+    session = MetaSession(tx, stale_meta)
+    claim = FakeClaim(set())
+
+    _stub_neo4j(monkeypatch, session)
+    monkeypatch.setattr(load.outbox, "claim", lambda: claim)
+    monkeypatch.setattr(load, "read_live", lambda: tables)
+    monkeypatch.setattr(load.embed, "prepare", lambda s, texts: ({}, 0))
+    run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+
+    assert not any("MERGE" in c for c in tx.cyphers)
+    assert claim.done == [(True, None, [], set())]
+
+
+def test_stale_full_reload_crossing_still_raises_when_master_changed(monkeypatch):
+    """마스터가 바뀌어 전체 적재가 꼭 필요한 경우에는 stale이어도 Crossing을 삼키지 않는다."""
+    tables = two_people_tables()
+    info = load.meta(tables, "2026-12-01")
+    stale_master_changed = {
+        "data": "old", "master": "other-master", "person": info["person_version"],
+        "base": "2026-12-01", "model": load.embed.EMBED_MODEL, "partial": True, "stale": True,
+    }
+    tx = FakeTx(crossing=1)
+    session = MetaSession(tx, stale_master_changed)
+    claim = FakeClaim({"V0001"})
+
+    _stub_neo4j(monkeypatch, session)
+    monkeypatch.setattr(load.outbox, "claim", lambda: claim)
+    monkeypatch.setattr(load, "read_live", lambda: tables)
+    monkeypatch.setattr(load.embed, "prepare", lambda s, texts: ({}, 0))
+    with pytest.raises(load.Crossing):
+        run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+    assert claim.done == [(False, "Crossing", [], set())]
+
+
+def test_outbox_release_failure_does_not_mask_original_error(monkeypatch):
+    """실패 뒤 finish(False)에서 RDS 오류가 나도 원래 예외를 덮지 않고 연결을 닫는다."""
+    closed = []
+
+    class BrokenFinishClaim(FakeClaim):
+        def finish(self, ok, error=None, reconciled_failed_ids=(), skip_people=()):
+            raise OSError("rds connection lost")
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(load.outbox, "claim", lambda: BrokenFinishClaim({"V0001"}))
+    monkeypatch.setattr(load, "run", lambda args, claimed=None, failed=(): (_ for _ in ()).throw(RuntimeError("neo4j down")))
+    with pytest.raises(RuntimeError, match="neo4j down"):
+        run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+    assert closed == [True]
