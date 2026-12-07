@@ -146,6 +146,7 @@ jev는 확정 참여·사람 기술이 바뀔 때 같은 트랜잭션에서 RDS 
 4. Neo4j에 커밋한 뒤 잡은 이벤트를 `sent`로. 실패하면 `pending`으로 되돌리고 `last_error`에 오류 이름, 5번 넘게 실패하면 `failed`
    - 작업이 15분 제한으로 끊겨 `sent`·`pending`으로 못 돌린 이벤트는 `sending`에 남고 lease가 끝나면 다시 잡힘. 이미 5번 잡힌 것은 다시 잡지 않고 `failed`(`last_error=LeaseExpired`)로 바뀜
    - 부분 적재에서 새로 이을 상대(협업 상대 Person 포함)가 그래프에 없으면 롤백하고 전체 교체로 넘어가며, 상대가 다른 그래프 라벨을 함께 갖고 있으면 선을 만들지 않고 멈춤
+   - `failed` 이벤트는 다시 잡히지 않는다. Neo4j 장애로 상한에 닿은 이벤트가 있으면 스냅샷을 읽기 전에 ID를 봐 두고, 장애가 끝난 뒤 첫 실행이 전체 교체로 반영한다. 전체 교체가 커밋되면 그 ID 중 아직 `failed`인 것만 `sent`로 돌린다(전체 교체가 실패하면 그대로 두고 다음 주기에 다시 한다)
 
 - 이벤트 내용(payload)은 쓰지 않고 "누가 바뀌었는지"만 본다. 그 사람의 지금 값은 스냅샷에서 `rules`로 다시 만들어서, 이벤트 순서가 섞이거나 같은 이벤트를 두 번 봐도 결과가 같다
 - 사람만 고칠 때 Meta의 `data_version`을 새 값으로, `patched_at`을 지금으로 바꾼다. 전체 교체 때는 Meta를 새로 만들어 `patched_at`이 없어진다
@@ -153,7 +154,8 @@ jev는 확정 참여·사람 기술이 바뀔 때 같은 트랜잭션에서 RDS 
 
   ```sql
   GRANT USAGE ON SCHEMA ops TO graph_reader;
-  GRANT SELECT, UPDATE (status, attempt_count, locked_by, lease_token, lease_expires_at, last_error, sent_at)
+  GRANT SELECT (event_id, person_id, status, attempt_count, created_at, lease_token, lease_expires_at),
+        UPDATE (status, attempt_count, locked_by, lease_token, lease_expires_at, last_error, sent_at)
     ON ops.outbox TO graph_reader;
   ```
 
