@@ -278,7 +278,12 @@ def main():
     claimed = outbox.claim() if args.outbox and not args.dry_run else None
     if claimed is not None:
         print(f"outbox 이벤트 {claimed.count}개, 사람 {len(claimed.people)}명")
+    failed_ids = []
     try:
+        if claimed is not None and (failed_ids := claimed.failed_event_ids()):
+            # 재시도 상한에 닿은 이벤트는 다시 잡히지 않으니, 장애 뒤에는 전체 재적재로 한 번 맞춘다
+            print(f"! 재시도 상한에 닿아 failed인 이벤트 {len(failed_ids)}개 있어 전체 적재로 반영")
+            args.force = True
         run(args, claimed)
     except BaseException as e:
         if claimed is not None:
@@ -286,7 +291,7 @@ def main():
             claimed.close()
         raise
     if claimed is not None:
-        claimed.finish(True)  # Neo4j에 반영했거나 이미 반영돼 있음
+        claimed.finish(True, reconciled_failed_ids=failed_ids)  # Neo4j에 반영했거나 이미 반영돼 있음
         claimed.close()
 
 

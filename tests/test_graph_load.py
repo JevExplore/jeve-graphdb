@@ -484,11 +484,14 @@ def test_patch_stops_when_new_edge_would_touch_experimental_node():
 
 
 class FakeClaim:
-    def __init__(self, people):
-        self.people, self.count, self.done = people, len(people), []
+    def __init__(self, people, failed=()):
+        self.people, self.count, self.done, self.failed = people, len(people), [], list(failed)
 
-    def finish(self, ok, error=None):
-        self.done.append((ok, error))
+    def failed_event_ids(self):
+        return self.failed
+
+    def finish(self, ok, error=None, reconciled_failed_ids=()):
+        self.done.append((ok, error, list(reconciled_failed_ids)))
 
     def close(self):
         pass
@@ -507,7 +510,7 @@ def test_outbox_events_are_released_when_load_fails(monkeypatch):
     monkeypatch.setattr(load, "read_live", lambda: full_tables(project_client="C9999"))  # 선이 깨져서 멈춤
     with pytest.raises(load.Broken):
         run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
-    assert claim.done == [(False, "Broken")]
+    assert claim.done == [(False, "Broken", [])]
 
 
 def test_outbox_is_not_claimed_on_dry_run(monkeypatch):
@@ -540,3 +543,50 @@ def test_claim_caps_attempts_for_expired_leases_too():
     assert params["max"] == outbox.MAX_ATTEMPTS
     assert "attempt_count >= %(max)s" in sql and "attempt_count < %(max)s" in sql
     assert "'failed'" in sql.split("picked AS")[0]
+
+
+def test_failed_events_force_full_load_and_are_marked_sent_after(monkeypatch):
+    """A 부분 적재 → B 이벤트가 장애로 failed → 복구 뒤 실행. 확보한 이벤트가 없어도 failed가 있으면 전체 적재하고, 그 이벤트를 sent로 돌린다."""
+    claim = FakeClaim(set(), failed=["e1", "e2"])
+    monkeypatch.setattr(load.outbox, "claim", lambda: claim)
+    seen = {}
+    monkeypatch.setattr(load, "run", lambda args, claimed=None: seen.update(force=args.force))
+    run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+    assert seen["force"] is True
+    assert claim.done == [(True, None, ["e1", "e2"])]
+
+
+def test_no_failed_events_keep_normal_plan(monkeypatch):
+    claim = FakeClaim({"V0001"})
+    monkeypatch.setattr(load.outbox, "claim", lambda: claim)
+    seen = {}
+    monkeypatch.setattr(load, "run", lambda args, claimed=None: seen.update(force=args.force))
+    run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+    assert seen["force"] is False
+    assert claim.done == [(True, None, [])]
+
+
+def test_failed_events_stay_failed_when_full_load_fails(monkeypatch):
+    claim = FakeClaim(set(), failed=["e1"])
+    monkeypatch.setattr(load.outbox, "claim", lambda: claim)
+    monkeypatch.setattr(load, "run", lambda args, claimed=None: (_ for _ in ()).throw(RuntimeError("neo4j down")))
+    with pytest.raises(RuntimeError):
+        run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
+    assert claim.done == [(False, "RuntimeError", [])]  # sent로 돌리지 않는다
+
+
+def test_claim_marks_reconciled_failed_events_sent_only_if_still_failed():
+    conn = RecordingConn()
+    outbox.Claim(conn, "token", set(), 0).finish(True, reconciled_failed_ids=["e1", "e2"])
+    sql, params = conn.calls[-1]
+    assert params == {"ids": ["e1", "e2"]}
+    assert "status = 'sent'" in sql and "status = 'failed'" in sql  # 그 사이 다시 잡힌 이벤트는 건드리지 않는다
+
+
+def test_claim_lists_failed_events_before_snapshot():
+    class Rows(RecordingConn):
+        def fetchall(self):
+            return [("e1",), ("e2",)]
+    conn = Rows()
+    assert outbox.Claim(conn, "token", set(), 0).failed_event_ids() == ["e1", "e2"]
+    assert "status = 'failed'" in conn.calls[0][0]
