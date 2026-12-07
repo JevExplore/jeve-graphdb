@@ -185,13 +185,10 @@ def has_skill(block, person):
     return list_ok(block["tech"], lambda g: any(ok(t) for t in held & g))
 
 
-def coworkers():
-    return coworkers_on(today())
-
-
 @cache
-def coworkers_on(day):
-    """같은 사내 프로젝트에서 기간이 하루라도 겹친 쌍 → 함께한 프로젝트 집합 (day를 오늘로 봄)."""
+def coworkers():
+    """같은 사내 프로젝트에서 기간이 하루라도 겹친 쌍 → 함께한 프로젝트 집합.
+    적재기(WORKED_WITH)처럼 시작일, 종료일이 다 있는 줄만 본다. 종료일 없는 줄을 오늘까지로 치면 같이 한 수가 늘어난다."""
     _, rows = data()
     by_project = {}
     for r in rows:
@@ -201,8 +198,7 @@ def coworkers_on(day):
     for project, rs in by_project.items():
         for a in rs:
             for b in rs:
-                if (a["person"] != b["person"] and a["start"] and b["start"]
-                        and a["start"] <= end_of(b) and b["start"] <= end_of(a)):
+                if a["person"] != b["person"] and overlapping(a, b):
                     shared.setdefault((a["person"], b["person"]), set()).add(project)
     return shared
 
