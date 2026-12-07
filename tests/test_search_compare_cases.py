@@ -54,11 +54,20 @@ def test_case_shape(case):
     assert case["question"] and case["interpretation"]
     if case["level"] == "L7":
         assert case["side"] == "rag"
-    ids = case["expected"]["ids"]
-    assert ids == sorted(set(ids))
-    if CASES["status"] != "draft":
+    expected = case["expected"]
+    ids = expected["ids"]
+    if case["answer_shape"] == "top_n":
+        assert len(ids) == len(set(ids)) == expected.get("n", len(ids)), "top_n은 순서대로 n명"
+    else:
+        assert ids == sorted(set(ids))
+    assert len(expected.get("names", ids)) == len(ids)
+    assert set(expected["evidence"]) <= set(ids)
+    if CASES["as_of"]:
         assert ids, "정답이 0명이면 질문을 바꾼다"
-        assert CASES["data_version"] and CASES["as_of"]
+        assert len(ids) <= 60, "RAG 후보 상한(60명)을 넘는 정답은 넣지 않는다"
+        assert CASES["data_version"]
+        if case["answer_shape"] == "count":
+            assert expected["count"] == len(ids)
 
 
 @pytest.mark.parametrize("case", [c for c in CASES["cases"] if c["source"]], ids=lambda c: c["id"])
