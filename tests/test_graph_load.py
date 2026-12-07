@@ -388,6 +388,19 @@ def test_plan_full_when_person_values_changed_even_with_events():
     assert load.plan({**FULL_META, "person": None}, INFO, {"V0001"}) == "full"  # person_version 도입 전 적재는 한 번 전체로
 
 
+def test_plan_with_failed_events_skips_when_graph_is_already_latest_full_load():
+    """장애 복구 중 수동 Job이 이미 최신 스냅샷을 전체 적재했으면(수동 Job은 outbox를 안 건드림) 다음 CronJob이 같은 그래프를 다시 교체하지 않는다."""
+    assert load.plan(FULL_META, INFO, set(), reconcile_failed=True) == "none"
+    assert load.plan(FULL_META, INFO, {"V0001"}, reconcile_failed=True) == "none"
+
+
+def test_plan_with_failed_events_reloads_when_graph_is_behind_or_partial():
+    assert load.plan({**FULL_META, "data": "old"}, INFO, {"V0001"}, reconcile_failed=True) == "full"  # 그래프가 옛 데이터
+    assert load.plan({**FULL_META, "partial": True}, INFO, set(), reconcile_failed=True) == "full"  # 부분 적재 뒤라 어느 사람이 빠졌는지 모름
+    assert load.plan({**FULL_META, "master": "old"}, INFO, set(), reconcile_failed=True) == "full"
+    assert load.plan({**FULL_META, "person": "old"}, INFO, set(), reconcile_failed=True) == "full"
+
+
 def test_meta_person_version_follows_person_values_only():
     tables = two_people_tables()
     base = load.meta(tables, "2026-12-01")["person_version"]
@@ -545,14 +558,15 @@ def test_claim_caps_attempts_for_expired_leases_too():
     assert "'failed'" in sql.split("picked AS")[0]
 
 
-def test_failed_events_force_full_load_and_are_marked_sent_after(monkeypatch):
-    """A 부분 적재 → B 이벤트가 장애로 failed → 복구 뒤 실행. 확보한 이벤트가 없어도 failed가 있으면 전체 적재하고, 그 이벤트를 sent로 돌린다."""
+def test_failed_events_are_reconciled_and_marked_sent_after(monkeypatch):
+    """A 부분 적재 → B 이벤트가 장애로 failed → 복구 뒤 실행. 확보한 이벤트가 없어도 failed가 있으면 그래프를 맞추고(plan), 그 이벤트를 sent로 돌린다."""
     claim = FakeClaim(set(), failed=["e1", "e2"])
     monkeypatch.setattr(load.outbox, "claim", lambda: claim)
     seen = {}
-    monkeypatch.setattr(load, "run", lambda args, claimed=None: seen.update(force=args.force))
+    monkeypatch.setattr(load, "run", lambda args, claimed=None, reconcile_failed=False: seen.update(
+        force=args.force, reconcile=reconcile_failed))
     run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
-    assert seen["force"] is True
+    assert seen == {"force": False, "reconcile": True}  # --force를 켜지 않는다. 그래프가 이미 최신이면 plan이 건너뜀
     assert claim.done == [(True, None, ["e1", "e2"])]
 
 
@@ -560,16 +574,17 @@ def test_no_failed_events_keep_normal_plan(monkeypatch):
     claim = FakeClaim({"V0001"})
     monkeypatch.setattr(load.outbox, "claim", lambda: claim)
     seen = {}
-    monkeypatch.setattr(load, "run", lambda args, claimed=None: seen.update(force=args.force))
+    monkeypatch.setattr(load, "run", lambda args, claimed=None, reconcile_failed=False: seen.update(
+        force=args.force, reconcile=reconcile_failed))
     run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
-    assert seen["force"] is False
+    assert seen == {"force": False, "reconcile": False}
     assert claim.done == [(True, None, [])]
 
 
 def test_failed_events_stay_failed_when_full_load_fails(monkeypatch):
     claim = FakeClaim(set(), failed=["e1"])
     monkeypatch.setattr(load.outbox, "claim", lambda: claim)
-    monkeypatch.setattr(load, "run", lambda args, claimed=None: (_ for _ in ()).throw(RuntimeError("neo4j down")))
+    monkeypatch.setattr(load, "run", lambda args, claimed=None, reconcile_failed=False: (_ for _ in ()).throw(RuntimeError("neo4j down")))
     with pytest.raises(RuntimeError):
         run_main(monkeypatch, "--live", "--outbox", "--base-date", "2026-12-01", "--uri", "bolt://x", "--yes")
     assert claim.done == [(False, "RuntimeError", [])]  # sent로 돌리지 않는다

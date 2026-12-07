@@ -209,9 +209,9 @@ def loaded_meta(session, full_hours):
     return None if row is None else dict(row)
 
 
-def plan(meta, info, people=None, force=False):
+def plan(meta, info, people=None, force=False, reconcile_failed=False):
     """full(전체 재적재) / people(바뀐 사람만) / none(그래프 그대로).
-    Person 노드 값(이름 등)이 바뀌었으면 이벤트와 상관없이 전체 적재한다.
+    Person 노드 값(이름 등)이 바뀌었으면 이벤트와 상관없이 전체 적재한다. reconcile_failed는 failed 이벤트가 남아 있다는 뜻이다.
     부분 적재(partial) 뒤에는 같은 스냅샷 해시에 다른 사람의 미반영 변경이 들어 있을 수 있으므로,
     확보한 이벤트가 있으면 해시가 같더라도 해당 사람을 갱신한다."""
     if force or meta is None or meta.get("stale"):
@@ -221,6 +221,10 @@ def plan(meta, info, people=None, force=False):
     if meta.get("person") != info["person_version"]:
         return "full"  # 이름 정정 등은 이벤트가 없어서, 다른 사람의 이벤트로 부분 적재하면 가려짐
     same_data = meta["data"] == info["data_version"]
+    if reconcile_failed:
+        # failed 이벤트(재시도 상한에 닿아 다시 안 잡힘)가 있으면 어느 사람이 안 맞는지 모른다. 그래프가 이미 지금 스냅샷의
+        # 전체 적재(수동 Job으로 복구한 경우)면 그대로 두고 이벤트만 sent로, 아니면 전체 적재
+        return "none" if same_data and not meta.get("partial") else "full"
     if people and (meta.get("partial") or not same_data):
         return "people"
     return "none" if same_data else "full"
@@ -281,10 +285,9 @@ def main():
     failed_ids = []
     try:
         if claimed is not None and (failed_ids := claimed.failed_event_ids()):
-            # 재시도 상한에 닿은 이벤트는 다시 잡히지 않으니, 장애 뒤에는 전체 재적재로 한 번 맞춘다
-            print(f"! 재시도 상한에 닿아 failed인 이벤트 {len(failed_ids)}개 있어 전체 적재로 반영")
-            args.force = True
-        run(args, claimed)
+            # 재시도 상한에 닿은 이벤트는 다시 잡히지 않으니, 그래프가 최신이 아니면 전체 재적재로 한 번 맞춘다
+            print(f"! 재시도 상한에 닿아 failed인 이벤트 {len(failed_ids)}개 있음, 그래프가 최신이 아니면 전체 적재로 반영")
+        run(args, claimed, reconcile_failed=bool(failed_ids))
     except BaseException as e:
         if claimed is not None:
             claimed.finish(False, type(e).__name__)
@@ -295,7 +298,7 @@ def main():
         claimed.close()
 
 
-def run(args, claimed=None):
+def run(args, claimed=None, reconcile_failed=False):
     tables = read_live() if args.live else read_csv_dir(args.csv_dir)
     graph = rules.build(tables)
     info = meta(tables, args.base_date)
@@ -331,7 +334,8 @@ def run(args, claimed=None):
             if claimed is None:
                 todo = "full" if needs_load(session, info, args.force) else "none"
             else:
-                todo = plan(loaded_meta(session, args.full_every_hours), info, claimed.people, args.force)
+                todo = plan(loaded_meta(session, args.full_every_hours), info, claimed.people, args.force,
+                            reconcile_failed=reconcile_failed)
             # 임베딩(OpenAI)을 부르기 전에 건너뛴다. 변경이 없으면 주기마다 돌려도 OpenAI 호출도 그래프 변경도 없다
             if todo == "none":
                 print("변경 없음 (Meta 버전이 같음), 적재 건너뜀")
