@@ -256,6 +256,7 @@ def test_people_in_program_worked_with_shows_shared_stages(monkeypatch):
     (shared, params), (whole, _) = sent
     assert "MATCH (p)-[w:WORKED_WITH]-(o:Person)" in shared and "r.start <= r2.end" in shared
     assert "r.tech_ids" in shared and "COLLECT" in shared  # 기술 조건과 최소 횟수(같이 한 수 세기)도 건다
+    assert "RETURN DISTINCT r, pj" in shared  # 동명이인 후보 둘이 같은 선에 맞아도 역할, 단계는 한 번
     assert ["V0005"] in params.values() and ["S0001"] in params.values() and params["program"] == "B0001"
     assert "WORKED_WITH" not in whole
 

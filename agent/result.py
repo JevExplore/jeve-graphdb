@@ -22,7 +22,7 @@ PROGRAM_WORK = """{lines}
 RETURN p.id AS id, COLLECT {{ MATCH (o:Role) WHERE o.id IN r.role_ids RETURN o.name ORDER BY o.id }} AS roles,
        CASE WHEN COUNT {{ (:Project)-[:IN_PROGRAM]->(g) }} > 1 THEN s.order END AS phase ORDER BY s.order"""
 ALL_STAGES = "MATCH (p:Person)-[r:PARTICIPATED_IN]->(pj:Project)-[s:IN_PROGRAM]->(g:Program {id: $program}) WHERE p.id IN $ids"
-# 같이 일한 사업이면 블록에 맞는 상대와 같이 한 선만 (#162). 같은 선이 상대마다 나오지 않게 UNION으로 한 번씩
+# 같이 일한 사업이면 블록에 맞는 상대와 같이 한 선만 (#162). 같은 선이 상대(동명이인 후보)마다, 블록마다 나오지 않게 한 번씩
 SHARED_STAGES = ("MATCH (p:Person) WHERE p.id IN $ids CALL (p) {{ {matches} }} "
                  "MATCH (pj)-[s:IN_PROGRAM]->(g:Program {{id: $program}})")
 
@@ -109,7 +109,7 @@ def people(ids, evidence, program, together=()):
     if program and ids:
         roles = {i: [] for i in ids}
         params = Params()
-        lines = (SHARED_STAGES.format(matches=" UNION ".join(f"{shared_matches(b, params)} RETURN r, pj" for b in together))
+        lines = (SHARED_STAGES.format(matches=" UNION ".join(f"{shared_matches(b, params)} RETURN DISTINCT r, pj" for b in together))
                  if together else ALL_STAGES)
         for row in run_cypher(PROGRAM_WORK.format(lines=lines), {**params.values, "ids": ids, "program": program["code"]}):
             roles[row["id"]] += row["roles"]
