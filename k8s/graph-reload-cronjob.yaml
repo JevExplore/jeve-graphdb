@@ -1,7 +1,10 @@
 # RDS → Neo4j 주기 재적재 CronJob (graphdb #132). deploy.yml이 적용하지 않는 수동 적용 매니페스트
 #
 # RDS가 안 바뀌었으면 Meta 버전(data_version, master_version, base_date)이 같아 "변경 없음"으로 끝나서 그래프를 건드리지 않는다.
-# 바뀌었을 때만 공용 그래프를 한 트랜잭션으로 교체한다 (검색은 교체 중에도 이전 스냅샷을 읽는다).
+# 바뀌었을 때만 공용 그래프를 한 트랜잭션으로 고친다 (검색은 고치는 중에도 이전 스냅샷을 읽는다).
+# --outbox(#163): jev가 쓴 ops.outbox 이벤트를 먼저 잡고, 데이터만 바뀌었으면 그 사람들만 고친 뒤 이벤트를 sent로 바꾼다.
+# 마스터·기준일이 바뀌었거나 이벤트 없이 데이터가 바뀌었거나 사람만 고친 지 하루가 넘었으면 전체 교체.
+# graph-load-rds 계정에 ops.outbox 권한이 없으면 경고만 찍고 전체 교체 방식으로 돈다 (권한 SQL: docs/graph_load_standard.md)
 #
 # 처음에는 일시정지(suspend: true)로 만든다. 수동 Job(k8s/graph-reload-job.yaml)을 한 번 돌려 건수를 확인한 뒤에 켠다.
 #
@@ -55,7 +58,7 @@ spec:
                 - |
                   : "${BASE_DATE:?BASE_DATE가 비어 있음}"
                   : "${PGHOST:?graph-load-rds Secret이 없음}"
-                  python -m graph_load.load --live --base-date "$BASE_DATE" --uri "$NEO4J_URI" --yes
+                  python -m graph_load.load --live --outbox --base-date "$BASE_DATE" --uri "$NEO4J_URI" --yes
               env:
                 # 검색 기준일. jev의 JEVE_AS_OF(k8s/deployment.yaml)와 같은 날짜로 맞춘다 (yyyy-mm-dd)
                 - name: BASE_DATE

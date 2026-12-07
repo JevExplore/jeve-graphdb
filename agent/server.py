@@ -466,8 +466,11 @@ def replayed(body):
 
 def base_date():
     """그래프 Meta의 데이터 기준일('YYYY-MM-DD'). 없으면 None이라 실제 오늘로 계산한다.
-    그래프가 다시 적재됐으면 이름 목록도 새로 읽게 한다."""
-    rows = run_cypher("MATCH (m:Meta) RETURN m.base_date AS day, m.loaded_at AS loaded_at LIMIT 1", {})
+    전체 적재(loaded_at)뿐 아니라 outbox 부분 적재(patched_at)로 사람이 바뀌었을 때도 이름 목록 캐시를 새로 읽게 한다."""
+    rows = run_cypher(
+        "MATCH (m:Meta) RETURN m.base_date AS day, m.loaded_at AS loaded_at, m.patched_at AS patched_at LIMIT 1",
+        {},
+    )
     data.version.set(str(rows))
     return str(rows[0]["day"]) if rows and rows[0]["day"] else None
 
