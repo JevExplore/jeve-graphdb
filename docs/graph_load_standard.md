@@ -31,7 +31,7 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 | Domain | `name` |
 | Skill | `name`, `category` |
 | Role | `name`, `group`, `full_name`, `ko_name`. 선 없음 (참여 선 `role_ids`의 이름 조회용) |
-| Meta | `data_version`, `master_version`(표 내용 해시), `base_date`(데이터 기준일, 검색 기준일), `source`, `loaded_at`, `embedding_model` |
+| Meta | `data_version`, `master_version`(표 내용 해시), `base_date`(데이터 기준일. 검색 기준일은 실제 오늘이라 여기 값을 안 씀), `source`, `loaded_at`, `embedding_model` |
 | ProjectEmbedding | `id`(프로젝트 또는 사업 ID), `key`(모델 + 글자 해시), `embedding`(3072칸). 선 없음. 아래 임베딩 절 |
 
 ## 선
