@@ -131,6 +131,10 @@ CASES = {
     # 입사 전 이력 블록이 있으면 같이 한 프로젝트(사내)로 좁히지 않고 입사 전 포함 전체 이력에서 센다
     "함께 일함 + 입사 전 이력 + 역할별 (전체 이력)": query(
         block("worked_with", person=v("V0001")), block("pre_hire"), shape="group_count", by="role"),
+    # 함께 일함 블록이 여럿이면 블록마다 센 값을 합친다 (V0010과 두 사업 모두 같이 일한 사람이 있다)
+    "두 사업 모두 같이 일한 사람 사업별 (두 사업 다)": query(
+        block("worked_with", person=v("V0010"), program=v("B0036")),
+        block("worked_with", person=v("V0010"), program=v("B0037")), shape="group_count", by="program"),
     "함께 일함 + 자바 (찾는 사람이 같이 한 프로젝트에서 쓴 기술)": query(block("worked_with", person=v("V0001"), tech=all_of(v(JAVA)))),
     "같이 일한 사람 중 프로젝트 제일 많이 한 3명 (전체 이력)": query(block("worked_with", person=v("V0001")), shape="top_n", n=3),
     "경력 많은 순 10명 (이력 전체)": query(block("hire_period", basis="career", min_years=25), shape="top_n", n=10, by="days"),
@@ -515,7 +519,7 @@ def test_worked_with_group_count_counts_shared_rows():
     assert "w.shared_project_count >= $" in cypher[cypher.index("CALL (p)"):]
     # 같이 일한 곳의 기술로 묶으면 그 기술만 보여 준다
     cypher, params = build_cypher(CASES["자바나 파이썬으로 같이 일한 사람 기술별 (그 두 기술만)"])
-    assert "WITH p, key WHERE key IN $" in cypher and [JAVA, PYTHON] in params.values()
+    assert "AS key WITH key WHERE key IN $" in cypher and [JAVA, PYTHON] in params.values()
     cypher, _ = build_cypher(CASES["함께 일함 + 입사 전 이력 + 역할별 (전체 이력)"])
     counted = cypher[cypher.index("CALL (p)"):]
     assert "PRE_HIRE_SERVED" in counted and "WORKED_WITH" not in counted
@@ -526,6 +530,18 @@ def test_worked_with_ranking_measures_whole_history():
     같이 한 수로 매기는 건 by: shared_project_count (#162)."""
     cypher, _ = build_cypher(CASES["같이 일한 사람 중 프로젝트 제일 많이 한 3명 (전체 이력)"])
     assert cypher.count("WORKED_WITH") == 1 and "PRE_HIRE_SERVED" in cypher[cypher.index("WITH"):]
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("두 사업 모두 같이 일한 사람 사업별 (두 사업 다)", ["B0036", "B0037"]),
+])
+def test_worked_with_group_count_groups(run_cypher, name, expected):
+    """정답 계산도 같은 방식으로 집계 범위를 정하므로 묶인 사업 코드를 직접 확인한다 (#162).
+    두 블록이면 블록 순서와 상관없이 두 사업 다."""
+    query = CASES[name]
+    for blocks in (query["blocks"], query["blocks"][::-1]):
+        got = run_cypher(*build_cypher({**query, "blocks": blocks}, today=AS_OF))
+        assert sorted(g["group_id"] for g in got) == expected
 
 
 @pytest.mark.parametrize("name", BAD_QUERIES)
