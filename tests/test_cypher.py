@@ -567,7 +567,7 @@ def test_same_bounds_allowed(q):
 
 
 def test_current_is_on_the_base_date():
-    """진행 중: 시작일 ≤ 기준일 < 종료일. 기준일은 $today라 그래프 Meta.base_date를 넘기면 그 날 기준이다."""
+    """진행 중: 시작일 ≤ 기준일 < 종료일. 기준일은 $today라 넘긴 날 기준이다."""
     cypher, params = build_cypher(CASES["진행 중 참여자"], today=AS_OF)
     assert "r.start <= date($today)" in cypher and "(r.end IS NULL OR r.end > date($today))" in cypher
     assert params["today"] == AS_OF

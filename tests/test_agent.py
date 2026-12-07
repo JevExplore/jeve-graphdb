@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import time
+from datetime import date
 
 import pytest
 from fastapi.responses import JSONResponse
@@ -110,8 +111,8 @@ def test_ready_cuts_rows_and_saves_session(agent):
 
 
 @pytest.mark.needs_data
-def test_searches_use_graph_base_date(agent, monkeypatch):
-    """질문 분해, 블록 검색, Text2Cypher 모두 그래프의 데이터 기준일을 쓴다. 다시 적재하면 다음 요청부터 바뀐다."""
+def test_searches_use_base_date(agent, monkeypatch):
+    """질문 분해, 블록 검색, Text2Cypher 모두 요청마다 구한 기준일 하나를 같이 쓴다."""
     _, outputs, _ = agent
     outputs += [output(SKT), output(SKT, fallback={"reason": "ORDER"})]
     dates, days = iter(["2026-12-01", "2026-12-02"]), []
@@ -327,11 +328,11 @@ def test_ready_has_follow_ups(agent, monkeypatch):
     assert question("SKT 프로젝트 한 사람")[1]["follow_ups"] == ["이 중 Java 기술을 보유한 사람"]
 
 
-@pytest.mark.parametrize("found, day", [([{"day": Date(2026, 12, 1)}], "2026-12-01"), ([{"day": None}], None), ([], None)])
-def test_base_date(monkeypatch, found, day):
-    """Meta가 없거나 기준일이 비면 None이라 실제 오늘로 계산한다."""
+@pytest.mark.parametrize("found", [[{"loaded_at": "2026-12-06T00:00:00Z", "patched_at": None}], []])
+def test_base_date_is_today(monkeypatch, found):
+    """기준일은 그래프 Meta.base_date와 상관없이 실제 오늘이다."""
     monkeypatch.setattr(server, "run_cypher", lambda *_: found)
-    assert server.base_date() == day
+    assert server.base_date() == date.today().isoformat()
 
 
 def test_base_date_reads_dictionary_revision_only_for_questions(monkeypatch):
@@ -354,8 +355,8 @@ def test_base_date_updates_version_on_patched_at(monkeypatch):
 
     seen_cypher = []
     responses = iter([
-        [{"day": Date(2026, 12, 1), "loaded_at": "2026-12-06T00:00:00Z", "patched_at": None}],
-        [{"day": Date(2026, 12, 1), "loaded_at": "2026-12-06T00:00:00Z", "patched_at": "2026-12-06T00:05:00Z"}],
+        [{"loaded_at": "2026-12-06T00:00:00Z", "patched_at": None}],
+        [{"loaded_at": "2026-12-06T00:00:00Z", "patched_at": "2026-12-06T00:05:00Z"}],
     ])
 
     def fake_run(cypher, params):
