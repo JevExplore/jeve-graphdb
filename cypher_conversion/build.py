@@ -624,21 +624,29 @@ def shared_matches(block, params):
             f"MATCH {IN_HOUSE}{where(lines)}")
 
 
-def shared_partner(query):
-    """항목별 세기에서 같이 한 프로젝트로 셀 함께 일함 블록. 참여, 기술 보유 기준 블록이 있으면 그쪽을 센다 (None).
+def shared_partners(query):
+    """항목별 세기에서 같이 한 프로젝트로 셀 함께 일함 블록들. 빈 목록이면 기준 블록이나 전체 이력으로 센다.
+    참여, 기술 보유 기준 블록이 있으면 그쪽을 센다. 함께 일함 블록이 여럿이면 블록마다 센 값을 합친다
+    ("민수와 A, B 사업에서 모두 같이 일한 사람 사업별"은 A, B 둘 다).
     입사 전 이력 블록이 있으면 입사 전 이력도 세야 해서 같이 한 프로젝트(사내)로 좁히지 않고 전과 같이 전체 이력을 센다."""
-    if anchor(query) is not None or query["answer_shape"]["type"] != "group_count":
-        return None
+    shape = query["answer_shape"]
+    if anchor(query) is not None or shape["type"] != "group_count":
+        return []
     if any(b["type"] == "pre_hire" and not b.get("negate") for b in query["blocks"]):
-        return None
-    return next((w for w in query["blocks"] if w["type"] == "worked_with" and not w.get("negate")), None)
+        return []
+    return [w for w in query["blocks"] if w["type"] == "worked_with" and not w.get("negate")]
+
+
+def field_codes(field):
+    """값 하나 또는 값 목록 칸의 코드 전체."""
+    return sorted({c for v in field["values"] for c in codes(v)}) if "values" in field else codes(field)
 
 
 def measured_rows(query, params):
     """(사내 이력 조건, 입사 전 이력 조건 또는 None). 입사 전 이력도 함께 잰다 (2026-11-23 합의).
     순위, 평균은 기준 블록이 없으면 그 사람 전체 이력을 잰다. "홍길동이랑 같이 일한 사람 중 프로젝트 제일 많이 한 3명"은
     같이 일한 사람 중에서 전체 프로젝트 수로 매긴다 (같이 한 수로 매기는 건 by: shared_project_count).
-    항목별 세기의 함께 일함 기준은 group_count가 shared_matches로 센다 (#162)."""
+    항목별 세기의 함께 일함 기준은 group_count가 shared_partners, shared_matches로 센다 (#162)."""
     b = anchor(query)
     if b is None:
         return [], []
@@ -710,22 +718,23 @@ def group_count(query, params):
         lines = [f"MATCH (p)-[h:HAS_SKILL]->(s:Skill) WHERE {skill_edge_conditions(b, params, 's.id IN ' + params.add(tech_codes(b)))}",
                  "WITH p, s.id AS key"]
         return lines + group_tail(label)
-    partner = shared_partner(query)
-    keep = None
-    keyed = b if b is not None else partner
-    if keyed is not None and keyed["type"] in {"participation", "worked_with"} and keyed.get(by):
-        field = keyed[by]
-        keep = sorted({c for v in field["values"] for c in codes(v)}) if "values" in field else codes(field)
-    if partner is not None:
+    if partners := shared_partners(query):
         # 기준 블록 없이 함께 일함만 있으면 같이 한 프로젝트의 참여 줄에서 센다 (#162).
-        # "홍길동이랑 공공 프로젝트에서 같이 일한 사람 고객사별"은 그 사람의 전체 이력이 아니라 같이 한 공공 프로젝트에서
-        keys = f"{shared_matches(partner, params)} {in_key} RETURN key"
-    else:
-        # top_n, aggregate와 같은 이력 줄 (참여 기준이면 그 조건, 기술 보유 기준이면 그 기술을 쓴 이력)
-        in_house, pre = measured_rows(query, params)
-        keys = f"MATCH {IN_HOUSE}{where(in_house)} {in_key} RETURN key"
-        if pre is not None and pre_key is not None:
-            keys += f" UNION MATCH {PRE_HIRE}{where(pre)} {pre_key} RETURN key"
+        # "홍길동이랑 공공 프로젝트에서 같이 일한 사람 고객사별"은 그 사람의 전체 이력이 아니라 같이 한 공공 프로젝트에서.
+        # 블록의 같이 일한 곳 칸으로 묶으면 그 블록에서 센 값은 그 칸의 값만
+        branches = []
+        for w in partners:
+            branch = f"{shared_matches(w, params)} {in_key}"
+            if w.get(by):
+                branch += f" WITH key WHERE key IN {params.add(field_codes(w[by]))}"
+            branches.append(f"{branch} RETURN key")
+        return [f"CALL (p) {{ {' UNION '.join(branches)} }}"] + group_tail(label)
+    keep = field_codes(b[by]) if b is not None and b["type"] == "participation" and b.get(by) else None
+    # top_n, aggregate와 같은 이력 줄 (참여 기준이면 그 조건, 기술 보유 기준이면 그 기술을 쓴 이력)
+    in_house, pre = measured_rows(query, params)
+    keys = f"MATCH {IN_HOUSE}{where(in_house)} {in_key} RETURN key"
+    if pre is not None and pre_key is not None:
+        keys += f" UNION MATCH {PRE_HIRE}{where(pre)} {pre_key} RETURN key"
     lines = [f"CALL (p) {{ {keys} }}"]
     if keep is not None:
         lines.append(f"WITH p, key WHERE key IN {params.add(keep)}")

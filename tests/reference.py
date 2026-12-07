@@ -324,24 +324,22 @@ def all_codes(field):
     return set().union(*codes(field)) if "values" in field else set(field["codes"])
 
 
-def shared_partner(query):
-    """항목별 세기에서 같이 한 프로젝트로 셀 함께 일함 블록 (build.py shared_partner). 입사 전 이력 블록이 있으면 None."""
-    if anchor(query) is not None or query["answer_shape"]["type"] != "group_count":
-        return None
+def shared_partners(query):
+    """항목별 세기에서 같이 한 프로젝트로 셀 함께 일함 블록들 (build.py shared_partners).
+    입사 전 이력 블록이 있으면 빈 목록."""
+    shape = query["answer_shape"]
+    if anchor(query) is not None or shape["type"] != "group_count":
+        return []
     if any(b["type"] == "pre_hire" and not b.get("negate") for b in query["blocks"]):
-        return None
-    return next((w for w in query["blocks"] if w["type"] == "worked_with" and not w.get("negate")), None)
+        return []
+    return [w for w in query["blocks"] if w["type"] == "worked_with" and not w.get("negate")]
 
 
 def measured(query, person):
-    """기준 블록에 맞는 그 사람의 이력 줄 (입사 전 포함).
-    항목별 세기에서 기준 블록 없이 함께 일함 블록이 있으면 조건을 채운 상대와 같이 한 프로젝트의 줄 (#162, build.py shared_matches)."""
+    """기준 블록에 맞는 그 사람의 이력 줄 (입사 전 포함)."""
     _, rows = data()
     mine = [r for r in rows if r["person"] == person]
     b = anchor(query)
-    if (partner := shared_partner(query)) is not None:
-        return [r for o in partner["person"]["codes"] if qualified(partner, person, o)
-                for r in shared_lines(partner, person, o)]
     if b is None:
         return mine
     if b["type"] == "participation":
@@ -377,16 +375,22 @@ def group_count(query, found):
                 if skill_ok(b, p, t):
                     groups.setdefault(t, set()).add(p)
     else:
-        # top_n, aggregate와 같은 이력 줄. 입사 전 이력도 센다 (입사 전 줄의 programs는 비어 있어 사업별에는 저절로 빠진다)
-        keyed = b if b is not None else shared_partner(query)  # 함께 일함 기준도 같이 일한 곳 칸으로 (#162)
-        keep = all_codes(keyed[by]) if keyed is not None and keyed["type"] in {"participation", "worked_with"} \
-            and keyed.get(by) else None
-        for r in (r for p in found for r in measured(query, p)):
-            keys = {"role": r["role_ids"], "tech": r["tech_ids"], "client": {r["client"]},
-                    "domain": {r["domain"]}, "program": r["programs"]}[by]
-            for k in keys:
-                if k is not None and (keep is None or k in keep):  # 입사 전 이력의 빈 도메인은 세지 않는다
-                    groups.setdefault(k, set()).add(r["person"])
+        # top_n, aggregate와 같은 이력 줄. 입사 전 이력도 센다 (입사 전 줄의 programs는 비어 있어 사업별에는 저절로 빠진다).
+        # 기준 블록 없이 함께 일함 블록이 있으면 블록마다 조건을 채운 상대와 같이 한 프로젝트의 줄,
+        # 그 블록의 같이 일한 곳 칸 값만 (#162, build.py shared_partners, shared_matches)
+        if partners := shared_partners(query):
+            counted = [([r for p in found for o in w["person"]["codes"] if qualified(w, p, o)
+                         for r in shared_lines(w, p, o)], all_codes(w[by]) if w.get(by) else None) for w in partners]
+        else:
+            keep = all_codes(b[by]) if b is not None and b["type"] == "participation" and b.get(by) else None
+            counted = [([r for p in found for r in measured(query, p)], keep)]
+        for lines, keep in counted:
+            for r in lines:
+                keys = {"role": r["role_ids"], "tech": r["tech_ids"], "client": {r["client"]},
+                        "domain": {r["domain"]}, "program": r["programs"]}[by]
+                for k in keys:
+                    if k is not None and (keep is None or k in keep):  # 입사 전 이력의 빈 도메인은 세지 않는다
+                        groups.setdefault(k, set()).add(r["person"])
     out = [{"group_id": k, "group_name": names.get(k), "count": len(ps)} for k, ps in groups.items()]
     return sorted(out, key=lambda x: (-x["count"], x["group_id"]))
 
