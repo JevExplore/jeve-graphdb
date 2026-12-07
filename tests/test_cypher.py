@@ -128,6 +128,9 @@ CASES = {
         block("worked_with", person=v("V0003", "V0015"), min_shared_projects=2), shape="group_count", by="client"),
     "자바나 파이썬으로 같이 일한 사람 기술별 (그 두 기술만)": query(
         block("worked_with", person=v("V0001"), tech=any_of(v(JAVA), v(PYTHON))), shape="group_count", by="tech"),
+    # 입사 전 이력 블록이 있으면 같이 한 프로젝트(사내)로 좁히지 않고 입사 전 포함 전체 이력에서 센다
+    "함께 일함 + 입사 전 이력 + 역할별 (전체 이력)": query(
+        block("worked_with", person=v("V0001")), block("pre_hire"), shape="group_count", by="role"),
     "함께 일함 + 자바 (찾는 사람이 같이 한 프로젝트에서 쓴 기술)": query(block("worked_with", person=v("V0001"), tech=all_of(v(JAVA)))),
     "같이 일한 사람 중 프로젝트 제일 많이 한 3명 (전체 이력)": query(block("worked_with", person=v("V0001")), shape="top_n", n=3),
     "경력 많은 순 10명 (이력 전체)": query(block("hire_period", basis="career", min_years=25), shape="top_n", n=10, by="days"),
@@ -513,6 +516,9 @@ def test_worked_with_group_count_counts_shared_rows():
     # 같이 일한 곳의 기술로 묶으면 그 기술만 보여 준다
     cypher, params = build_cypher(CASES["자바나 파이썬으로 같이 일한 사람 기술별 (그 두 기술만)"])
     assert "WITH p, key WHERE key IN $" in cypher and [JAVA, PYTHON] in params.values()
+    cypher, _ = build_cypher(CASES["함께 일함 + 입사 전 이력 + 역할별 (전체 이력)"])
+    counted = cypher[cypher.index("CALL (p)"):]
+    assert "PRE_HIRE_SERVED" in counted and "WORKED_WITH" not in counted
 
 
 def test_worked_with_ranking_measures_whole_history():
