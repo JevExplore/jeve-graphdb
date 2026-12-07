@@ -75,7 +75,7 @@ def agent(monkeypatch):
     monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
     monkeypatch.setattr(server, "store", lambda: redis)
     monkeypatch.setattr(pipeline, "decompose", lambda *_, **__: (copy.deepcopy(outputs.pop(0)), None))
-    monkeypatch.setattr(server, "base_date", lambda: "2026-12-01")
+    monkeypatch.setattr(server, "base_date", lambda **_: "2026-12-01")
     monkeypatch.setattr(server, "run_cypher", lambda *_: rows)
     monkeypatch.setattr(result, "nodes", lambda ids, today: [{"id": i, "name": "이름"} for i in ids])
     monkeypatch.setattr(result, "graph", lambda query, ids, today: evidence(ids))
@@ -115,7 +115,7 @@ def test_searches_use_graph_base_date(agent, monkeypatch):
     _, outputs, _ = agent
     outputs += [output(SKT), output(SKT, fallback={"reason": "ORDER"})]
     dates, days = iter(["2026-12-01", "2026-12-02"]), []
-    monkeypatch.setattr(server, "base_date", lambda: next(dates))
+    monkeypatch.setattr(server, "base_date", lambda **_: next(dates))
     monkeypatch.setattr(pipeline, "decompose", lambda *_, today, **__: days.append(today) or (copy.deepcopy(outputs.pop(0)), None))
     monkeypatch.setattr(server, "build_cypher", lambda result, today: days.append(today) or ("", {}))
     monkeypatch.setattr(server, "answer", lambda result, today: days.append(today) or {"status": "empty", "message": "없음"})
@@ -297,8 +297,21 @@ def test_ready_has_follow_ups(agent, monkeypatch):
 def test_base_date(monkeypatch, found, day):
     """Meta가 없거나 기준일이 비면 None이라 실제 오늘로 계산한다."""
     monkeypatch.setattr(server, "run_cypher", lambda *_: found)
-    monkeypatch.setattr(server.data, "dictionary_revision", lambda: None)
     assert server.base_date() == day
+
+
+def test_base_date_reads_dictionary_revision_only_for_questions(monkeypatch):
+    """이웃 조회, 다시 열기는 사전을 안 쓰니 RDS가 끊겨도 기준일을 구한다."""
+    monkeypatch.setattr(server, "run_cypher", lambda *_: [])
+    monkeypatch.setattr(server.data, "dictionary_revision", lambda: 7)
+    token = server.data.version.set(None)
+    try:
+        server.base_date()
+        assert server.data.version.get() == "([], None)"
+        server.base_date(dictionary=True)
+        assert server.data.version.get() == "([], 7)"
+    finally:
+        server.data.version.reset(token)
 
 
 def test_base_date_updates_version_on_patched_at(monkeypatch):
