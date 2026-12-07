@@ -297,6 +297,7 @@ def test_ready_has_follow_ups(agent, monkeypatch):
 def test_base_date(monkeypatch, found, day):
     """Meta가 없거나 기준일이 비면 None이라 실제 오늘로 계산한다."""
     monkeypatch.setattr(server, "run_cypher", lambda *_: found)
+    monkeypatch.setattr(server.data, "dictionary_revision", lambda: None)
     assert server.base_date() == day
 
 
