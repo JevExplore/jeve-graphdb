@@ -102,3 +102,11 @@ def test_dictionary_from_rds_after_revision(monkeypatch, tmp_path):
     finally:
         data.version.reset(token)
         data.dictionary.cache_clear()
+
+
+def test_rds_failure_is_upstream_error(monkeypatch):
+    """RDS에 못 붙으면 검색 API가 외부 장애로 응답하도록 RuntimeError로 바꾼다."""
+    monkeypatch.setenv("PGHOST", "127.0.0.1")
+    monkeypatch.setenv("PGPORT", "1")
+    with pytest.raises(RuntimeError, match="RDS 조회 실패"):
+        data.from_rds("SELECT 1")
