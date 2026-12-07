@@ -1,0 +1,1028 @@
+{
+  "description": "그래프 검색과 Hybrid RAG(jeve-rag) 비교용 공용 질문셋 (#171, JevExplore/jeve-jev#83). 형식, 태그, 채점은 docs/search_compare_cases.md. 초안이라 정답(expected)은 비어 있음",
+  "status": "draft",
+  "data_version": null,
+  "as_of": null,
+  "cases": [
+    {
+      "id": "S01",
+      "level": "L1",
+      "covers": ["participation.client"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "KT 프로젝트 해 본 사람",
+      "interpretation": "고객사가 KT인 프로젝트에 사내 참여한 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S02",
+      "level": "L1",
+      "covers": ["participation.client"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "국민연금공단 일 해 본 사람 있어?",
+      "interpretation": "고객사가 국민연금공단인 프로젝트에 사내 참여한 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S03",
+      "level": "L1",
+      "covers": ["participation.project"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "VEKTA 2차 했던 사람",
+      "interpretation": "프로젝트 VEKTA 2차(P0887) 참여자",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S04",
+      "level": "L1",
+      "covers": ["participation.project"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "MTS 주문 기능 고도화 참여자",
+      "interpretation": "프로젝트 MTS 주문 기능 고도화(P0082) 참여자",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S05",
+      "level": "L1",
+      "covers": ["participation.program"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "NEXOLA 사업 참여자",
+      "interpretation": "사업 NEXOLA에 속한 프로젝트 중 하나라도 참여한 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S06",
+      "level": "L1",
+      "covers": ["participation.program"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "TIDRA 기술지원 했던 사람",
+      "interpretation": "사업 TIDRA 기술지원에 속한 프로젝트 중 하나라도 참여한 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S07",
+      "level": "L1",
+      "covers": ["has_skill.tech"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "Kafka 써 본 사람",
+      "interpretation": "Kafka 보유 기술(HAS_SKILL)이 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S08",
+      "level": "L1",
+      "covers": ["has_skill.tech"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "Vue 할 줄 아는 사람",
+      "interpretation": "Vue 보유 기술(HAS_SKILL)이 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S09",
+      "level": "L1",
+      "covers": ["participation.role"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "DBA 해 본 사람",
+      "interpretation": "사내 참여 중 역할 DBA가 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S10",
+      "level": "L1",
+      "covers": ["participation.role"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "AA 경험 있는 사람",
+      "interpretation": "사내 참여 중 역할 AA가 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S11",
+      "level": "L1",
+      "covers": ["participation.domain"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "공공 프로젝트 해 본 사람",
+      "interpretation": "도메인이 공공인 프로젝트에 사내 참여한 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S12",
+      "level": "L1",
+      "covers": ["participation.domain"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "제2금융 경험 있는 사람",
+      "interpretation": "도메인이 제2금융인 프로젝트에 사내 참여한 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S13",
+      "level": "L1",
+      "covers": ["hire_period"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "2020년 이후 입사한 사람",
+      "interpretation": "입사일(ax_start_year)이 2020-01-01 이후",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S14",
+      "level": "L1",
+      "covers": ["hire_period"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "입사 3년 안 된 사람",
+      "interpretation": "입사일이 기준일 3년 전보다 뒤",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S15",
+      "level": "L1",
+      "covers": ["pre_hire"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "입사 전에 LG전자 일 해 본 사람",
+      "interpretation": "입사 전 이력(PRE_HIRE_SERVED)의 고객사가 LG전자",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S16",
+      "level": "L1",
+      "covers": ["pre_hire", "participation.domain"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "입사 전에 금융권 경험 있는 사람",
+      "interpretation": "입사 전 이력의 도메인이 금융(제1금융, 제2금융 포함)",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S17",
+      "level": "L2",
+      "covers": ["participation.client", "participation.tech"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "SKT 프로젝트에서 Kafka 써 본 사람",
+      "interpretation": "고객사 SKT 프로젝트 참여 중 그 참여에 Kafka를 쓴 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S18",
+      "level": "L2",
+      "covers": ["participation.client", "participation.role"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "KT 프로젝트에서 PL 해 본 사람",
+      "interpretation": "고객사 KT 프로젝트 참여 중 그 참여의 역할이 PL인 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S19",
+      "level": "L2",
+      "covers": ["match.all"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "스프링부트랑 JPA 둘 다 쓴 프로젝트 해 본 사람",
+      "interpretation": "한 참여 안에서 Spring Boot와 JPA를 모두 쓴 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S20",
+      "level": "L2",
+      "covers": ["match.all"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "AWS랑 Redis 둘 다 할 줄 아는 사람",
+      "interpretation": "보유 기술에 AWS와 Redis가 모두 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S21",
+      "level": "L2",
+      "covers": ["match.any"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "LG유플러스나 KT 프로젝트 해 본 사람",
+      "interpretation": "고객사 LG유플러스 또는 KT 프로젝트에 사내 참여한 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S22",
+      "level": "L2",
+      "covers": ["match.any"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "리액트나 Vue 써 본 사람",
+      "interpretation": "보유 기술에 React 또는 Vue가 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S23",
+      "level": "L2",
+      "covers": ["period.year"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "2022년 이후에 쿠팡 일 해 본 사람",
+      "interpretation": "고객사 쿠팡 참여 중 참여 기간이 2022-01-01 이후에 걸친 것이 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S24",
+      "level": "L2",
+      "covers": ["period.year"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "최근 2년 안에 공공 프로젝트 들어갔던 사람",
+      "interpretation": "도메인 공공 참여 중 기준일 2년 전부터 기준일 사이에 걸친 것이 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S25",
+      "level": "L2",
+      "covers": ["period.current"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "지금 SK하이닉스 프로젝트에 들어가 있는 사람",
+      "interpretation": "고객사 SK하이닉스 참여 중 기준일에 진행 중인 것이 있는 사람 (종료일 없으면 진행 중)",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S26",
+      "level": "L2",
+      "covers": ["period.current", "participation.role"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "현재 진행 중인 프로젝트에서 PM 맡고 있는 사람",
+      "interpretation": "기준일에 진행 중인 참여의 역할이 PM인 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S27",
+      "level": "L3",
+      "covers": ["blocks.and"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "SKT 프로젝트도 하고 신한은행 프로젝트도 해 본 사람",
+      "interpretation": "고객사 SKT 참여와 고객사 신한은행 참여가 둘 다 있는 사람 (다른 프로젝트여도 됨)",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S28",
+      "level": "L3",
+      "covers": ["blocks.and"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "우리은행 프로젝트 해 봤고 오라클 할 줄 아는 사람",
+      "interpretation": "고객사 우리은행 참여가 있고 보유 기술에 Oracle이 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S29",
+      "level": "L3",
+      "covers": ["negate"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "제1금융 프로젝트는 안 해 본 개발자",
+      "interpretation": "역할 개발자 참여가 있고 도메인 제1금융 참여가 없는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S30",
+      "level": "L3",
+      "covers": ["negate"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "레디스 할 줄 아는데 SKT 프로젝트는 안 해 본 사람",
+      "interpretation": "보유 기술에 Redis가 있고 고객사 SKT 참여가 없는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S31",
+      "level": "L3",
+      "covers": ["or_group"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "PM 해 봤거나 입사 전에 LG화학 일 해 본 사람",
+      "interpretation": "역할 PM 참여가 있거나, 입사 전 이력 고객사가 LG화학인 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S32",
+      "level": "L3",
+      "covers": ["or_group"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "KT 프로젝트 했거나 Kafka 할 줄 아는 사람",
+      "interpretation": "고객사 KT 참여가 있거나 보유 기술에 Kafka가 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S33",
+      "level": "L3",
+      "covers": ["worked_with"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "이서연이랑 같이 일했던 사람",
+      "interpretation": "이서연과 WORKED_WITH로 이어진 사람 (본인 제외)",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S34",
+      "level": "L3",
+      "covers": ["worked_with"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "박서준이랑 2번 이상 같이 일한 사람",
+      "interpretation": "박서준과 같이 한 프로젝트 수(shared_project_count)가 2 이상인 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S35",
+      "level": "L3",
+      "covers": ["worked_with.scope"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "박서준이랑 SKT에서 같이 일한 사람",
+      "interpretation": "박서준과 고객사 SKT 프로젝트에서 기간이 겹친 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S36",
+      "level": "L3",
+      "covers": ["worked_with.scope"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "이서연이랑 KEPLA에서 같이 일한 사람",
+      "interpretation": "이서연과 사업 KEPLA 프로젝트에서 기간이 겹친 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S37",
+      "level": "L3",
+      "covers": ["program_all_stages"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "MIRAK 사업 처음부터 끝까지 다 한 사람",
+      "interpretation": "사업 MIRAK에 속한 모든 프로젝트에 참여한 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S38",
+      "level": "L3",
+      "covers": ["program_all_stages"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "NEXOLA 전 단계 참여자",
+      "interpretation": "사업 NEXOLA에 속한 모든 프로젝트에 참여한 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S39",
+      "level": "L3",
+      "covers": ["compare"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "자바보다 파이썬을 더 오래 한 사람",
+      "interpretation": "Python을 쓴 참여 기간 합이 Java를 쓴 참여 기간 합보다 긴 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S40",
+      "level": "L3",
+      "covers": ["compare"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "오라클보다 MySQL을 더 오래 쓴 사람",
+      "interpretation": "MySQL을 쓴 참여 기간 합이 Oracle을 쓴 참여 기간 합보다 긴 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S41",
+      "level": "L4",
+      "covers": ["answer.count"],
+      "side": "both",
+      "answer_shape": "count",
+      "question": "SK하이닉스 프로젝트에서 PM 해 본 사람 몇 명이야?",
+      "interpretation": "고객사 SK하이닉스 참여 중 역할 PM인 사람 수. 사람 목록도 같이 채점",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S42",
+      "level": "L4",
+      "covers": ["answer.count"],
+      "side": "both",
+      "answer_shape": "count",
+      "question": "Kafka 할 줄 아는 사람 몇 명?",
+      "interpretation": "보유 기술에 Kafka가 있는 사람 수. 사람 목록도 같이 채점",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S43",
+      "level": "L4",
+      "covers": ["answer.top_n"],
+      "side": "graph",
+      "answer_shape": "top_n",
+      "question": "레디스 잘하는 사람 3명만 뽑아줘",
+      "interpretation": "Redis를 쓴 프로젝트 수가 많은 순 3명. 같으면 Redis를 가장 최근에 쓴 사람이 앞",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S44",
+      "level": "L4",
+      "covers": ["answer.top_n", "participation.domain"],
+      "side": "graph",
+      "answer_shape": "top_n",
+      "question": "통신 쪽에서 자바 제일 오래 한 사람 5명",
+      "interpretation": "도메인 통신 참여 중 Java를 쓴 참여 기간 합이 긴 순 5명",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S45",
+      "level": "L5",
+      "covers": ["name.abbr"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "SKB 프로젝트 해 본 사람",
+      "interpretation": "SKB = SK브로드밴드. 고객사 SK브로드밴드 참여자",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S46",
+      "level": "L5",
+      "covers": ["name.abbr", "participation.role"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "하이닉스 일 해 본 PM",
+      "interpretation": "하이닉스 = SK하이닉스. 고객사 SK하이닉스 참여 중 역할 PM인 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S47",
+      "level": "L5",
+      "covers": ["name.alias"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "쿠버네티스 써 본 사람",
+      "interpretation": "쿠버네티스 = Kubernetes. 보유 기술에 Kubernetes가 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S48",
+      "level": "L5",
+      "covers": ["name.alias"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "엘지유플러스 프로젝트 해 본 사람",
+      "interpretation": "엘지유플러스 = LG유플러스. 고객사 LG유플러스 참여자",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S49",
+      "level": "L5",
+      "covers": ["name.typo"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "스프링 부트 써 본 사람",
+      "interpretation": "띄어쓰기 다름. 보유 기술에 Spring Boot가 있는 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S50",
+      "level": "L5",
+      "covers": ["name.typo"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "신한 은행 프로젝트 해 본 사람",
+      "interpretation": "띄어쓰기 다름. 고객사 신한은행 참여자",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S51",
+      "level": "L5",
+      "covers": ["name.vector"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "하이닉스 서버 진단 했던 사람",
+      "interpretation": "master에 없는 줄인 표현. 프로젝트 FAB 서버 인프라 진단(P0521) 참여자 (project_cases G3)",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S52",
+      "level": "L5",
+      "covers": ["name.vector", "participation.role"],
+      "side": "both",
+      "answer_shape": "find",
+      "question": "MTS 고도화 참여자 중 PM",
+      "interpretation": "MTS 고도화 = P0478, P0730 (project_cases H1). 그 참여의 역할이 PM인 사람",
+      "source": null,
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S53",
+      "level": "L6",
+      "covers": ["fallback.PATH"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "KEPLA 4차 팀원들이랑 예전에 같이 일해 봤고 Spark 써 본 사람은?",
+      "interpretation": "KEPLA 4차 참여자와 KEPLA 4차 말고 다른 프로젝트를 같이 한 적 있는 사람 중 Spark를 쓴 이력(사내, 입사 전)이 있는 사람. 참여자 본인도 다른 참여자와 그런 적 있으면 포함",
+      "source": "T02",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S54",
+      "level": "L6",
+      "covers": ["fallback.PATH"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "이준기가 했던 프로젝트랑 같은 사업의 다른 프로젝트를 한 사람은?",
+      "interpretation": "이준기의 사내 프로젝트가 속한 사업들의 프로젝트 중 이준기이 하지 않은 프로젝트에 사내 참여한 사람. 본인 제외",
+      "source": "T17",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S55",
+      "level": "L6",
+      "covers": ["fallback.ORDER"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "SOFA 끝나고 바로 KEPLA로 넘어간 사람은?",
+      "interpretation": "SOFA 사내 프로젝트가 끝난 뒤 처음 시작한 사내 프로젝트가 KEPLA. 종료일 없는 SOFA 이력은 안 끝난 것",
+      "source": "T05",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S56",
+      "level": "L6",
+      "covers": ["fallback.ORDER"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "SK에너지 프로젝트 하다가 SK브로드밴드로 옮긴 사람은?",
+      "interpretation": "SK에너지 사내 참여가 끝난 뒤에 시작한 SK브로드밴드 사내 참여가 있는 사람. 종료일 없는 SK에너지 참여는 안 끝난 것",
+      "source": "T19",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S57",
+      "level": "L6",
+      "covers": ["fallback.COMPARE"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "강수정보다 Java 경력이 긴 사람은?",
+      "interpretation": "Java를 쓴 이력 기간 합이 강수정보다 긴 사람. 기간 합은 #6 규칙 (입사 전 포함). 본인 제외",
+      "source": "T22",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S58",
+      "level": "L6",
+      "covers": ["fallback.COMPARE"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "김재원이랑 박가영 중에 Python 프로젝트 더 많이 한 사람은?",
+      "interpretation": "두 사람 중 Python 프로젝트 수가 많은 사람. 프로젝트 수는 T08과 같음, 같으면 둘 다",
+      "source": "T24",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S59",
+      "level": "L6",
+      "covers": ["fallback.AGG"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "프로젝트 하나에 평균 1년 넘게 있었던 사람은?",
+      "interpretation": "사내 참여 한 건(PARTICIPATED_IN 선 하나)마다 기간(일)의 평균이 365일 초과인 사람. 입사 전 제외, 날짜 없이 개월 수만 있는 참여는 뺌",
+      "source": "T12",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S60",
+      "level": "L6",
+      "covers": ["fallback.AGG"],
+      "side": "graph",
+      "answer_shape": "find",
+      "question": "기술을 25개 이상 써 본 사람은?",
+      "interpretation": "참여 이력(사내, 입사 전)에 나온 서로 다른 기술이 25개 이상인 사람. 보유 기술(HAS_SKILL) 아님",
+      "source": "T26",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S61",
+      "level": "L7",
+      "covers": ["raw.certificate"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "정보처리기사 자격증 있는 사람",
+      "interpretation": "원천 certifications의 cert_name이 정보처리기사",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S62",
+      "level": "L7",
+      "covers": ["raw.certificate", "participation.client"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "SKT 프로젝트 해 봤고 정보처리기사 자격증 있는 사람",
+      "interpretation": "고객사 SKT 참여가 있고 certifications에 정보처리기사가 있는 사람",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S63",
+      "level": "L7",
+      "covers": ["raw.award"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "올해의 PL 받은 사람",
+      "interpretation": "원천 awards에 올해의 PL 포상이 있는 사람",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S64",
+      "level": "L7",
+      "covers": ["raw.award"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "고객 감사패 받아 본 사람",
+      "interpretation": "원천 awards에 고객 감사패가 있는 사람",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S65",
+      "level": "L7",
+      "covers": ["raw.activity"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "사내 강의 해 본 사람",
+      "interpretation": "원천 expert_activities 중 구분이 (사내, 강의)인 활동이 있는 사람",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S66",
+      "level": "L7",
+      "covers": ["raw.activity"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "외부에서 발표하거나 기고해 본 사람",
+      "interpretation": "원천 expert_activities 중 구분이 (대외, 발표) 또는 (대외, 기고)인 활동이 있는 사람",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S67",
+      "level": "L7",
+      "covers": ["raw.job_profile"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "AI 직무인 사람",
+      "interpretation": "원천 job_profile의 job이 AI",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S68",
+      "level": "L7",
+      "covers": ["raw.job_profile"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "직무 등급 Expert인 사람",
+      "interpretation": "원천 job_profile의 job_grade가 Expert",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S69",
+      "level": "L7",
+      "covers": ["raw.team"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "반도체MES팀 소속인 사람",
+      "interpretation": "원천 career_history 중 end_date가 현재인 소속 팀이 반도체MES팀",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S70",
+      "level": "L7",
+      "covers": ["raw.team"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "지금 금융사업팀에 있는 사람",
+      "interpretation": "원천 career_history 중 end_date가 현재인 소속 팀이 금융사업팀",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S71",
+      "level": "L7",
+      "covers": ["raw.work_detail"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "보안 관련 업무 해 본 사람",
+      "interpretation": "원천 project.achievement에 보안이 들어간 이력이 있는 사람",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    },
+    {
+      "id": "S72",
+      "level": "L7",
+      "covers": ["raw.work_detail"],
+      "side": "rag",
+      "answer_shape": "find",
+      "question": "데이터 분석 업무 해 본 사람",
+      "interpretation": "원천 project.achievement에 데이터 분석이 들어간 이력이 있는 사람",
+      "source": null,
+      "note": "원천 d_raw(12/03) 기준. S3 n_data/n_raw와 같은지 확인 필요",
+      "expected": {
+        "ids": [],
+        "evidence": {}
+      }
+    }
+  ]
+}
