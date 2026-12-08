@@ -4,6 +4,7 @@ import json
 import os
 import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 from fastapi.responses import JSONResponse
@@ -171,6 +172,34 @@ def test_eval_timings_on_end(agent, monkeypatch):
     status, got, timings = timed_question("아무 질문")
     assert status == 200 and got == {"status": "end", "guide": "안내", "not_found": []}
     assert timings["query"] == timings["evidence"] == 0 and timings["decompose_calls"] == 0
+
+
+def test_eval_stage_times(agent, monkeypatch):
+    """가짜 시계로 단계마다 정해진 시간을 흘려, 데이터 없이 단계 값과 재분해 합산을 확인한다."""
+    elapsed = 0.0
+
+    def clock():
+        return elapsed
+
+    def step(seconds, value):
+        nonlocal elapsed
+        elapsed += seconds
+        return value
+
+    missing, details = iter([["누락"], []]), server.details
+    monkeypatch.setattr(server, "perf_counter", clock)
+    monkeypatch.setattr(server.timing, "time", SimpleNamespace(perf_counter=clock))
+    monkeypatch.setattr(server, "base_date", lambda **_: step(1, "2026-12-01"))
+    monkeypatch.setattr(pipeline, "mentioned", lambda _: [])
+    monkeypatch.setattr(pipeline, "found_notes", lambda _: [])  # 명단(DATA_DIR)을 읽지 않게
+    monkeypatch.setattr(pipeline, "decompose", lambda *_, **__: step(2, (output(), None)))
+    monkeypatch.setattr(pipeline, "missing_names", lambda *_: step(3, next(missing)))
+    monkeypatch.setattr(server, "run_cypher", lambda *_: step(4, []))
+    monkeypatch.setattr(server, "details", lambda *args: step(5, details(*args)))
+    status, body, timings = timed_question("아무 질문")
+    assert status == 200 and body["status"] == "ready"
+    assert timings == {"prepare": 1, "decompose": 4, "normalize": 6, "query": 4, "evidence": 5, "total": 20,
+                       "decompose_calls": 2}
 
 
 def test_eval_timings_header(agent, monkeypatch):

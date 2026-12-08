@@ -244,12 +244,12 @@ def handle(prepare, user_id, token, timed=False):
             body = {**body, "timings": timing.summary(timings)}
         return body, sessions, loaded
 
-    started = perf_counter()
+    started = perf_counter() if timed else None  # 평소 요청은 시계를 읽지 않는다
     result = dispatch(work, token, required=REQUIRED)
     if isinstance(result, JSONResponse):
         return result
     body, sessions, loaded = result
-    if timed:  # 스레드 풀 대기까지 넣어 세션 저장 전까지의 서버 시간
+    if started is not None:  # 스레드 풀 대기까지 넣어 세션 저장 전까지의 서버 시간
         body["timings"]["total"] = round(perf_counter() - started, 3)
     try:
         save(sessions, loaded - sessions.keys(), user_id)
