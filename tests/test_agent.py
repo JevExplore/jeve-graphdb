@@ -182,6 +182,26 @@ def test_eval_timings_header(agent, monkeypatch):
     for value, expected in ((None, False), ("0", False), ("1", True)):
         got = server.post_question(body, x_internal_token=None, x_eval_timings=value)
         assert ("timings" in got) == expected
+        assert ("timings" in asyncio.run(asgi_question(value))) == expected  # 실제 요청 헤더에서 JSON 응답까지
+
+
+async def asgi_question(value):
+    """httpx 없이 ASGI 앱을 직접 불러 /search/questions의 JSON 응답을 받는다."""
+    payload = json.dumps({"question": "아무 질문", "user_id": "u1"}).encode()
+    headers = [(b"content-type", b"application/json")] + ([(b"x-eval-timings", value.encode())] if value else [])
+    messages = []
+
+    async def receive():
+        return {"type": "http.request", "body": payload, "more_body": False}
+
+    async def send(message):
+        messages.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/search/questions", "scheme": "http", "query_string": b"",
+             "headers": headers, "http_version": "1.1", "server": ("test", 80), "client": ("test", 1), "root_path": ""}
+    await server.app(scope, receive, send)
+    assert messages[0]["status"] == 200
+    return json.loads(b"".join(m.get("body", b"") for m in messages))
 
 
 @pytest.mark.needs_data
