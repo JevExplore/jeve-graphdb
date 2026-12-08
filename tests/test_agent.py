@@ -201,6 +201,15 @@ def test_eval_stage_times(agent, monkeypatch):
     assert timings == {"prepare": 1, "decompose": 4, "normalize": 6, "query": 4, "evidence": 5, "total": 20,
                        "decompose_calls": 2}
 
+    # total은 실행기 대기(7초)를 넣고 세션 저장(11초)은 뺀다
+    before, submit, save = elapsed, server.executor.submit, server.save
+    missing = iter([[]])
+    monkeypatch.setattr(pipeline, "missing_names", lambda *_: step(3, next(missing)))
+    monkeypatch.setattr(server.executor, "submit", lambda work: step(7, None) or submit(work))
+    monkeypatch.setattr(server, "save", lambda *args: step(11, None) or save(*args))
+    _, _, timings = timed_question("아무 질문")
+    assert timings["total"] == 7 + 1 + 2 + 3 + 4 + 5 and elapsed - before == timings["total"] + 11
+
 
 def test_eval_timings_header(agent, monkeypatch):
     """X-Eval-Timings 헤더로 받고, 값이 1일 때만 잰다."""
