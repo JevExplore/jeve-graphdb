@@ -4,6 +4,7 @@ import json
 import os
 import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 from fastapi.responses import JSONResponse
@@ -134,6 +135,111 @@ def test_ready_has_cypher(agent):
     params = got["cypher_params"]
     assert "$v0" in got["cypher"] and params["v0"] == params["result"]["blocks"][0]["client"]["values"][0]["codes"]
     assert {**params["session"], "user_id": "u1"} == redis.session(got["session_id"])
+
+
+def timed_question(text):
+    """평가 요청(X-Eval-Timings: 1). timings를 떼면 /docs의 응답 모양과 같아야 한다."""
+    body = server.Question(question=text, user_id="u1")
+    status, got = call(lambda b, x_internal_token: server.post_question(b, x_internal_token, x_eval_timings="1"), body)
+    timings = got.pop("timings", None)
+    if status == 200:
+        TypeAdapter(Ready | End).validate_python(got, strict=True, extra="forbid")
+    return status, got, timings
+
+
+def without_session(got):
+    return {k: v for k, v in got.items() if k not in ("session_id", "cypher_params")}
+
+
+@pytest.mark.needs_data
+def test_eval_timings_only_when_asked(agent):
+    """평가 요청에만 단계별 시간이 붙고, 나머지 응답은 평소 요청과 같다. 앞 요청의 측정이 다음 요청에 남지 않는다."""
+    _, outputs, rows = agent
+    outputs += [output(SKT), output(SKT)]
+    rows.append({"person_id": "V0001", "person_name": "이름"})
+    status, timed, timings = timed_question("SKT 프로젝트 한 사람")
+    plain_status, plain = question("SKT 프로젝트 한 사람")
+    assert status == plain_status == 200 and "timings" not in plain
+    assert without_session(timed) == without_session(plain)
+    assert set(timings) == {"prepare", "decompose", "normalize", "query", "evidence", "total", "decompose_calls"}
+    assert timings["decompose_calls"] == 1 and all(v >= 0 for v in timings.values())
+    assert timings["decompose"] + timings["query"] <= timings["total"] + 0.002  # 단계마다 따로 반올림
+
+
+def test_eval_timings_on_end(agent, monkeypatch):
+    """검색 전에 끝난 질문에도 시간이 붙고, 조회와 근거는 돌지 않았으니 0이다."""
+    monkeypatch.setattr(pipeline, "ask", lambda *_: {"status": "end", "message": "안내"})
+    status, got, timings = timed_question("아무 질문")
+    assert status == 200 and got == {"status": "end", "guide": "안내", "not_found": []}
+    assert timings["query"] == timings["evidence"] == 0 and timings["decompose_calls"] == 0
+
+
+def test_eval_stage_times(agent, monkeypatch):
+    """가짜 시계로 단계마다 정해진 시간을 흘려, 데이터 없이 단계 값과 재분해 합산을 확인한다."""
+    elapsed = 0.0
+
+    def clock():
+        return elapsed
+
+    def step(seconds, value):
+        nonlocal elapsed
+        elapsed += seconds
+        return value
+
+    missing, details = iter([["누락"], []]), server.details
+    monkeypatch.setattr(server, "perf_counter", clock)
+    monkeypatch.setattr(server.timing, "time", SimpleNamespace(perf_counter=clock))
+    monkeypatch.setattr(server, "base_date", lambda **_: step(1, "2026-12-01"))
+    monkeypatch.setattr(pipeline, "mentioned", lambda _: [])
+    monkeypatch.setattr(pipeline, "found_notes", lambda _: [])  # 명단(DATA_DIR)을 읽지 않게
+    monkeypatch.setattr(pipeline, "decompose", lambda *_, **__: step(2, (output(), None)))
+    monkeypatch.setattr(pipeline, "missing_names", lambda *_: step(3, next(missing)))
+    monkeypatch.setattr(server, "run_cypher", lambda *_: step(4, []))
+    monkeypatch.setattr(server, "details", lambda *args: step(5, details(*args)))
+    status, body, timings = timed_question("아무 질문")
+    assert status == 200 and body["status"] == "ready"
+    assert timings == {"prepare": 1, "decompose": 4, "normalize": 6, "query": 4, "evidence": 5, "total": 20,
+                       "decompose_calls": 2}
+
+    # total은 실행기 대기(7초)를 넣고 세션 저장(11초)은 뺀다
+    before, submit, save = elapsed, server.executor.submit, server.save
+    missing = iter([[]])
+    monkeypatch.setattr(pipeline, "missing_names", lambda *_: step(3, next(missing)))
+    monkeypatch.setattr(server.executor, "submit", lambda work: step(7, None) or submit(work))
+    monkeypatch.setattr(server, "save", lambda *args: step(11, None) or save(*args))
+    _, _, timings = timed_question("아무 질문")
+    assert timings["total"] == 7 + 1 + 2 + 3 + 4 + 5 and elapsed - before == timings["total"] + 11
+
+
+def test_eval_timings_header(agent, monkeypatch):
+    """X-Eval-Timings 헤더로 받고, 값이 1일 때만 잰다."""
+    route = next(r for r in server.app.routes if getattr(r, "path", "") == "/search/questions")
+    assert "x-eval-timings" in [p.alias for p in route.dependant.header_params]
+    monkeypatch.setattr(pipeline, "ask", lambda *_: {"status": "end", "message": "안내"})
+    body = server.Question(question="아무 질문", user_id="u1")
+    for value, expected in ((None, False), ("0", False), ("1", True)):
+        got = server.post_question(body, x_internal_token=None, x_eval_timings=value)
+        assert ("timings" in got) == expected
+        assert ("timings" in asyncio.run(asgi_question(value))) == expected  # 실제 요청 헤더에서 JSON 응답까지
+
+
+async def asgi_question(value):
+    """httpx 없이 ASGI 앱을 직접 불러 /search/questions의 JSON 응답을 받는다."""
+    payload = json.dumps({"question": "아무 질문", "user_id": "u1"}).encode()
+    headers = [(b"content-type", b"application/json")] + ([(b"x-eval-timings", value.encode())] if value else [])
+    messages = []
+
+    async def receive():
+        return {"type": "http.request", "body": payload, "more_body": False}
+
+    async def send(message):
+        messages.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/search/questions", "scheme": "http", "query_string": b"",
+             "headers": headers, "http_version": "1.1", "server": ("test", 80), "client": ("test", 1), "root_path": ""}
+    await server.app(scope, receive, send)
+    assert messages[0]["status"] == 200
+    return json.loads(b"".join(m.get("body", b"") for m in messages))
 
 
 @pytest.mark.needs_data
