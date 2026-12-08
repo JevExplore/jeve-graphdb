@@ -15,7 +15,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import cache
-from time import monotonic
+from time import monotonic, perf_counter
 from typing import Annotated
 
 import openai
@@ -237,15 +237,20 @@ def handle(prepare, user_id, token, timed=False):
                 call, sessions = prepare()
                 loaded = set(sessions)
                 today = base_date(dictionary=True)
-            body = shown(call(sessions, today), sessions, today)
+            with timing.measure("interpret"):
+                got = call(sessions, today)
+            body = shown(got, sessions, today)
         if timings is not None:
             body = {**body, "timings": timing.summary(timings)}
         return body, sessions, loaded
 
+    started = perf_counter()
     result = dispatch(work, token, required=REQUIRED)
     if isinstance(result, JSONResponse):
         return result
     body, sessions, loaded = result
+    if timed:  # 스레드 풀 대기까지 넣어 세션 저장 전까지의 서버 시간
+        body["timings"]["total"] = round(perf_counter() - started, 3)
     try:
         save(sessions, loaded - sessions.keys(), user_id)
     except UPSTREAM as e:

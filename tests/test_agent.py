@@ -162,7 +162,7 @@ def test_eval_timings_only_when_asked(agent):
     assert without_session(timed) == without_session(plain)
     assert set(timings) == {"prepare", "decompose", "normalize", "query", "evidence", "total", "decompose_calls"}
     assert timings["decompose_calls"] == 1 and all(v >= 0 for v in timings.values())
-    assert timings["total"] >= timings["decompose"] + timings["query"]
+    assert timings["decompose"] + timings["query"] <= timings["total"] + 0.002  # 단계마다 따로 반올림
 
 
 def test_eval_timings_on_end(agent, monkeypatch):
@@ -171,6 +171,17 @@ def test_eval_timings_on_end(agent, monkeypatch):
     status, got, timings = timed_question("아무 질문")
     assert status == 200 and got == {"status": "end", "guide": "안내", "not_found": []}
     assert timings["query"] == timings["evidence"] == 0 and timings["decompose_calls"] == 0
+
+
+def test_eval_timings_header(agent, monkeypatch):
+    """X-Eval-Timings 헤더로 받고, 값이 1일 때만 잰다."""
+    route = next(r for r in server.app.routes if getattr(r, "path", "") == "/search/questions")
+    assert "x-eval-timings" in [p.alias for p in route.dependant.header_params]
+    monkeypatch.setattr(pipeline, "ask", lambda *_: {"status": "end", "message": "안내"})
+    body = server.Question(question="아무 질문", user_id="u1")
+    for value, expected in ((None, False), ("0", False), ("1", True)):
+        got = server.post_question(body, x_internal_token=None, x_eval_timings=value)
+        assert ("timings" in got) == expected
 
 
 @pytest.mark.needs_data

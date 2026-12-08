@@ -42,8 +42,7 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
         lost = []
         for _ in range(ATTEMPTS):
             try:
-                with timing.measure("interpret"):
-                    decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost, today)
+                decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost, today)
             except Missing as missing:
                 lost, result = missing.texts, None
                 continue

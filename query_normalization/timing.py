@@ -1,4 +1,5 @@
 """평가용 검색 단계별 소요 시간. 비교 실행기가 X-Eval-Timings: 1 헤더를 보낸 /search/questions 요청에서만 잰다.
+total은 agent.server.handle이 스레드 풀 대기까지 넣어 다시 잰다.
 재지 않는 요청에서는 measure가 아무것도 하지 않아 검색 동작과 응답이 그대로다.
 요청은 스레드 풀에서 돌고 풀은 스레드를 다시 쓰므로, collect가 끝날 때 값을 되돌려 다음 요청에 남지 않게 한다."""
 import time
@@ -39,7 +40,8 @@ def measure(name):
 
 
 def summary(got):
-    """응답에 붙일 모양 (초, 소수 셋째 자리). normalize는 분해를 뺀 나머지 해석 시간(사전 매칭, Jev 판정)이다."""
+    """응답에 붙일 모양 (초, 소수 셋째 자리). interpret는 질문 해석 전체(pipeline.ask)이고,
+    normalize는 거기서 분해를 뺀 나머지(사전 매칭, Jev 판정, 재분해 여부 검사)다."""
     sec = {name: value[0] for name, value in got.items()}
     out = {
         "prepare": sec.get("prepare", 0.0),
