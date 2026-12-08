@@ -3,7 +3,7 @@ import uuid
 from collections import defaultdict
 
 from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, check_block, check_query, or_groups
-from query_normalization import jev, projects
+from query_normalization import jev, projects, timing
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (MASTER_FIELDS, Unsupported, find_name, has_person, lookup_key, match,
                                           match_names, mentioned, parts, spans, value_objects)
@@ -42,7 +42,8 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
         lost = []
         for _ in range(ATTEMPTS):
             try:
-                decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost, today)
+                with timing.measure("interpret"):
+                    decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost, today)
             except Missing as missing:
                 lost, result = missing.texts, None
                 continue
@@ -82,7 +83,8 @@ def interpret(question, previous, decided, lost, today):
     decided는 이전 세션에서 Jev로 정한 값이다. 이어지는 질문에서 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다.
     이어지는 질문에 그 표현이 다시 나오면 다시 판정한다. "그중 CDC는 변경 데이터 캡처로"처럼 뜻을 고쳐 묻는 경우다.
     fallback 질문의 names(질문에 나온 이름)도 블록 값처럼 코드를 찾는다. lost는 앞 분해에서 빠진 이름이다."""
-    got, _ = decompose(question, previous, missing=lost, today=today)
+    with timing.measure("decompose"):
+        got, _ = decompose(question, previous, missing=lost, today=today)
     if got["mode"] != "continue":
         decided = []
     check_shared(got)

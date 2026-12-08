@@ -32,7 +32,7 @@ from agent.result import details, related
 from cypher_conversion.build import build_cypher, check_block
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
-from query_normalization import data, pipeline
+from query_normalization import data, pipeline, timing
 from query_normalization.data import ROOT
 from query_normalization.matching import FIELDS
 from text2cypher.answer import answer, count_total
@@ -114,7 +114,7 @@ def ready():
 
 
 @app.post("/search/questions", responses={200: {"model": Ready | End}})
-def post_question(body: Question, x_internal_token: str | None = Header(None)):
+def post_question(body: Question, x_internal_token: str | None = Header(None), x_eval_timings: str | None = Header(None)):
     def prepare():
         sessions = {}
         if previous := body.previous_session_id:
@@ -124,7 +124,7 @@ def post_question(body: Question, x_internal_token: str | None = Header(None)):
             sessions[previous] = prior
         return lambda s, today: pipeline.ask(body.question, previous, s, today), sessions
 
-    return handle(prepare, body.user_id, x_internal_token)
+    return handle(prepare, body.user_id, x_internal_token, timed=x_eval_timings == "1")
 
 
 @app.post("/search/replay")
@@ -228,13 +228,19 @@ def dispatch(work, token, required=REQUIRED):
         return error("UPSTREAM_FAILED")
 
 
-def handle(prepare, user_id, token):
-    """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다."""
+def handle(prepare, user_id, token, timed=False):
+    """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다.
+    timed(평가 요청)면 단계별 소요 시간을 응답 timings에 붙인다. 검색 동작은 같다."""
     def work():
-        call, sessions = prepare()
-        loaded = set(sessions)
-        today = base_date(dictionary=True)
-        return shown(call(sessions, today), sessions, today), sessions, loaded
+        with timing.collect(timed) as timings:
+            with timing.measure("prepare"):
+                call, sessions = prepare()
+                loaded = set(sessions)
+                today = base_date(dictionary=True)
+            body = shown(call(sessions, today), sessions, today)
+        if timings is not None:
+            body = {**body, "timings": timing.summary(timings)}
+        return body, sessions, loaded
 
     result = dispatch(work, token, required=REQUIRED)
     if isinstance(result, JSONResponse):
@@ -261,18 +267,21 @@ def shown(got, sessions, today):
     sid = got["session"]
     result = got["result"]
     if result["fallback"]:
-        found = answer(result, today)
+        with timing.measure("query"):
+            found = answer(result, today)
         if found["status"] != "ok":
             sessions.pop(sid)
             return {"status": "end", "guide": found["message"], "not_found": []}
         searched = {k: found[k] for k in ("shape", "columns", "rows", "total")}
         cypher, params, ids = found["cypher"], build_input(result, today)[1], []
     else:
-        cypher, params = build_cypher(result, today)
-        rows = run_cypher(cypher, params)
+        with timing.measure("query"):
+            cypher, params = build_cypher(result, today)
+            rows = run_cypher(cypher, params)
         searched = {"shape": result["answer_shape"], "rows": rows[:SHOW_ROWS], "total": len(rows)}
         ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
-    added, notes = details(result, ids, today)
+    with timing.measure("evidence"):
+        added, notes = details(result, ids, today)
     return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes, **searched, "rows": plain(searched["rows"]),
             **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid], "notes": got["notes"]}}
 

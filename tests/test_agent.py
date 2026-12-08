@@ -136,6 +136,43 @@ def test_ready_has_cypher(agent):
     assert {**params["session"], "user_id": "u1"} == redis.session(got["session_id"])
 
 
+def timed_question(text):
+    """평가 요청(X-Eval-Timings: 1). timings를 떼면 /docs의 응답 모양과 같아야 한다."""
+    body = server.Question(question=text, user_id="u1")
+    status, got = call(lambda b, x_internal_token: server.post_question(b, x_internal_token, x_eval_timings="1"), body)
+    timings = got.pop("timings", None)
+    if status == 200:
+        TypeAdapter(Ready | End).validate_python(got, strict=True, extra="forbid")
+    return status, got, timings
+
+
+def without_session(got):
+    return {k: v for k, v in got.items() if k not in ("session_id", "cypher_params")}
+
+
+@pytest.mark.needs_data
+def test_eval_timings_only_when_asked(agent):
+    """평가 요청에만 단계별 시간이 붙고, 나머지 응답은 평소 요청과 같다. 앞 요청의 측정이 다음 요청에 남지 않는다."""
+    _, outputs, rows = agent
+    outputs += [output(SKT), output(SKT)]
+    rows.append({"person_id": "V0001", "person_name": "이름"})
+    status, timed, timings = timed_question("SKT 프로젝트 한 사람")
+    plain_status, plain = question("SKT 프로젝트 한 사람")
+    assert status == plain_status == 200 and "timings" not in plain
+    assert without_session(timed) == without_session(plain)
+    assert set(timings) == {"prepare", "decompose", "normalize", "query", "evidence", "total", "decompose_calls"}
+    assert timings["decompose_calls"] == 1 and all(v >= 0 for v in timings.values())
+    assert timings["total"] >= timings["decompose"] + timings["query"]
+
+
+def test_eval_timings_on_end(agent, monkeypatch):
+    """검색 전에 끝난 질문에도 시간이 붙고, 조회와 근거는 돌지 않았으니 0이다."""
+    monkeypatch.setattr(pipeline, "ask", lambda *_: {"status": "end", "message": "안내"})
+    status, got, timings = timed_question("아무 질문")
+    assert status == 200 and got == {"status": "end", "guide": "안내", "not_found": []}
+    assert timings["query"] == timings["evidence"] == 0 and timings["decompose_calls"] == 0
+
+
 @pytest.mark.needs_data
 def test_truncated_evidence_adds_note(agent, monkeypatch):
     _, outputs, rows = agent
