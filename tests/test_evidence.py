@@ -125,6 +125,33 @@ def test_worked_with_place_adds_shared_project_paths():
     assert "r.start <= r.end AND r2.start <= r2.end AND r.start <= r2.end AND r2.start <= r.end" in cyphers[1]  # 기간이 겹친 선끼리만 (#161)
 
 
+SPRING_BOOT = "S0042"
+
+
+def skill_queries(q):
+    cyphers, params = evidence_queries(q, ["V0001"])
+    return [c for c in cyphers if "HAS_SKILL" in c], params
+
+
+def test_tech_history_adds_used_skill():
+    """"Spring Boot 해본"은 참여 선에 더해 그 선에서 쓴 기술의 보유 선을 그린다 (#179). 코드는 파라미터로."""
+    found, params = skill_queries(query(part(tech=any_of(v(SPRING_BOOT)))))
+    assert len(found) == 1 and "PARTICIPATED_IN" in found[0] and "UNWIND r.tech_ids" in found[0]
+    assert SPRING_BOOT not in found[0] and [SPRING_BOOT] in params.values()
+    assert skill_queries(query(part(client=any_of(v(SKT)))))[0] == []  # 기술 조건이 없으면 안 그린다
+    assert skill_queries(query({**part(tech=any_of(v(SPRING_BOOT))), "negate": True}))[0] == []  # 안 해본 기술도 안 그린다
+
+
+def test_tech_on_other_history_blocks_adds_used_skill():
+    """입사 전 이력, 비교 양쪽, 같이 일한 곳의 기술도 그 이력 선에서 쓴 기술의 보유 선을 그린다."""
+    found, _ = skill_queries(CASES["입사 전 기술 + 기간"])
+    assert len(found) == 1 and "PRE_HIRE_SERVED" in found[0] and "r.start <= date(" in found[0]  # 기간 조건도 그대로
+    found, _ = skill_queries(CASES["비교: Python 프로젝트가 Java보다 많은 (T09)"])
+    assert len(found) == 4 and ["PRE_HIRE_SERVED" in c for c in found] == [False, True, False, True]
+    found, _ = skill_queries(query(block("worked_with", person=v("V0001"), tech=any_of(v(JAVA)))))
+    assert len(found) == 1 and "pj.id IN w.project_ids" in found[0] and "r2.start <= r.end" in found[0]
+
+
 # ---------------------------------------------------------------- Neo4j에서 실행
 
 @pytest.fixture(scope="module")
@@ -263,3 +290,34 @@ def test_worked_with_place_paths_only_there(run_cypher):
     joined = [e for e in got["edges"] if e["type"] == "PARTICIPATED_IN"]
     assert joined and all(e["target"] in hynix for e in joined)
     assert all(any(i.startswith(f"{p}-PARTICIPATED_IN-") for i in got["paths"][p]) for p in ids)
+
+
+def drawn_skills(got):
+    """사람마다 경로에 든 보유 선의 기술 코드."""
+    types = {e["id"]: e for e in got["edges"]}
+    return {person: {types[i]["target"] for i in found if types[i]["type"] == "HAS_SKILL"}
+            for person, found in got["paths"].items()}
+
+
+def test_tech_history_paths_reach_skill(run_cypher):
+    """Spring Boot 해본 사람: 보유 선이 있는 사람은 모두 Spring Boot 노드까지 이어지고, 다른 기술은 안 그린다 (#179)."""
+    q = query(part(tech=any_of(v(SPRING_BOOT))))
+    ids = answer_ids(run_cypher, None, q)
+    owners = {r["id"] for r in run_cypher(
+        "MATCH (p:Person)-[:HAS_SKILL]->(:Skill {id: $s}) WHERE p.id IN $ids RETURN p.id AS id", {"s": SPRING_BOOT, "ids": ids})}
+    assert owners
+    got = graph(q, ids)
+    assert drawn_skills(got) == {p: {SPRING_BOOT} if p in owners else set() for p in ids}
+
+
+def test_any_tech_draws_only_used_skill(run_cypher):
+    """"Java나 Python 해본": 그려진 보유 선의 기술은 그 사람의 근거 참여 선에서 쓴 기술이다 (보유만 한 쪽은 안 그림)."""
+    q = query(part(tech=any_of(v(JAVA), v(PYTHON))))
+    ids = answer_ids(run_cypher, None, q)[:30]
+    got = graph(q, ids)
+    edges = {e["id"]: e for e in got["edges"]}
+    skills = drawn_skills(got)
+    assert any(skills.values())
+    for person, found in got["paths"].items():
+        used = {t["id"] for i in found if edges[i]["type"] == "PARTICIPATED_IN" for t in edges[i]["attrs"]["techs"]}
+        assert skills[person] <= used & {JAVA, PYTHON}
