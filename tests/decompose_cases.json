@@ -1263,6 +1263,59 @@
         "answer_shape": {"type": "find"},
         "fallback": null
       }
+    },
+    {
+      "id": "D88",
+      "covers": ["participation", "tech"],
+      "question": "백엔드 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "tech": {"match": "any", "texts": ["Java", "Python", "C", "C++", "C#", "Spring", "Spring Boot", "Spring Cloud", "Nexcore J2EE", "전자정부표준프레임워크", "Node.js", "MyBatis", "JPA", "JDBC", "Kafka", "RabbitMQ"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D89",
+      "covers": ["participation", "role", "tech"],
+      "question": "프론트엔드 개발자 찾아줘",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "role": {"match": "any", "texts": ["개발자"]}, "tech": {"match": "any", "texts": ["JavaScript", "TypeScript", "JSP", "HTML", "CSS", "jQuery", "Vue.js", "React", "Nexacro", "WebSquare", "Android", "iOS"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D90",
+      "covers": ["participation", "tech"],
+      "question": "클라우드 해본 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "tech": {"match": "any", "texts": ["AWS", "Microsoft Azure", "Google Cloud Platform", "Kubernetes", "Docker", "OpenStack", "Terraform"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
+    },
+    {
+      "id": "D91",
+      "covers": ["participation", "domain", "role"],
+      "question": "금융 프로젝트 할 건데 PM 맡을 사람",
+      "expected": {
+        "mode": "new",
+        "blocks": [
+          {"type": "participation", "negate": false, "domain": {"match": "any", "texts": ["금융"]}},
+          {"type": "participation", "negate": false, "role": {"match": "any", "texts": ["PM"]}}
+        ],
+        "answer_shape": {"type": "find"},
+        "fallback": null
+      }
     }
   ]
 }
