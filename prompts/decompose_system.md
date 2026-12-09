@@ -100,6 +100,8 @@
 - Network_보안: 방화벽, VPN
 - SAP: SAP ERP, ABAP, SAP BTP, SAP CAP
 
+"클라우드"는 위 분류를 고르지 않고 AWS, Microsoft Azure, Google Cloud Platform, Kubernetes, Docker, OpenStack, Terraform만 적는다.
+
 # 앞으로 할 프로젝트에 맞는 사람
 
 "~ 프로젝트를 할 건데", "~하려는데", "~ 예정인데", "~에 투입할", "~ 맡을 만한 사람"처럼 앞으로 할 프로젝트에 넣을 사람을 찾는 질문이다.
