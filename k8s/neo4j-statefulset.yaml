@@ -1,4 +1,6 @@
-# PVC 포함: GitHub Actions(gha-p2-3)가 아닌 캠퍼스 kubectl로 1회(또는 복구 시) 수동 적용 전용
+# PVC 포함: 이 파일과 neo4j-service.yaml이 main에서 바뀌면 deploy-neo4j.yml이 적용한다 (앱 배포 deploy.yml은 건드리지 않음).
+# 수동 적용이 필요하면(복구 등) Actions 탭에서 deploy-neo4j를 수동 실행(workflow_dispatch)한다. 파드 template이 바뀌면 파드가 한 번 재시작되니 사용이 적은 시간에.
+# 주의: volumeClaimTemplates(용량, storageClass)는 apply로 못 바꾼다(422). 용량은 PVC를 직접 확장한다.
 # 사전 조건: jev-neo4j-auth Secret 생성 (키는 반드시 NEO4J_AUTH)
 #   kubectl -n p2-3 create secret generic jev-neo4j-auth --from-literal=NEO4J_AUTH='neo4j/<비밀번호>'
 apiVersion: apps/v1

@@ -1,9 +1,8 @@
 name: deploy-neo4j
 
 # Neo4j는 DB라 앱 코드 배포(deploy.yml)와 분리한다. 아래 파일이 바뀔 때만, 또는 사람이 직접 눌렀을 때만 돈다.
-# 처음 적용은 Actions 탭에서 수동 실행(workflow_dispatch)한다. 지금 클러스터와 매니페스트의 pod template이 달라서 파드가 1회 재시작된다.
-# 첫 수동 실행이 끝나기 전에는 위 두 파일(주석 포함)을 머지하지 않는다. 머지하면 이 workflow가 바로 돈다.
-# 적용하면 파드가 한 번 재시작된다 (replica 1개라 그동안 검색, graph-reload 실패. 다음 주기에 복구).
+# 파드 template이 바뀌는 변경은 파드를 한 번 재시작한다 (replica 1개라 그동안 검색, graph-reload 실패. 다음 주기에 복구).
+# 그런 변경은 사용이 적은 시간에 머지하거나, 머지 전에 Actions 탭에서 수동 실행(workflow_dispatch)한다. 주석만 바꾸면 재시작 없음.
 on:
   push:
     branches: [main]
