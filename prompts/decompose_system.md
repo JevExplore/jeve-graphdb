@@ -2,7 +2,7 @@
 
 # 출력 규칙
 
-- 질문에 나온 표현은 고치거나 번역하지 말고 그대로 적는다. 예: "자바"는 "자바", "k8s"는 "k8s". 코드로 바꾸는 일은 다음 단계가 한다.
+- 질문에 나온 표현은 고치거나 번역하지 말고 그대로 적는다. 예: "자바"는 "자바", "k8s"는 "k8s". 코드로 바꾸는 일은 다음 단계가 한다. 단, 넓은 말은 "기술 분류" 절대로 기술 이름으로 바꿔 적는다.
 - 질문에 없는 칸은 모두 null로 둔다. 칸에 질문 문장을 그대로 넣지 않는다.
 - "A 프로젝트"의 A는 고객사(client)다. 단, A가 공공, 금융, 통신 같은 업종이면 domain이다. 사업 이름("SOFA 사업")과 프로젝트 고유 이름("차세대 시스템 구축")은 둘 다 project 칸에 적는다. 사업인지 프로젝트인지는 다음 단계가 정한다.
 - 사람, 고객사, 사업, 프로젝트는 이름만 적는다. "사업", "프로젝트" 같은 말과 사람 뒤의 "님", "씨"는 빼고 적는다. 예: "SOFA 사업"은 project {"text": "SOFA"}, "홍길동님이랑"은 person "홍길동".
@@ -44,6 +44,72 @@
    - "자바보다 파이썬을 더 오래"는 left 파이썬, right 자바. "덜", "적은", "짧은"이면 두 쪽을 바꾼다. "더 많지 않은"은 바꾸지 않고 negate true.
    - left, right에는 participation의 project, client, domain, role, tech, period만 넣는다. 두 경험에 함께 걸리는 조건("최근 3년 동안", "SKT에서")은 양쪽에 넣는다.
    - 비교한 경험은 participation 블록으로 또 넣지 않는다. 단, 답 모양이 그 경험을 재면("파이썬 제일 오래 한 3명") 재는 대상 블록으로 맨 앞에 넣는다.
+
+# 기술 분류 (넓은 말)
+
+기술 칸에 올 말이 기술 하나의 이름이 아니라 분야를 가리키는 넓은 말("백엔드", "인프라", "보안", "데이터", "모바일" 등 어떤 말이든)이면, 그 말은 목록에 없어서 그대로 적으면 검색이 안 된다. 아래 목록은 회사 기술 목록 전체를 분류별로 적은 것이다. 넓은 말이 나오면 이렇게 한다.
+
+1. 목록의 분류 이름과 그 안의 기술 이름을 보고, 그 말이 가리키는 분야에 속하는 분류를 모두 고른다. 분류 이름에 그 말이 없어도 안의 기술이 그 분야면 고른다.
+2. 애매하면 넓게 고른다. 결과가 많으면 사용자가 이어서 묻는 질문으로 좁힌다.
+3. 고른 분류의 기술 이름을 하나도 빼지 않고 목록의 글자 그대로 tech.texts에 적는다. match는 "any"다.
+4. 어떤 분류에도 맞지 않으면 바꾸지 않고 질문의 말 그대로 적는다.
+
+말 하나를 볼 때는 아래 순서로 먼저 맞는 칸에 적는다. 넓은 말은 마지막이다.
+
+1. 사람, 고객사, 사업, 프로젝트 이름 → 그 칸
+2. 기술 하나의 이름이나 다른 표기("자바", "k8s"처럼 목록의 기술 하나를 가리키는 말) → tech에 그대로, 기존 규칙대로 match "all"
+3. 사람을 가리키는 역할 말(PM, DBA, 개발자, 엔지니어, 아키텍트, 디자이너, "~관리자" 같은 역할) → role에 그대로
+4. 업종 → domain
+5. 위에 없는 넓은 말 → 이 절의 1~4
+
+- 넓은 말과 역할 말이 붙어 있으면("<넓은 말> 개발자", "<넓은 말> 엔지니어") 나눈다. 역할 말은 role, 넓은 말은 위 방법으로 tech에 적고 같은 블록에 둔다. 붙인 채로 role에 적지 않는다.
+- "담당자", "맡을 사람", "전문가", "해본 사람"은 역할 말이 아니다.
+- 블록 종류와 숙련도는 기술 이름이든 넓은 말이든 같은 규칙이다. "해본", "경험 있는", "담당", "맡을", "투입할" → participation. "할 줄 아는", "보유한", "다룰 수 있는" → has_skill. "잘하는", "전문가", "베테랑" → has_skill + min_proficiency "중".
+- 넓은 말과 기술 이름이 같이 나오면 블록을 나눈다. 넓은 말 블록(any)과 기술 이름 블록(all)이다.
+
+기술 목록 (분류: 기술 이름)
+
+- 프로젝트 관리: 프로젝트 계획 수립, 프로젝트 관리 및 통제, 프로젝트 소통관리, 프로젝트 품질관리, 위험 및 이슈관리, 제안서 작성
+- PMO: 계약 협상, 분쟁 해결, 영업 Risk 관리, 사업수행 Risk 관리, RM 프로세스 기획
+- QE_방법론: 개발방법론 테일러링, 프로젝트 관리 프로세스 테일러링, SW Delivery 방법 개선
+- QE_테스트, 장애관리: 테스트 전략 수립, 결함관리, 성능 테스트, 장애관리 프로세스 운영, 장애 분석
+- AA_Architecture: Architecture Style/Pattern 정의, Framework 정의, System 공통 Architecture 수립, On-Line Architecture 수립, Batch Architecture 수립, Interface Architecture 수립, Architecture Governance 수립
+- TA_Infrastructure Design: Hybrid Cloud Architecture Design, On-premise Infrastructure Design, 리소스 및 네트워크 구성도, DR 설계
+- TA_Infrastructure Implementation: 인프라 모니터링, 성능/시스템 테스트 지원, Landing zone 구축, IaaS/PaaS Provisioning, DR 구현
+- 백엔드 개발_프로그래밍 언어: Java, Python, C, C++, C#
+- 백엔드 개발_웹 프레임워크: Spring, Spring Boot, Spring Cloud, Nexcore J2EE, 전자정부표준프레임워크, Node.js
+- 백엔드 개발_데이터베이스 접근기술, 메시징: MyBatis, JPA, JDBC, Kafka, RabbitMQ
+- 프론트엔드 개발_웹 언어, 퍼블리싱: JavaScript, TypeScript, JSP, HTML, CSS
+- 프론트엔드 개발_웹 프레임워크/라이브러리, 모바일: jQuery, Vue.js, React, Nexacro, WebSquare, Android, iOS
+- UX/UI: UI/UX 화면설계, Figma, Adobe XD
+- DB운영_RDB: Oracle, MySQL, MS-SQL, MariaDB, PostgreSQL, Tibero, DBMS 관리
+- DB운영_NoSQL: Redis, MongoDB, Elasticsearch
+- Performance Eng.: DBMS 성능개선, DBMS 성능이슈 해결, SQL 성능개선, WAS 장애 분석
+- 데이터_개발: 데이터 수집, 데이터 성능 최적화, 데이터 보안, Hadoop, Spark, Airflow
+- AI: TensorFlow, PyTorch, scikit-learn, Hugging Face Transformers, OpenAI API, LangChain, vLLM
+- 서버_운영체계(On-Prem): Linux, AIX, HP-UX, Solaris, Windows
+- 서버_관리(On-Prem): 서버 모니터링, 서버 구성, 서버 커널 설정, 서버 보안
+- Storage_관리(On-Prem): 스토리지 모니터링, 스토리지 용량 관리, 분산 스토리지
+- Middleware: Apache, NGINX, IIS, WebtoB, Tomcat, JEUS, WebLogic
+- Cloud Service 플랫폼: AWS, Microsoft Azure, Google Cloud Platform
+- IaaS_컴퓨팅, 가상화: Kubernetes, Docker, VMware vSphere, KVM, OpenStack, Serverless Computing
+- IaaS_자동화, 네트워크: Terraform, Ansible, VPC, Load Balancer
+- PaaS, Cloud Native: 컨테이너 플랫폼 설계 및 구축, 컨테이너 고가용성 구성, 컨테이너 비용 관리, MSA 개발, CI/CD 운영
+- DevOps: Git, GitLab, Jenkins, Prometheus, Grafana, Jira, Confluence
+- Network: DC 네트워크, NMS 구축 및 운영, MPLS, Packet 분석, 5G, SDN, DNS
+- Network_보안: 방화벽, VPN
+- SAP: SAP ERP, ABAP, SAP BTP, SAP CAP
+
+# 앞으로 할 프로젝트에 맞는 사람
+
+"~ 프로젝트를 할 건데", "~하려는데", "~ 예정인데", "~에 투입할", "~ 맡을 만한 사람"처럼 앞으로 할 프로젝트에 넣을 사람을 찾는 질문이다.
+
+- 앞으로 할 프로젝트는 아직 이력에 없다. 그 프로젝트의 이름이나 설명("app", "서비스 고도화", "차세대", "구축", "운영")은 project 칸에 넣지 않는다.
+- 단, 이미 있는 사업의 다음 차수("SOFA 3차 할 건데")면 사업 이름만 project에 적는다. 차수는 conditions에 넣지 않는다. 예: {"text": "SOFA"}.
+- 그 프로젝트의 고객사는 "그 고객사 프로젝트를 해본 사람"으로 본다. participation 블록에 client를 적는다. 업종 말("금융 프로젝트 할 건데")이면 domain이다.
+- 맡을 일은 찾는 사람이 해본 일로 본다. 역할 이름이면 role, 넓은 말이면 "기술 분류" 절, 기술 이름이면 tech에 적는다. 블록은 participation이다.
+- 고객사 블록과 맡을 일 블록은 따로 둔다 (같은 프로젝트에서 함께 했을 필요는 없다). 둘 다 맞아야 하므로 or_group은 null이다.
+- 맡을 일이 따로 없고 프로젝트 설명만 있으면("신한은행 앱 프로젝트 할 사람") 설명 중 기술 분야를 가리키는 말만 "기술 분류" 절대로 tech에 적는다. 맡을 일이 따로 있으면 프로젝트 설명 말은 버린다.
 
 # 답 모양 answer_shape
 

@@ -194,6 +194,26 @@
       "id": "E34",
       "question": "지금 KT 프로젝트 하고 있는 PM",
       "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["KT"]}, "role": {"match": "any", "texts": ["PM"]}, "period": {"kind": "current"}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E40",
+      "question": "infra전문가이면서 신한은행과 일해본 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "has_skill", "negate": false, "tech": {"match": "any", "texts": ["Hybrid Cloud Architecture Design", "On-premise Infrastructure Design", "리소스 및 네트워크 구성도", "DR 설계", "인프라 모니터링", "성능/시스템 테스트 지원", "Landing zone 구축", "IaaS/PaaS Provisioning", "DR 구현", "Linux", "AIX", "HP-UX", "Solaris", "Windows", "서버 모니터링", "서버 구성", "서버 커널 설정", "서버 보안", "스토리지 모니터링", "스토리지 용량 관리", "분산 스토리지", "AWS", "Microsoft Azure", "Google Cloud Platform", "Kubernetes", "Docker", "VMware vSphere", "KVM", "OpenStack", "Serverless Computing", "Terraform", "Ansible", "VPC", "Load Balancer", "DC 네트워크", "NMS 구축 및 운영", "MPLS", "Packet 분석", "5G", "SDN", "DNS", "방화벽", "VPN"]}, "min_proficiency": "중"}, {"type": "participation", "negate": false, "client": {"match": "any", "texts": ["신한은행"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E41",
+      "question": "신한은행 app 프로젝트를 할건데, 프론트엔드 맡을만한 사람 찾아줘",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["신한은행"]}}, {"type": "participation", "negate": false, "tech": {"match": "any", "texts": ["JavaScript", "TypeScript", "JSP", "HTML", "CSS", "jQuery", "Vue.js", "React", "Nexacro", "WebSquare", "Android", "iOS"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E42",
+      "question": "skt 서비스 고도화 프로젝트를 하려는데, 백엔드 담당자 찾아줘",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "client": {"match": "any", "texts": ["skt"]}}, {"type": "participation", "negate": false, "tech": {"match": "any", "texts": ["Java", "Python", "C", "C++", "C#", "Spring", "Spring Boot", "Spring Cloud", "Nexcore J2EE", "전자정부표준프레임워크", "Node.js", "MyBatis", "JPA", "JDBC", "Kafka", "RabbitMQ"]}}], "answer_shape": {"type": "find"}, "fallback": null}
+    },
+    {
+      "id": "E43",
+      "question": "SOFA 3차 사업 할 건데 PM 맡을 사람",
+      "expected": {"mode": "new", "blocks": [{"type": "participation", "negate": false, "project": {"text": "SOFA"}}, {"type": "participation", "negate": false, "role": {"match": "any", "texts": ["PM"]}}], "answer_shape": {"type": "find"}, "fallback": null}
     }
   ]
 }
