@@ -7,10 +7,12 @@
 # graph-load-rds 계정에 ops.outbox 권한이 없으면 경고만 찍고 전체 교체 방식으로 돈다 (권한 SQL: docs/graph_load_standard.md)
 #
 # 처음 만들 때는 suspend: true로 두고 수동 Job(k8s/graph-reload-job.yaml)으로 건수를 확인한 뒤 켠다. 지금은 운영 중이라 false로 둔다.
-# 주의: 이 파일을 apply하면 suspend 값이 파일 기준으로 덮인다. 끈 상태(true)를 유지하려면 apply 후 아래 patch로 다시 끈다.
+# 주의: 이 파일을 apply하면 suspend 값이 파일 기준(false)으로 덮인다. 정지 상태로 만들거나 유지해야 하면 apply 후에 끄지 말고
+# 처음부터 suspend: true로 한 번에 적용한다 (apply와 patch 사이에 스케줄 시각이 오면 Job이 생기고, 뒤의 끄기는 이미 시작한 Job을 멈추지 못함).
 #
 #   IMAGE=$(kubectl -n p2-3 get deployment jeve-search-agent -o jsonpath='{.spec.template.spec.containers[0].image}')
-#   sed "s|__IMAGE__|${IMAGE}|g" k8s/graph-reload-cronjob.yaml | kubectl -n p2-3 apply -f -
+#   sed "s|__IMAGE__|${IMAGE}|g" k8s/graph-reload-cronjob.yaml | kubectl -n p2-3 apply -f -                                 # 운영(켠 채로)
+#   sed -e "s|__IMAGE__|${IMAGE}|g" -e 's|suspend: false|suspend: true|' k8s/graph-reload-cronjob.yaml | kubectl -n p2-3 apply -f -   # 정지한 채로 (신규 설치 등)
 #   kubectl -n p2-3 patch cronjob jeve-graph-reload -p '{"spec":{"suspend":false}}'    # 켜기
 #   kubectl -n p2-3 patch cronjob jeve-graph-reload -p '{"spec":{"suspend":true}}'     # 끄기 (데이터 올리는 동안 등)
 #   끈 뒤에도 이미 돌던 Job은 계속 돈다. 수동 Job을 돌리기 전에 끝났는지 확인:

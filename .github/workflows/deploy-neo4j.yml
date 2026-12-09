@@ -1,6 +1,8 @@
 name: deploy-neo4j
 
 # Neo4j는 DB라 앱 코드 배포(deploy.yml)와 분리한다. 아래 파일이 바뀔 때만, 또는 사람이 직접 눌렀을 때만 돈다.
+# 처음 적용은 Actions 탭에서 수동 실행(workflow_dispatch)한다. 지금 클러스터와 매니페스트의 pod template이 달라서 파드가 1회 재시작된다.
+# 첫 수동 실행이 끝나기 전에는 위 두 파일(주석 포함)을 머지하지 않는다. 머지하면 이 workflow가 바로 돈다.
 # 적용하면 파드가 한 번 재시작된다 (replica 1개라 그동안 검색, graph-reload 실패. 다음 주기에 복구).
 on:
   push:
@@ -14,9 +16,10 @@ permissions:
   id-token: write
   contents: read
 
-# 앱 배포와 같은 runner를 쓰니 겹치지 않게 같은 그룹으로 하나씩 돌린다
+# 앱 배포(deploy 그룹)와 그룹을 나눈다. 같은 그룹이면 앱 배포가 연달아 들어올 때 대기 중인 Neo4j 배포가 취소된다.
+# 둘은 건드리는 리소스가 다르다. 이 배포는 항상 지금 main의 매니페스트를 적용해서, 대기 중인 실행이 새 실행으로 바뀌어도 결과는 같다
 concurrency:
-  group: deploy
+  group: deploy-neo4j
   cancel-in-progress: false
 
 env:
@@ -40,11 +43,18 @@ jobs:
         run: echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
       - name: Connect to EKS
         run: aws eks update-kubeconfig --name "${{ env.EKS_CLUSTER }}" --region "${{ env.AWS_REGION }}"
-      # 인증 Secret이 없으면 파드가 CreateContainerConfigError로 못 뜬다. 확인 권한이 없을 수 있어 경고만 한다
+      # 인증 Secret이 없으면 파드가 CreateContainerConfigError로 못 뜬다 (envFrom 필수). 없는 게 확인되면 적용 전에 멈춘다.
+      # 조회 자체가 막혔으면(권한 없음 등) 확인할 수 없으니 경고만 하고 진행한다
       - name: Check auth Secret
         run: |
-          kubectl -n "${{ env.K8S_NAMESPACE }}" get secret jev-neo4j-auth -o name \
-            || echo "::warning::jev-neo4j-auth Secret 확인 불가 (없거나 조회 권한 없음)"
+          if found=$(kubectl -n "${{ env.K8S_NAMESPACE }}" get secret jev-neo4j-auth --ignore-not-found -o name); then
+            if [ -z "$found" ]; then
+              echo "::error::jev-neo4j-auth Secret이 없음. 만든 뒤 다시 실행 (키는 NEO4J_AUTH, k8s/neo4j-statefulset.yaml 상단 참고)"
+              exit 1
+            fi
+          else
+            echo "::warning::jev-neo4j-auth Secret 조회 불가 (권한 없음 등). 있다고 보고 진행"
+          fi
       # 서버 쪽 검증만 먼저 한다. volumeClaimTemplates를 바꾼 경우 여기서 막혀서 파드를 건드리기 전에 멈춘다
       - name: Validate (server dry-run)
         run: |
