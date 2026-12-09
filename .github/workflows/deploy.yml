@@ -66,6 +66,16 @@ jobs:
           kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f k8s/agent-service.yaml
           sed "s|__IMAGE__|${IMAGE}|g" k8s/agent-deployment.yaml | kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f -
           kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status "deployment/${{ env.DEPLOYMENT_NAME }}" --timeout=300s
+      # graph_load 코드는 search-agent와 같은 이미지라, 에이전트가 정상 기동한 뒤에만 CronJob 이미지를 맞춘다.
+      # 이미지(image)만 바꾸고 suspend 같은 운영 값은 건드리지 않는다. 권한이나 CronJob이 없어도 앱 배포 결과는 실패로 만들지 않는다
+      - name: Sync graph-reload CronJob image
+        run: |
+          if kubectl -n "${{ env.K8S_NAMESPACE }}" get cronjob jeve-graph-reload >/dev/null 2>&1; then
+            kubectl -n "${{ env.K8S_NAMESPACE }}" set image cronjob/jeve-graph-reload graph-reload="${IMAGE}" \
+              || echo "::warning::jeve-graph-reload 이미지 갱신 실패 (cronjobs patch 권한 확인). 수동: kubectl set image"
+          else
+            echo "::warning::jeve-graph-reload CronJob이 없어 건너뜀"
+          fi
       - name: Rollout failure diagnostics
         if: failure()
         run: |

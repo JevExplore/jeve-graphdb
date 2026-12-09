@@ -1,0 +1,63 @@
+name: deploy-neo4j
+
+# Neo4j는 DB라 앱 코드 배포(deploy.yml)와 분리한다. 아래 파일이 바뀔 때만, 또는 사람이 직접 눌렀을 때만 돈다.
+# 적용하면 파드가 한 번 재시작된다 (replica 1개라 그동안 검색, graph-reload 실패. 다음 주기에 복구).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'k8s/neo4j-statefulset.yaml'
+      - 'k8s/neo4j-service.yaml'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+# 앱 배포와 같은 runner를 쓰니 겹치지 않게 같은 그룹으로 하나씩 돌린다
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-northeast-2
+  EKS_CLUSTER: ${{ vars.EKS_CLUSTER }}
+  K8S_NAMESPACE: p2-3
+
+jobs:
+  deploy-neo4j:
+    runs-on: self-hosted
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Use job kubeconfig
+        run: echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+      - name: Connect to EKS
+        run: aws eks update-kubeconfig --name "${{ env.EKS_CLUSTER }}" --region "${{ env.AWS_REGION }}"
+      # 인증 Secret이 없으면 파드가 CreateContainerConfigError로 못 뜬다. 확인 권한이 없을 수 있어 경고만 한다
+      - name: Check auth Secret
+        run: |
+          kubectl -n "${{ env.K8S_NAMESPACE }}" get secret jev-neo4j-auth -o name \
+            || echo "::warning::jev-neo4j-auth Secret 확인 불가 (없거나 조회 권한 없음)"
+      # 서버 쪽 검증만 먼저 한다. volumeClaimTemplates를 바꾼 경우 여기서 막혀서 파드를 건드리기 전에 멈춘다
+      - name: Validate (server dry-run)
+        run: |
+          kubectl -n "${{ env.K8S_NAMESPACE }}" apply --dry-run=server -f k8s/neo4j-service.yaml
+          kubectl -n "${{ env.K8S_NAMESPACE }}" apply --dry-run=server -f k8s/neo4j-statefulset.yaml
+      - name: Apply Neo4j
+        run: |
+          kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f k8s/neo4j-service.yaml
+          kubectl -n "${{ env.K8S_NAMESPACE }}" apply -f k8s/neo4j-statefulset.yaml
+          kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status sts/jev-neo4j --timeout=300s
+      - name: Rollout failure diagnostics
+        if: failure()
+        run: |
+          kubectl -n "${{ env.K8S_NAMESPACE }}" get sts,pvc,pod -l app=jev-neo4j -o wide || true
+          kubectl -n "${{ env.K8S_NAMESPACE }}" describe pod -l app=jev-neo4j | tail -40 || true
+          kubectl -n "${{ env.K8S_NAMESPACE }}" logs -l app=jev-neo4j --tail=50 --prefix || true

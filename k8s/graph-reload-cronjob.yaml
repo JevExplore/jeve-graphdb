@@ -1,4 +1,4 @@
-# RDS → Neo4j 주기 재적재 CronJob (graphdb #132). deploy.yml이 적용하지 않는 수동 적용 매니페스트
+# RDS → Neo4j 주기 재적재 CronJob (graphdb #132). 매니페스트는 수동 적용, 이미지는 deploy.yml이 search-agent 배포 뒤 `kubectl set image`로 맞춘다
 #
 # RDS가 안 바뀌었으면 Meta 버전(data_version, master_version, base_date)이 같아 "변경 없음"으로 끝나서 그래프를 건드리지 않는다.
 # 바뀌었을 때만 공용 그래프를 한 트랜잭션으로 고친다 (검색은 고치는 중에도 이전 스냅샷을 읽는다).
@@ -6,7 +6,8 @@
 # 마스터·기준일이 바뀌었거나 이벤트 없이 데이터가 바뀌었거나 사람만 고친 지 하루가 넘었으면 전체 교체.
 # graph-load-rds 계정에 ops.outbox 권한이 없으면 경고만 찍고 전체 교체 방식으로 돈다 (권한 SQL: docs/graph_load_standard.md)
 #
-# 처음에는 일시정지(suspend: true)로 만든다. 수동 Job(k8s/graph-reload-job.yaml)을 한 번 돌려 건수를 확인한 뒤에 켠다.
+# 처음 만들 때는 suspend: true로 두고 수동 Job(k8s/graph-reload-job.yaml)으로 건수를 확인한 뒤 켠다. 지금은 운영 중이라 false로 둔다.
+# 주의: 이 파일을 apply하면 suspend 값이 파일 기준으로 덮인다. 끈 상태(true)를 유지하려면 apply 후 아래 patch로 다시 끈다.
 #
 #   IMAGE=$(kubectl -n p2-3 get deployment jeve-search-agent -o jsonpath='{.spec.template.spec.containers[0].image}')
 #   sed "s|__IMAGE__|${IMAGE}|g" k8s/graph-reload-cronjob.yaml | kubectl -n p2-3 apply -f -
@@ -29,7 +30,7 @@ metadata:
 spec:
   schedule: "*/5 * * * *"
   timeZone: "Asia/Seoul"
-  suspend: true
+  suspend: false
   concurrencyPolicy: Forbid          # 이전 실행이 안 끝났으면 건너뜀 (교체가 겹치지 않게)
   startingDeadlineSeconds: 120       # 늦게 시작되면 그 회차는 건너뜀 (밀린 실행이 몰리지 않게)
   successfulJobsHistoryLimit: 1
