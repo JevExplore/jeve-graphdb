@@ -7,7 +7,7 @@ JevE 그래프 레포. Neo4j 적재, 질의 정규화, Cypher 변환.
 - Python (`requirements.txt`)
 - 커밋 전 검사: `python -m pytest tests`. n_data(`DATA_DIR`)나 Neo4j가 있어야 도는 테스트는 없으면 건너뛴다. 로컬에서는 `.env`에 `DATA_DIR`를 넣고 돌린다
 - PR에서 `ci.yml`이 `pytest tests`를 돌린다. CI에는 n_data와 Neo4j가 없어서 그 테스트는 건너뛴다
-- `main`에 push되면 `deploy.yml`이 검색 에이전트를 배포한다. 머지가 곧 배포다. `k8s/`에는 Neo4j, 에이전트, 재적재 Job 매니페스트가 있고 재적재 매니페스트는 수동 적용이다
+- `main`에 push되면 `deploy.yml`이 검색 에이전트를 배포한다. 머지가 곧 배포다. `k8s/`에는 Neo4j, 에이전트, 재적재 Job·CronJob 매니페스트가 있다. Neo4j 매니페스트(`neo4j-statefulset.yaml`, `neo4j-service.yaml`)는 main에서 바뀌면 `deploy-neo4j.yml`이 따로 적용하고(파드 재시작 가능, 사용이 적은 시간에 머지), 재적재 CronJob은 이미지만 `deploy.yml`이 맞추며 매니페스트와 Job은 수동 적용이다
 
 ## 협업 규칙 (JevE 레포 공통)
 

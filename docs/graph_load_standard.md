@@ -101,10 +101,10 @@ RDS의 확정 데이터를 Neo4j 인재 그래프로 옮기는 규칙. 코드는
 - 적재 전에 지금 그래프의 `Meta`(`data_version`, `master_version`, `base_date`, `embedding_model`)와 비교해 모두 같으면 건너뛴다. 임베딩 도입 전에 적재한 그래프는 `embedding_model`이 없어서 한 번은 다시 적재된다. `data_version`은 표 내용 해시라 RDS가 안 바뀌면 그래프를 건드리지 않는다. `base_date`는 해시에 안 들어가서 따로 비교한다. `--force`로 무시할 수 있다. 버전 비교는 RDS 데이터와 임베딩 모델만 보므로, 적재 규칙(`rules.py`)이나 스키마를 바꾼 배포 뒤에는 `--force`로 한 번 돌린다
 - 수동 Job(`--outbox` 없이)은 이벤트(`ops.outbox`)를 읽지 않고 표 해시로 전체 교체 여부만 정한다. outbox에는 participation, person_tech만 있고 person, project, master 변경이 없으며 `WORKED_WITH`, `IN_PROGRAM.order`는 파생값이라 전체 교체가 안전하다. 이 방식은 RDS 쓰기 권한이 필요 없다
 - CronJob은 `--outbox`로 돈다(아래 "ops.outbox 반영"). `ops.outbox` 갱신 권한(`UPDATE` 일부 열)을 `graph_reader`에 주기 전에는 경고만 남기고 위와 같이 표 해시로 판단하니, 권한 부여 전에 배포해도 동작은 같다
-- 클러스터에서는 두 가지. 둘 다 deploy.yml이 적용하지 않는 수동 적용 매니페스트
+- 클러스터에서는 두 가지. 둘 다 매니페스트는 deploy.yml이 적용하지 않는 수동 적용이다. CronJob의 이미지만 deploy.yml이 search-agent 배포 뒤 `kubectl set image`로 맞춘다 (`suspend` 같은 운영 값은 건드리지 않음)
   - `k8s/graph-reload-job.yaml`: 수동 Job. 첫 검증과 일회성 재적재용. 첫 실행은 매니페스트 상단의 `--dry-run` 명령으로 건수부터 본다. CronJob을 켜 둔 상태에서 수동 Job을 돌리면 겹칠 수 있어서(`Forbid`는 CronJob끼리만 막음) 먼저 CronJob을 끄고, 이미 시작된 Job이 끝났는지(`ACTIVE`가 `<none>`) 확인한다. 끈 뒤에도 이미 돌던 Job은 계속 돈다
-  - `k8s/graph-reload-cronjob.yaml`: 5분 주기 CronJob(`concurrencyPolicy: Forbid`, 실패해도 그래프는 한 트랜잭션이라 유지). **일시정지(`suspend: true`)로 만들어지므로** 수동 Job으로 건수를 확인한 뒤 `kubectl patch`로 켠다. 데이터를 올리는 동안에는 다시 끌 수 있다
-    - 이미 켜 둔 CronJob에 매니페스트를 다시 적용하면 `suspend: true`로 돌아가 새 Job이 안 만들어진다. 적용한 뒤 아래로 다시 켠다
+  - `k8s/graph-reload-cronjob.yaml`: 5분 주기 CronJob(`concurrencyPolicy: Forbid`, 실패해도 그래프는 한 트랜잭션이라 유지). 파일 기본값은 운영 중인 상태인 `suspend: false`다. 새로 만들 때 정지로 시작하려면 `suspend: true`로 바꿔 한 번에 적용하고(명령은 매니페스트 상단), 수동 Job으로 건수를 확인한 뒤 `kubectl patch`로 켠다. 데이터를 올리는 동안에는 다시 끌 수 있다
+    - 매니페스트를 다시 apply하면 `suspend`가 파일 값(false)으로 덮인다. 정지 상태를 유지해야 하면 apply 후에 끄지 말고(그 사이 스케줄이 오면 Job이 생김) 매니페스트 상단의 `suspend: true` 치환 명령으로 한 번에 적용한다. 정지한 CronJob을 켤 때는 아래 명령
       ```sh
       kubectl -n p2-3 patch cronjob jeve-graph-reload --type merge -p '{"spec":{"suspend":false}}'
       ```
