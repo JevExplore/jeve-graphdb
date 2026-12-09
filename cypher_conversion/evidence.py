@@ -13,6 +13,9 @@
 | compare | left, right 쪽마다 participation처럼 (입사 전 이력 포함) |
 | person, hire_period | 없음 (사람 노드만) |
 
+이력 블록(participation, pre_hire, compare, worked_with의 같이 일한 곳)에 기술 조건이 있으면 사람 → HAS_SKILL → 기술도 그린다 (#179).
+그 이력 선에서 실제로 쓴 기술만, 보유 선이 있을 때만. 답은 이력 선으로 정하므로 보유 선은 기술 노드를 보이게 하는 근거다.
+
 NOT 블록("SKT는 안 해 본")은 없다는 게 근거라 그릴 선이 없어 뺀다.
 숫자로 답하는 질문(count, group_count, aggregate)은 그래프 없이 숫자만 넘긴다 (graph()가 None).
 경로는 화면에 넘기는 사람(앞 SHOW_ROWS명)만 찾는다.
@@ -53,16 +56,32 @@ def participation(block, params):
     return history(block, params, counted)
 
 
+IN_HOUSE_LINE = "(p:Person)-[r:PARTICIPATED_IN]->(pj:Project)"
+PRE_HIRE_LINE = "(p:Person)-[r:PRE_HIRE_SERVED]->(c:Client)"
+
+
+def used_skills(lines, block, params):
+    """기술 조건에 맞은 이력 선(r)에서 실제로 쓴 그 기술의 보유 선 (#179). 기술 칸이 없으면 빈 목록.
+    lines는 이력 선 r을 찾는 MATCH ... WHERE 문장이다. 이력 근거와 같은 조건이라 그려진 선에서 쓴 기술만 나온다
+    ("Java나 Python 해본"에서 Java만 쓴 사람은 Java만). 보유 선이 없으면 그 기술만 빠진다."""
+    if not block.get("tech"):
+        return []
+    return [f"{lines}\nUNWIND r.tech_ids AS t\nWITH DISTINCT p, t WHERE t IN {params.add(tech_codes(block))}\n"
+            f"MATCH path = (p)-[:HAS_SKILL]->(:Skill {{id: t}})\nRETURN [path] AS paths"]
+
+
 def history(block, params, with_pre_hire, started_only=False, pre_hire_started_only=False):
     """조건에 맞는 사내 이력. with_pre_hire면 입사 전 이력도 (횟수, 기간을 셀 때는 입사 전 이력도 들어가서).
-    started_only면 기간 합에 들어가는 줄(시작일이 기준일이나 그 전)만. pre_hire_started_only면 입사 전 이력만 그렇게 거른다."""
+    started_only면 기간 합에 들어가는 줄(시작일이 기준일이나 그 전)만. pre_hire_started_only면 입사 전 이력만 그렇게 거른다.
+    기술 조건이 있으면 그 이력에서 쓴 기술의 보유 선도 그린다."""
     started = [STARTED] if started_only else []
     pre_started = [STARTED] if started_only or pre_hire_started_only else []
-    out = [f"MATCH path = (p:Person)-[r:PARTICIPATED_IN]->(pj:Project) "
-           f"WHERE p.id IN $ids{also([*in_house_conditions(block, params), *started])}\n{AROUND}\nRETURN [path] + around AS paths"]
+    where = f"WHERE p.id IN $ids{also([*in_house_conditions(block, params), *started])}"
+    out = [f"MATCH path = {IN_HOUSE_LINE} {where}\n{AROUND}\nRETURN [path] + around AS paths",
+           *used_skills(f"MATCH {IN_HOUSE_LINE} {where}", block, params)]
     pre = pre_hire_conditions(block, params)
     if with_pre_hire and pre is not None:
-        out.append(pre_hire(block, params, [*pre, *pre_started]))
+        out += pre_hire(block, params, [*pre, *pre_started])
     return out
 
 
@@ -75,7 +94,9 @@ def compare(block, params):
 
 def pre_hire(block, params, conditions=None):
     conditions = pre_hire_conditions(block, params) if conditions is None else conditions
-    return f"MATCH path = (p:Person)-[r:PRE_HIRE_SERVED]->(c:Client) WHERE p.id IN $ids{also(conditions)}\nRETURN [path] AS paths"
+    where = f"WHERE p.id IN $ids{also(conditions)}"
+    return [f"MATCH path = {PRE_HIRE_LINE} {where}\nRETURN [path] AS paths",
+            *used_skills(f"MATCH {PRE_HIRE_LINE} {where}", block, params)]
 
 
 def has_skill(block, params):
@@ -93,8 +114,10 @@ def worked_with(block, params):
     if scope := shared_scope(block, params):
         # 기술 조건은 찾는 사람의 참여 선(r)을 보므로, 그 조건에 맞는 선을 그린다.
         # 두 사람 선은 기간이 겹친 것끼리만 (같은 프로젝트에 다시 투입된 기간은 같이 일한 근거가 아님, #161)
-        out.append(f"{pair}\nMATCH path = (p)-[r:PARTICIPATED_IN]->(pj:Project)<-[r2:PARTICIPATED_IN]-(o) "
-                   f"WHERE pj.id IN w.project_ids{also([*scope, OVERLAP])}\n{AROUND}\nRETURN [path] + around AS paths")
+        shared = (f"(p)-[r:PARTICIPATED_IN]->(pj:Project)<-[r2:PARTICIPATED_IN]-(o) "
+                  f"WHERE pj.id IN w.project_ids{also([*scope, OVERLAP])}")
+        out.append(f"{pair}\nMATCH path = {shared}\n{AROUND}\nRETURN [path] + around AS paths")
+        out += used_skills(f"{pair}\nMATCH {shared}", block, params)
     return out
 
 
