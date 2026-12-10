@@ -620,3 +620,120 @@ def test_ready_config_missing(agent, monkeypatch):
 def test_ready_redis_down(agent, monkeypatch, error):
     monkeypatch.setattr(server, "probe", lambda: Ping(error))
     assert server.ready().status_code == 503
+
+
+# ---------------------------------------------------------------- 기간별 결과 (#186)
+
+def confirmed(*codes):
+    return {"text": "신한은행", "codes": list(codes), "status": "confirmed", "method": "name"}
+
+
+SHINHAN_FRONT = {"type": "participation", "negate": False,
+                 "client": {"match": "any", "values": [confirmed("C0100")]},
+                 "role": {"match": "any", "values": [confirmed("R0020")]}}
+# 계획 예시: 전체 A~E, 최근 5년 B, D, E (1년, 3년은 가짜 값)
+BY_PERIOD = {None: ["VA", "VB", "VC", "VD", "VE"], "2025-01-01": ["VB"], "2023-01-01": ["VB", "VD"], "2021-01-01": ["VB", "VD", "VE"]}
+
+
+def ready_result(*blocks, fallback=None):
+    return {"mode": "new", "blocks": list(blocks), "names": [], "question": "신한은행 프로젝트에서 프론트 해본 사람",
+            "answer_shape": {"type": "find"}, "fallback": fallback}
+
+
+@pytest.fixture
+def periods_env(monkeypatch):
+    """기간 값으로 다른 사람이 나오는 가짜 검색. 근거는 받은 사람을 기록만 한다."""
+    calls, asked = [], []
+
+    def run_cypher(cypher, params):
+        since = next((v for v in params.values() if isinstance(v, str) and v in BY_PERIOD), None)
+        calls.append(since)
+        return [{"person_id": i, "person_name": "이름"} for i in BY_PERIOD[since]]
+
+    monkeypatch.setattr(server, "run_cypher", run_cypher)
+    monkeypatch.setattr(server, "details", lambda res, ids, today: asked.append(ids) or (
+        {"context": {"program": None, "client": None, "criteria": None, "period": None}, "people": [],
+         "evidence": {"nodes": [], "edges": [], "paths": {}}, "follow_ups": []}, []))
+    return calls, asked
+
+
+def show(res, deadline=None):
+    got = {"status": "ready", "session": "s1", "result": res, "notes": []}
+    body = server.shown(got, {"s1": {"question": res["question"]}}, "2026-12-09", deadline=deadline)
+    TypeAdapter(Ready | End).validate_python(body, strict=True, extra="forbid")
+    return body
+
+
+def test_ready_has_period_results(periods_env):
+    calls, asked = periods_env
+    body = show(ready_result(SHINHAN_FRONT))
+    assert body["period_unavailable"] is None
+    assert list(body["periods"]) == ["all", "y1", "y3", "y5"]
+    assert body["periods"]["all"] == {"from": None, "to": None, "total": 5, "rows": body["rows"]}
+    y5 = body["periods"]["y5"]
+    assert (y5["from"], y5["to"], y5["total"]) == ("2021-01-01", "2026-12-31", 3)
+    assert [r["person_id"] for r in y5["rows"]] == ["VB", "VD", "VE"]
+    # 기존 칸은 전체 기간 그대로
+    assert body["total"] == 5 and len(calls) == 4
+    # 근거는 네 기간 사람 합집합으로 한 번만
+    assert asked == [["VA", "VB", "VC", "VD", "VE"]]
+
+
+def test_period_rows_cut_to_show_rows(periods_env, monkeypatch):
+    monkeypatch.setattr(server, "run_cypher", lambda *_: [{"person_id": f"V{i:04}", "person_name": "이름"} for i in range(150)])
+    body = show(ready_result(SHINHAN_FRONT))
+    assert body["periods"]["y1"]["total"] == 150 and len(body["periods"]["y1"]["rows"]) == server.SHOW_ROWS
+
+
+@pytest.mark.parametrize("blocks, reason", [
+    ([{"type": "has_skill", "negate": False, "tech": {"match": "any", "values": [confirmed("S0036")]}}], "no_history"),
+    ([{**SHINHAN_FRONT, "negate": True}], "no_history"),
+    ([{**SHINHAN_FRONT, "period": {"kind": "range", "from": "2018-01-01", "to": "2018-12-31"}}], "asked_period"),
+])
+def test_ready_without_period_results(periods_env, blocks, reason):
+    calls, _ = periods_env
+    body = show(ready_result(*blocks))
+    assert body["periods"] is None and body["period_unavailable"] == reason
+    assert len(calls) == 1
+
+
+def test_periods_after_deadline_are_null(periods_env):
+    calls, _ = periods_env
+    body = show(ready_result(SHINHAN_FRONT), deadline=time.monotonic() - 1)
+    assert body["periods"]["all"]["total"] == 5
+    assert body["periods"]["y1"] is None and body["periods"]["y3"] is None and body["periods"]["y5"] is None
+    assert len(calls) == 1
+
+
+T2C_CYPHER = ("MATCH (p:Person)-[r:PARTICIPATED_IN]->(pj:Project) WHERE ($period_from IS NULL OR pj.start <= date($period_to)) "
+              "RETURN p.id AS person_id, p.name AS person_name")
+
+
+def fallback_answer(cypher):
+    rows = [{"person_id": i, "person_name": "이름"} for i in BY_PERIOD[None]]
+    return lambda res, today: {"status": "ok", "shape": {"type": "table", "kind": "person"},
+                               "columns": ["person_id", "person_name"], "rows": rows, "total": len(rows), "cypher": cypher}
+
+
+def test_fallback_periods_change_only_period_values(periods_env, monkeypatch):
+    seen = []
+
+    def run_checked(cypher, params, timeout=None, include_columns=False, **_):
+        seen.append((cypher, params["period_from"], params["period_to"]))
+        rows = [{"person_id": i, "person_name": "이름"} for i in BY_PERIOD[params["period_from"]]]
+        return rows, False, ["person_id", "person_name"]
+
+    monkeypatch.setattr(server, "answer", fallback_answer(T2C_CYPHER))
+    monkeypatch.setattr(server, "run_checked", run_checked)
+    body = show(ready_result(SHINHAN_FRONT, fallback={"reason": "ORDER"}))
+    assert body["period_unavailable"] is None
+    assert {c for c, _, _ in seen} == {T2C_CYPHER}
+    assert [(f, t) for _, f, t in seen] == [("2025-01-01", "2026-12-31"), ("2023-01-01", "2026-12-31"), ("2021-01-01", "2026-12-31")]
+    assert body["periods"]["y5"]["total"] == 3
+    assert body["cypher_params"]["period_from"] is None  # 저장은 전체 기간(null)으로
+
+
+def test_fallback_without_period_param_is_not_parameterized(periods_env, monkeypatch):
+    monkeypatch.setattr(server, "answer", fallback_answer(T2C_CYPHER.replace("($period_from IS NULL OR pj.start <= date($period_to)) ", "true ")))
+    body = show(ready_result(SHINHAN_FRONT, fallback={"reason": "ORDER"}))
+    assert body["periods"] is None and body["period_unavailable"] == "not_parameterized"
