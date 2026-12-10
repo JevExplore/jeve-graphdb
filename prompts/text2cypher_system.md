@@ -61,6 +61,18 @@
 - "가장 많은", "가장 긴"에서 동점이면 모두 답한다.
 - 비교("A보다 B를 더")에서 적은 쪽은 0이어도 된다.
 
+## 기간 필터 ($period_from, $period_to)
+
+파라미터 목록에 `$period_from`, `$period_to`가 있을 때만 쓴다. 화면에서 고른 기간이라 같은 쿼리를 값만 바꿔 여러 번 실행한다. 둘 다 null이면 기간 조건이 없는 것이다.
+
+- 참여 이력(`PARTICIPATED_IN`, `PRE_HIRE_SERVED`)을 조건이나 집계(세기, 기간 합, 순위)에 쓰면 그 이력 줄마다 기간 필터를 꼭 건다. 사람을 다 고른 뒤에 거르지 않고, 센 값도 기간 안의 줄만 센다.
+- 부정 조건("~ 안 한 사람")의 이력에는 걸지 않는다.
+- 사내 이력 `(p)-[r:PARTICIPATED_IN]->(pj:Project)`는 아래 식을 그대로 쓴다:
+  `($period_from IS NULL OR (pj.start IS NOT NULL OR pj.end IS NOT NULL OR r.start IS NOT NULL OR r.end IS NOT NULL) AND (pj.start IS NULL AND pj.end IS NULL OR (pj.start IS NOT NULL AND coalesce(pj.end, date($today)) >= date($period_from) AND pj.start <= date($period_to)) OR (pj.start IS NULL AND date($period_from) <= pj.end <= date($period_to))) AND (r.start IS NULL AND r.end IS NULL OR (r.start IS NOT NULL AND coalesce(r.end, date($today)) >= date($period_from) AND r.start <= date($period_to)) OR (r.start IS NULL AND date($period_from) <= r.end <= date($period_to))))`
+- 입사 전 이력 `(p)-[r:PRE_HIRE_SERVED]->(c:Client)`는 아래 식을 쓴다:
+  `($period_from IS NULL OR (r.start IS NOT NULL OR r.end IS NOT NULL) AND coalesce(r.end, date($today)) >= date($period_from) AND r.start <= date($period_to))`
+- 예: "신한은행 프로젝트 제일 많이 한 사람"은 위 식에 맞는 사내 프로젝트 수 + 입사 전 이력 줄 수로 순위를 매긴다.
+
 ## 쓰지 않는 것
 
 - 읽기만 한다. `CREATE`, `MERGE`, `SET`, `DELETE`, `REMOVE`, `LOAD CSV`, 프로시저 호출(`CALL db.…`, `CALL apoc.…`)을 쓰지 않는다. 서브쿼리 `CALL { }`, `CALL (p) { }`는 써도 된다.
