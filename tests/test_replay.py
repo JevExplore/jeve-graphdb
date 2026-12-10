@@ -462,3 +462,83 @@ def test_replay_splits_not_replayable_from_retryable_failures(replay_env, monkey
                                   cypher_params=stored_params(fallback={"reason": "ORDER"}), user_id="u1")
     assert call_result(server.post_replay(fallback_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
     assert redis.data == {}
+
+
+# ---------------------------------------------------------------- 기간 다시 조회 (#186)
+
+def rows_for(*ids):
+    return [{"person_id": i, "person_name": "이름"} for i in ids]
+
+
+def test_replay_without_period_gives_period_results(replay_env, monkeypatch):
+    seen = []
+    monkeypatch.setattr(server, "run_cypher", lambda c, p: seen.append(p) or rows_for("V0001", "V0002"))
+    body = server.Replay(questions=["q"], cypher="MATCH (n) RETURN n", cypher_params=stored_params(), user_id="u1")
+    status, got = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200 and got["period_unavailable"] is None
+    assert got["periods"]["y5"] == {"from": "2021-01-01", "to": "2026-12-31", "total": 2, "rows": rows_for("V0001", "V0002")}
+    assert len(seen) == 4
+
+
+def test_replay_with_period_gives_that_period_only(replay_env, monkeypatch):
+    seen = []
+    monkeypatch.setattr(server, "run_cypher", lambda c, p: seen.append((c, p)) or rows_for("V0003"))
+    body = server.Replay(questions=["q"], cypher="MATCH (n) RETURN n", cypher_params=stored_params(), user_id="u1",
+                         period={"from": "2019-01-01", "to": "2020-12-31"})
+    status, got = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200
+    assert got["periods"] is None and got["period_unavailable"] is None
+    assert got["rows"] == rows_for("V0003") and got["total"] == 1
+    assert [p["person_id"] for p in got["people"]] == ["V0003"]
+    assert len(seen) == 1 and "pj.start" in seen[0][0]
+    assert "2019-01-01" in seen[0][1].values() and "2020-12-31" in seen[0][1].values()
+    # 세션에는 기간 없는 원래 결과로 이어 묻기를 한다
+    assert replay_env.session(got["session_id"])["question"] == "SKT 프로젝트 한 사람"
+
+
+def test_replay_fallback_with_period_sets_only_period_values(replay_env, monkeypatch):
+    cypher = ("MATCH (p:Person)-[r:PARTICIPATED_IN]->(pj:Project) WHERE ($period_from IS NULL OR pj.start <= date($period_to)) "
+              "RETURN p.id AS person_id, p.name AS person_name")
+    seen = []
+
+    def fake_run_checked(c, params, include_columns=False, **kw):
+        seen.append(params)
+        return rows_for("V0001"), False, ["person_id", "person_name"]
+
+    monkeypatch.setattr(server, "run_checked", fake_run_checked)
+    stored = stored_params(fallback={"reason": "ORDER"}, extra={"today": "2025-01-01", "period_from": None, "period_to": None})
+    body = server.Replay(questions=["q"], cypher=cypher, cypher_params=stored, user_id="u1",
+                         period={"from": "2019-01-01", "to": "2020-12-31"})
+    status, got = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200 and got["periods"] is None and got["total"] == 1
+    assert len(seen) == 1 and (seen[0]["period_from"], seen[0]["period_to"]) == ("2019-01-01", "2020-12-31")
+
+
+def test_replay_old_fallback_record_with_period_is_409(replay_env, monkeypatch):
+    """이 작업 전에 저장된 Text2Cypher 기록에는 $period_from이 없다."""
+    monkeypatch.setattr(server, "run_checked", lambda *a, **k: pytest.fail("실행하면 안 됨"))
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name",
+                         cypher_params=stored_params(fallback={"reason": "ORDER"}), user_id="u1",
+                         period={"from": "2019-01-01", "to": "2020-12-31"})
+    status, got = call_result(server.post_replay(body, x_internal_token=None))
+    assert (status, got) == (409, {"error": "PERIOD_UNAVAILABLE"})
+
+
+def test_replay_period_on_non_target_is_409(replay_env, monkeypatch):
+    stored = stored_params()
+    stored["result"]["blocks"][0]["negate"] = True
+    monkeypatch.setattr(server, "run_cypher", lambda *a: pytest.fail("실행하면 안 됨"))
+    body = server.Replay(questions=["q"], cypher="MATCH (n) RETURN n", cypher_params=stored, user_id="u1",
+                         period={"from": "2019-01-01", "to": "2020-12-31"})
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "PERIOD_UNAVAILABLE"})
+
+
+@pytest.mark.parametrize("period", [
+    {"from": "2020-12-31", "to": "2019-01-01"},
+    {"from": "2019", "to": "2020-12-31"},
+    {"from": "2019-02-30", "to": "2020-12-31"},
+    {"from": "2019-01-01"},
+])
+def test_replay_period_shape_checked(period):
+    with pytest.raises(ValidationError):
+        server.Replay(questions=["q"], cypher="MATCH (n) RETURN n", cypher_params={}, user_id="u1", period=period)
