@@ -53,6 +53,22 @@ class Evidence(BaseModel):
     paths: dict[str, list[str]]
 
 
+class PeriodResult(BaseModel):
+    start: str | None = Field(alias="from", description="전체 기간이면 null")
+    end: str | None = Field(alias="to", description="전체 기간이면 null")
+    total: int | None
+    rows: list[dict] = Field(description="SHOW_ROWS(100)줄까지")
+
+
+class Periods(BaseModel):
+    """기간 필터 프리셋별 결과 (#186). 최근 N년은 기준일 연도 - N년 1월 1일 ~ 기준일 연도 12월 31일.
+    시간 안에 못 돌린 기간은 그 칸만 null."""
+    all: PeriodResult
+    y1: PeriodResult | None
+    y3: PeriodResult | None
+    y5: PeriodResult | None
+
+
 class Ready(BaseModel):
     status: Literal["ready"]
     session_id: str
@@ -65,6 +81,9 @@ class Ready(BaseModel):
     people: list[Person]
     evidence: Evidence
     follow_ups: list[str] = Field(description="이어서 물어볼 질문 0~3개")
+    periods: Periods | None = Field(description="기간 필터를 쓸 수 없으면 null. rows, total은 전체 기간 결과 그대로")
+    period_unavailable: Literal["no_history", "asked_period", "not_parameterized"] | None = Field(
+        description="기간 필터를 못 쓰는 이유. 참여 조건 없음, 질문에 기간 있음, 기간 파라미터 없는 Text2Cypher")
     cypher: str
     cypher_params: dict
 
