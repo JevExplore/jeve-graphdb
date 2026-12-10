@@ -4,6 +4,7 @@ import pytest
 from cypher_conversion.build import FILTER_IN_HOUSE
 from text2cypher import answer as answer_module
 from text2cypher.answer import answer
+from text2cypher.period import expand
 from text2cypher.prompt import SYSTEM_PROMPT, build_input
 from tests.test_text2cypher_answer import FakeLLM, fake_run, llm
 
@@ -43,9 +44,46 @@ def test_build_input_skips_period_params_otherwise(blocks):
     assert "period_from" not in params and "$period_from" not in message
 
 
-def test_prompt_example_same_as_block_condition():
-    """블록 변환과 같은 식을 쓴다 (#184 FILTER_IN_HOUSE)."""
-    assert FILTER_IN_HOUSE.format(since="$period_from", until="$period_to") in SYSTEM_PROMPT
+def test_prompt_uses_marks_not_long_expression():
+    """LLM이 긴 식을 옮기다 괄호를 빠뜨려서(평가 T09, T21) 프롬프트에는 표시만 둔다."""
+    assert "PERIOD_OK(pj, r)" in SYSTEM_PROMPT and "PERIOD_OK_PRE(r)" in SYSTEM_PROMPT
+    assert FILTER_IN_HOUSE.format(since="$period_from", until="$period_to") not in SYSTEM_PROMPT
+
+
+def test_expand_in_house_same_as_block_condition():
+    """표시는 블록 변환과 같은 식으로 바뀐다 (#184 FILTER_IN_HOUSE)."""
+    got = expand("WHERE c.id IN $b1_client_1 AND PERIOD_OK(pj, r) RETURN 1")
+    want = "($period_from IS NULL OR " + FILTER_IN_HOUSE.format(since="$period_from", until="$period_to") + ")"
+    assert got == f"WHERE c.id IN $b1_client_1 AND {want} RETURN 1"
+
+
+def test_expand_uses_given_names_and_balances_parens():
+    got = expand("WHERE PERIOD_OK( prj , x ) AND PERIOD_OK_PRE(h) AND PERIOD_OK(pj, r)")
+    assert "prj.start" in got and "x.end" in got and "h.start <= date($period_to)" in got
+    assert "PERIOD_OK" not in got
+    assert got.count("(") == got.count(")")
+
+
+def test_expand_pre_hire_same_as_block_range():
+    """입사 전 이력은 블록 변환처럼 range와 같게 본다."""
+    assert expand("PERIOD_OK_PRE(r)") == ("($period_from IS NULL OR (r.start IS NOT NULL OR r.end IS NOT NULL)"
+                                          " AND coalesce(r.end, date($today)) >= date($period_from)"
+                                          " AND r.start <= date($period_to))")
+
+
+def test_expand_leaves_cypher_without_marks():
+    assert expand(WITHOUT_PERIOD) == WITHOUT_PERIOD
+
+
+def test_answer_expands_marks_before_running(monkeypatch):
+    """LLM이 표시로 쓰면 실행, 저장하는 Cypher에는 식이 들어가고 기간 필터를 쓸 수 있다."""
+    seen = []
+    monkeypatch.setattr(answer_module, "run_checked", lambda c, p, timeout=None: seen.append(c) or (ROWS, False))
+    marked = WITHOUT_PERIOD.replace("WHERE c.id IN $b1_client_1 ", "WHERE c.id IN $b1_client_1 AND PERIOD_OK(pj, r) ")
+    out = answer(READY, today="2026-12-09", llm=llm(marked))
+    assert out["status"] == "ok" and out["period_unavailable"] is None
+    assert "PERIOD_OK" not in seen[0] and "$period_from IS NULL OR" in seen[0]
+    assert out["cypher"] == seen[0]
 
 
 def test_answer_keeps_parameterized_cypher(monkeypatch):

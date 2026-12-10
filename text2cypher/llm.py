@@ -7,6 +7,7 @@
 import json
 
 from query_normalization.decompose import MODEL, default_client
+from text2cypher.period import expand
 from text2cypher.prompt import SYSTEM_PROMPT
 
 LLM_TIMEOUT_SECONDS = 10
@@ -24,7 +25,8 @@ def client():
 
 
 def generate_cypher(message, llm=None, model=MODEL):
-    """(Cypher 문장, 사용량). llm은 테스트에서 가짜 클라이언트를 넣을 때 쓴다."""
+    """(Cypher 문장, 사용량). llm은 테스트에서 가짜 클라이언트를 넣을 때 쓴다.
+    기간 필터 표시(PERIOD_OK)는 여기서 식으로 바꿔서, 서비스와 평가가 같은 Cypher를 실행하고 저장한다 (#185)."""
     response = (llm or client()).responses.create(
         model=model,
         instructions=SYSTEM_PROMPT,
@@ -33,4 +35,4 @@ def generate_cypher(message, llm=None, model=MODEL):
         store=False,
         service_tier="priority",
     )
-    return json.loads(response.output_text)["cypher"], response.usage
+    return expand(json.loads(response.output_text)["cypher"]), response.usage

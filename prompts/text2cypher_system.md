@@ -67,11 +67,12 @@
 
 - 참여 이력(`PARTICIPATED_IN`, `PRE_HIRE_SERVED`)을 조건이나 집계(세기, 기간 합, 순위)에 쓰면 그 이력 줄마다 기간 필터를 꼭 건다. 사람을 다 고른 뒤에 거르지 않고, 센 값도 기간 안의 줄만 센다.
 - 부정 조건("~ 안 한 사람")의 이력에는 걸지 않는다.
-- 사내 이력 `(p)-[r:PARTICIPATED_IN]->(pj:Project)`는 아래 식을 그대로 쓴다:
-  `($period_from IS NULL OR (pj.start IS NOT NULL OR pj.end IS NOT NULL OR r.start IS NOT NULL OR r.end IS NOT NULL) AND (pj.start IS NULL AND pj.end IS NULL OR (pj.start IS NOT NULL AND coalesce(pj.end, date($today)) >= date($period_from) AND pj.start <= date($period_to)) OR (pj.start IS NULL AND date($period_from) <= pj.end <= date($period_to))) AND (r.start IS NULL AND r.end IS NULL OR (r.start IS NOT NULL AND coalesce(r.end, date($today)) >= date($period_from) AND r.start <= date($period_to)) OR (r.start IS NULL AND date($period_from) <= r.end <= date($period_to))))`
-- 입사 전 이력 `(p)-[r:PRE_HIRE_SERVED]->(c:Client)`는 아래 식을 쓴다:
-  `($period_from IS NULL OR (r.start IS NOT NULL OR r.end IS NOT NULL) AND coalesce(r.end, date($today)) >= date($period_from) AND r.start <= date($period_to))`
-- 예: "신한은행 프로젝트 제일 많이 한 사람"은 위 식에 맞는 사내 프로젝트 수 + 입사 전 이력 줄 수로 순위를 매긴다.
+- 기간 조건은 식으로 풀어 쓰지 않고 아래 표시를 조건 하나처럼 그대로 쓴다. 실행 전에 서버가 표시를 기간 식으로 바꾼다.
+  - 사내 이력 `(p)-[r:PARTICIPATED_IN]->(pj:Project)`: `PERIOD_OK(pj, r)`
+  - 입사 전 이력 `(p)-[r:PRE_HIRE_SERVED]->(c:Client)`: `PERIOD_OK_PRE(r)`
+  - 괄호 안에는 그 MATCH에서 쓴 프로젝트, 이력 선 변수 이름을 넣는다. 예: `(p)-[x:PARTICIPATED_IN]->(prj:Project)`면 `PERIOD_OK(prj, x)`
+  - 다른 조건과는 `AND`로 잇는다: `WHERE c.id IN $b1_client_1 AND PERIOD_OK(pj, r)`
+- 예: "신한은행 프로젝트 제일 많이 한 사람"은 `PERIOD_OK(pj, r)`에 맞는 사내 프로젝트 수 + `PERIOD_OK_PRE(r)`에 맞는 입사 전 이력 줄 수로 순위를 매긴다.
 
 ## 쓰지 않는 것
 
