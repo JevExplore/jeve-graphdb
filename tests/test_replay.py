@@ -80,8 +80,10 @@ def test_replay_block_query_rebuilds_from_result_and_keeps_full_total(replay_env
     assert got["rows"][0] == {"person_id": "V0001", "person_name": "김민수", "start": "2024-03-01"}
     assert len(got["people"]) == server.SHOW_ROWS and got["people"][0]["person_id"] == "V0001"
     assert "evidence" in got and "context" in got
-    # build_cypher로 재생성된 쿼리 한 번만 실행 (변조된 저장 문자열은 안 씀, 건수 세려고 다시 실행하지 않음)
-    assert len(seen) == 1
+    # build_cypher로 재생성된 쿼리로 실행 (변조된 저장 문자열은 안 씀, 건수 세려고 다시 실행하지 않음).
+    # 기간 필터 대상 질문이라 최근 1, 3, 5년 결과를 한 번씩 더 돈다 (#186)
+    assert len(seen) == 4
+    assert all("PARTICIPATED_IN" in c for c, _ in seen) and "$v1" not in seen[0][0]
     assert "PARTICIPATED_IN" in seen[0][0] and "$v0" in seen[0][0]
     assert seen[0][1]["v0"] == ["C0001"]
     saved = redis.session(got["session_id"])
