@@ -4,12 +4,15 @@ LLM에는 코드 대신 파라미터 이름을 보여 주고, 코드는 파라�
 - 질문 속 이름 (names): 칸과 순서로 $person1, $client2
 - 블록 값: 블록 번호(1부터), 칸 이름, 값 번호로 $b1_tech_1
 - 오늘 날짜: $today
+- 화면 기간 필터: $period_from, $period_to (기간 필터 대상 질문만, #185)
 
 질문은 원문 그대로 넣는다 (#69). notes는 넣지 않는다.
 """
 import json
 from datetime import date
 from pathlib import Path
+
+from agent.period_filter import filterable
 
 ROOT = Path(__file__).resolve().parent.parent
 SYSTEM_PROMPT = (ROOT / "prompts/text2cypher_system.md").read_text(encoding="utf-8")
@@ -82,6 +85,9 @@ def build_input(ready, today=None):
     lines += [f"- ${name}: 블록 {name[1:].split('_')[0]}의 {name.split('_', 1)[1]} 코드 목록"
               for name in params if name.startswith("b") and name[1:2].isdigit()]
     lines.append("- $today: 오늘 날짜 (YYYY-MM-DD)")
+    if filterable(ready) is None:  # 기간 필터 대상만 (#185). 처음엔 null(전체)로 실행하고 값만 바꿔 다시 실행한다
+        params["period_from"] = params["period_to"] = None
+        lines.append("- $period_from, $period_to: 화면 기간 필터 시작일, 끝일 (YYYY-MM-DD, 둘 다 null이면 전체 기간)")
 
     message = [f"질문: {ready['question']}"]
     if ready.get("previous_question"):

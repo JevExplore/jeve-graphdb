@@ -435,7 +435,8 @@ def test_fallback_search_response_round_trips_into_replay(replay_env, monkeypatc
     assert again["shape"] == {"type": "table", "kind": "person"} and again["rows"] == rows and again["total"] == 1
     # 저장한 쿼리를 그대로 실행하고, 파라미터 이름은 저장 때와 같고 today만 지금 기준일
     assert seen[0][0] == cypher
-    assert seen[0][1] == {"b1_client_1": ["C0001"], "today": server.base_date()}
+    # 기간 필터 대상 질문은 $period_from, $period_to(null = 전체)도 같이 저장된다 (#185)
+    assert seen[0][1] == {"b1_client_1": ["C0001"], "today": server.base_date(), "period_from": None, "period_to": None}
     assert server.load(again["session_id"], "u1")["question"] == stored["session"]["question"]
 
 
