@@ -68,8 +68,10 @@ def only(values):
 
 
 def period(blocks, today):
-    """이력 기간 조건 → {from, to}. 끝이 없으면 기준일까지로 보고, 시작이 없으면 None."""
-    asked = only({tuple(b["period"].items()) for b in blocks if b.get("period") and b.get("type") != "hire_period"})
+    """이력 기간 조건 → {from, to}. 끝이 없으면 기준일까지로 보고, 시작이 없으면 None.
+    화면 기간 필터(kind filter, #184)는 질문에 있던 기간이 아니라 안 본다."""
+    asked = only({tuple(b["period"].items()) for b in blocks
+                  if b.get("period") and b.get("type") != "hire_period" and b["period"].get("kind") != "filter"})
     if not asked:
         return None
     asked, today = dict(asked), str(as_date(today))
