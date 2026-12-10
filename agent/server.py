@@ -23,10 +23,11 @@ import redis
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, Header, Query
 from fastapi.responses import JSONResponse
-from neo4j.exceptions import DriverError, Neo4jError
-from pydantic import BaseModel, Field
+from neo4j.exceptions import ClientError, DriverError, Neo4jError
+from pydantic import BaseModel, Field, model_validator
 
 from agent import graph
+from agent.period_filter import filterable, presets, with_period
 from agent.response import End, Ready
 from agent.result import details, related
 from cypher_conversion.build import build_cypher, check_block
@@ -35,12 +36,14 @@ from cypher_conversion.run import run, run_cypher
 from query_normalization import data, pipeline, timing
 from query_normalization.data import ROOT
 from query_normalization.matching import FIELDS
-from text2cypher.answer import answer, count_total
+from text2cypher.answer import answer, count_total, period_unavailable, query_failure
 from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, check_cypher, run_checked
 from text2cypher.prompt import build_input
 from text2cypher.result import SHOW_ROWS, BadShape, no_answer, shape_of, shaped
 
 DEADLINE_SECONDS = 55
+# 기간별 결과(#186)는 요청 시작부터 이 시간 안에 시작한 것만 돌린다. 근거 그래프를 만들 시간을 남기려고
+PERIOD_SECONDS = 35
 REQUIRED = ("DATA_DIR", "OPENAI_API_KEY", "JEV_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
 GRAPH_REQUIRED = ("NEO4J_URI", "NEO4J_PASSWORD")
 REPLAY_REQUIRED = ("NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
@@ -51,6 +54,8 @@ STATUS = {
     "NOT_FOUND": 404,
     # 다시 열기: 저장 기록을 지금 그래프로 다시 만들 수 없음. 다시 시도해도 같아서 502와 구분 (Spring SEARCH4091, jeve-server#143)
     "NOT_REPLAYABLE": 409,
+    # 기간 다시 조회: 기간 필터 대상이 아니거나 이 작업(#186) 전에 저장된 Text2Cypher 기록이라 기간을 넣을 수 없음
+    "PERIOD_UNAVAILABLE": 409,
     "UPSTREAM_FAILED": 502,
     "CONFIG_MISSING": 500,
 }
@@ -72,11 +77,26 @@ class Question(BaseModel):
     user_id: str
 
 
+class PeriodRange(BaseModel):
+    """화면에서 직접 고른 기간 (#186). from <= to."""
+    since: str = Field(alias="from", pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    until: str = Field(alias="to", pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+    @model_validator(mode="after")
+    def ordered(self):
+        for day in (self.since, self.until):
+            as_date(day)  # 2024-02-30 같은 없는 날짜는 ValueError → 422
+        if self.since > self.until:
+            raise ValueError("from이 to보다 늦다")
+        return self
+
+
 class Replay(BaseModel):
     questions: list[str] = Field(default_factory=list, max_length=100)
     cypher: str = Field(max_length=10_000)
     cypher_params: dict = Field(default_factory=dict)
     user_id: str = Field(max_length=128)
+    period: PeriodRange | None = None
 
 
 class GraphQuery(BaseModel):
@@ -232,6 +252,7 @@ def handle(prepare, user_id, token, timed=False):
     """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다.
     timed(평가 요청)면 단계별 소요 시간을 응답 timings에 붙인다. 검색 동작은 같다."""
     def work():
+        started = monotonic()
         with timing.collect(timed) as timings:
             with timing.measure("prepare"):
                 call, sessions = prepare()
@@ -239,7 +260,7 @@ def handle(prepare, user_id, token, timed=False):
                 today = base_date(dictionary=True)
             with timing.measure("interpret"):
                 got = call(sessions, today)
-            body = shown(got, sessions, today)
+            body = shown(got, sessions, today, deadline=started + PERIOD_SECONDS)
         if timings is not None:
             body = {**body, "timings": timing.summary(timings)}
         return body, sessions, loaded
@@ -264,13 +285,15 @@ def authorized(token):
     return not expected or hmac.compare_digest((token or "").encode(), expected.encode())
 
 
-def shown(got, sessions, today):
+def shown(got, sessions, today, deadline=None):
     """pipeline 결과 → 화면에 보낼 모양. ready면 검색까지 하고, 검색 결과를 못 내면 그 세션은 버린다.
-    기간은 실제 오늘 기준으로 계산한다."""
+    기간은 실제 오늘 기준으로 계산한다.
+    기간 필터 대상이면 전체, 최근 1·3·5년 결과(periods)도 같이 만든다 (#186). deadline(monotonic) 뒤에 시작할 기간은 null."""
     if got["status"] == "end":
         return {"status": "end", "guide": got["message"], "not_found": got.get("not_found", [])}
     sid = got["session"]
     result = got["result"]
+    deadline = monotonic() + PERIOD_SECONDS if deadline is None else deadline
     if result["fallback"]:
         with timing.measure("query"):
             found = answer(result, today)
@@ -279,16 +302,95 @@ def shown(got, sessions, today):
             return {"status": "end", "guide": found["message"], "not_found": []}
         searched = {k: found[k] for k in ("shape", "columns", "rows", "total")}
         cypher, params, ids = found["cypher"], build_input(result, today)[1], []
+        unavailable = period_unavailable(result, cypher)
+        periods = None
+        if not unavailable:
+            with timing.measure("periods"):
+                periods = period_results(searched, today, deadline, fallback_period(cypher, params, result.get("answer_shape")))
     else:
         with timing.measure("query"):
             cypher, params = build_cypher(result, today)
             rows = run_cypher(cypher, params)
         searched = {"shape": result["answer_shape"], "rows": rows[:SHOW_ROWS], "total": len(rows)}
-        ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
+        unavailable = filterable(result)
+        periods = None
+        if not unavailable:
+            with timing.measure("periods"):
+                periods = period_results(searched, today, deadline, rule_period(result, today))
+        ids = people_in(searched["rows"], periods)
     with timing.measure("evidence"):
         added, notes = details(result, ids, today)
     return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes, **searched, "rows": plain(searched["rows"]),
+            "periods": plain(periods), "period_unavailable": unavailable,
             **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid], "notes": got["notes"]}}
+
+
+def period_results(searched, today, deadline, run_period):
+    """{"all", "y1", "y3", "y5"}마다 {from, to, total, rows}. 전체는 이미 돌린 결과(searched) 그대로.
+    run_period(from, to, 남은 초)는 {total, rows} 또는 못 돌렸으면 None. 시간이 다 됐거나 못 돌린 기간은 그 칸만 null."""
+    out = {}
+    for key, (since, until) in presets(today).items():
+        if since is None:
+            out[key] = {"from": None, "to": None, "total": searched["total"], "rows": searched["rows"]}
+            continue
+        remaining = deadline - monotonic()
+        got = run_period(since, until, remaining) if remaining > 0 else None
+        out[key] = {"from": since, "to": until, **got} if got is not None else None
+    return out
+
+
+def rule_period(result, today):
+    """조건 블록 질문의 기간 하나. 블록에 기간을 넣고 Cypher를 다시 만든다 (LLM은 안 부른다)."""
+    def run(since, until, remaining):
+        cypher, params = build_cypher(with_period(result, since, until), today)
+        try:
+            rows = run_cypher(cypher, params)
+        except ClientError as e:
+            if query_failure(e) is None:  # 장애는 넘긴다. 쿼리 탓(시간 초과 등)이면 그 기간만 비운다
+                raise
+            return None
+        return {"total": len(rows), "rows": rows[:SHOW_ROWS]}
+    return run
+
+
+def fallback_period(cypher, params, answer_shape, saved=False):
+    """Text2Cypher 질문의 기간 하나. 같은 Cypher에 $period_from, $period_to 값만 바꿔 실행한다 (#185)."""
+    def run(since, until, remaining):
+        given = {**params, "period_from": since, "period_to": until}
+        try:
+            got = fallback_rows(cypher, given, answer_shape, monotonic() + min(TIMEOUT_SECONDS, remaining), saved)
+            return {"total": got["total"], "rows": got["rows"]}
+        except (CypherRejected, BadShape):
+            return None
+        except ClientError as e:
+            if query_failure(e) is None:
+                raise
+            return None
+    return run
+
+
+def fallback_rows(cypher, params, answer_shape, deadline=None, saved=False):
+    """Text2Cypher 결과 {shape, columns, rows, total}. 0건이면 표만 (answer(), 다시 열기와 같은 검사).
+    deadline(monotonic)이 없으면 실행, 전체 수 세기를 합쳐 TIMEOUT_SECONDS."""
+    if deadline is None:
+        deadline = monotonic() + TIMEOUT_SECONDS
+        rows, cut, columns = run_checked(cypher, params, include_columns=True)
+    else:
+        rows, cut, columns = run_checked(cypher, params, timeout=max(deadline - monotonic(), 0.1), include_columns=True)
+    counting = (answer_shape or {}).get("type") == "count"
+    if not counting and (not rows or (not cut and no_answer(rows))):
+        return {"shape": shape_of(columns, [], answer_shape, saved=saved), "columns": columns, "rows": [], "total": 0}
+    out = shaped(rows, answer_shape, total=None, saved=saved)
+    out["total"] = count_total(cypher, params, deadline - monotonic()) if cut else len(rows)
+    return {k: out[k] for k in ("shape", "columns", "rows", "total")}
+
+
+def people_in(rows, periods):
+    """전체 결과와 기간별 결과에 나온 사람 (처음 나온 순서). 근거 그래프는 이 사람들로 한 번만 만든다."""
+    found = [r["person_id"] for r in rows if "person_id" in r]
+    for got in (periods or {}).values():
+        found += [r["person_id"] for r in (got or {}).get("rows", []) if "person_id" in r]
+    return list(dict.fromkeys(found))
 
 
 def _valid_leaf_value(value):
@@ -423,7 +525,12 @@ def replayed(body):
     조건 블록 질의는 저장된 문자열 대신 result에서 build_cypher로 다시 만들어 실행하고,
     fallback 질의는 run_checked(READ_ACCESS·행 상한·단일 시간 예산)로 실행한다.
     조건 블록은 처음 검색(shown)과 같이 run_cypher로 한 번 조회해 전체 건수를 유지한다.
+
+    period가 없으면 처음 검색처럼 기간별 결과(periods)까지 만든다. 있으면 그 기간 결과만 rows, total, people, evidence에
+    채우고 periods는 null (#186). 조건 블록은 블록에 기간을 넣어 다시 만들고, Text2Cypher는 저장된 Cypher에 기간 값만 넣는다.
+    기간을 넣을 수 없는 기록(대상 아님, $period_from 없는 옛 Text2Cypher 기록)에 period가 오면 PERIOD_UNAVAILABLE.
     """
+    started = monotonic()
     params = dict(body.cypher_params or {})
     result = params.pop("result", None)
     session = params.pop("session", None)
@@ -433,32 +540,36 @@ def replayed(body):
 
     initial_notes = [n for n in stored_notes if isinstance(n, str)] if isinstance(stored_notes, list) else []
     today = base_date()
+    fallback = bool(result.get("fallback"))
+    unavailable = period_unavailable(result, body.cypher) if fallback else filterable(result)
+    period = (body.period.since, body.period.until) if body.period else None
+    if period and unavailable:
+        raise Rejected("PERIOD_UNAVAILABLE")
+    deadline = started + PERIOD_SECONDS
 
     try:
-        if result.get("fallback"):
+        if fallback:
             if "today" in params or "$today" in body.cypher:
                 params["today"] = today
-            deadline = monotonic() + TIMEOUT_SECONDS
-            rows, cut, columns = run_checked(body.cypher, params, include_columns=True)
+            if "$period_from" in body.cypher:
+                params["period_from"], params["period_to"] = period or (None, None)
             answer_shape = result.get("answer_shape")
-            counting = (answer_shape or {}).get("type") == "count"
-            # 0건 ready는 표만. count는 늘 한 줄이 와야 해서 0행이면 shaped()가 BadShape로 거절한다 (answer()와 같은 검사)
-            if not counting and (not rows or (not cut and no_answer(rows))):
-                searched = {"shape": shape_of(columns, [], answer_shape, saved=True), "columns": columns, "rows": [], "total": 0}
-            else:
-                out = shaped(rows, answer_shape, total=None, saved=True)
-                out["total"] = count_total(body.cypher, params, deadline - monotonic()) if cut else len(rows)
-                searched = {k: out[k] for k in ("shape", "columns", "rows", "total")}
+            searched = fallback_rows(body.cypher, params, answer_shape, saved=True)
             ids = []
+            periods = None if period or unavailable else period_results(
+                searched, today, deadline, fallback_period(body.cypher, params, answer_shape, saved=True))
         else:
             # 처음 검색(shown)과 같은 실행 경로: 한 번 조회해 전체 건수를 그대로 세고, 화면에는 SHOW_ROWS줄만.
             # 쿼리는 저장된 문자열이 아니라 build_cypher로 다시 만든 것이라 검사는 방어용으로 한 번 더
+            if period:
+                result = with_period(result, *period)
             cypher, rebuilt_params = build_cypher(result, today)
             check_cypher(cypher, rebuilt_params)
             rows = run_cypher(cypher, rebuilt_params)
             shape = result.get("answer_shape") or {"type": "find"}
             searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": len(rows)}
-            ids = [r["person_id"] for r in searched["rows"] if "person_id" in r]
+            periods = None if period or unavailable else period_results(searched, today, deadline, rule_period(result, today))
+            ids = people_in(searched["rows"], periods)
     except (CypherRejected, BadShape, ValueError) as e:
         # 저장 쿼리가 검사에 걸리거나 지금 그래프 구조·모양과 안 맞음 → 다시 시도해도 같음. Neo4j 일시 실패·시간 초과는 UPSTREAM_FAILED 그대로
         log.warning("저장된 쿼리 재실행 거부: %s", type(e).__name__)
@@ -474,6 +585,8 @@ def replayed(body):
         "notes": initial_notes + notes,
         **searched,
         "rows": plain(searched["rows"]),
+        "periods": plain(periods),
+        "period_unavailable": None if period else unavailable,
         **added,
     }
     return body_out, sid, rebuilt
