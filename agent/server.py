@@ -6,6 +6,7 @@ INTERNAL_API_TOKEN이 있으면 Spring이 보낸 X-Internal-Token 헤더와 같�
 
     uvicorn agent.server:app --port 8000
 """
+import contextvars
 import hmac
 import json
 import logging
@@ -330,13 +331,20 @@ def shown(got, sessions, today, deadline=None):
 
 def period_results(searched, all_ids, today, deadline, run_period):
     """{"all", "y1", "y3", "y5"}마다 {from, to, total, rows, person_ids}. 전체는 이미 돌린 결과(searched, all_ids) 그대로.
-    run_period(from, to, 남은 초)는 {total, rows, person_ids} 또는 못 돌렸으면 None. 시간이 다 됐거나 못 돌린 기간은 그 칸만 null."""
+    run_period(from, to, 남은 초)는 {total, rows, person_ids} 또는 못 돌렸으면 None. 시간이 다 됐거나 못 돌린 기간은 그 칸만 null.
+    최근 1·3·5년은 동시에 돌린다 (늘어나는 시간이 쿼리 한 번 정도)."""
     out = {"all": {"from": None, "to": None, "total": searched["total"], "rows": searched["rows"], "person_ids": all_ids}}
-    for key, (since, until) in presets(today).items():
-        if since is None:
-            continue
+    recent = {key: span for key, span in presets(today).items() if span[0] is not None}
+
+    def one(since, until):
         remaining = deadline - monotonic()
-        got = run_period(since, until, remaining) if remaining > 0 else None
+        return run_period(since, until, remaining) if remaining > 0 else None
+
+    with ThreadPoolExecutor(max_workers=len(recent)) as pool:
+        # 단계별 시간 기록(timing)이 스레드 안에서도 이어지게 context를 복사해서 넘긴다
+        running = {key: pool.submit(contextvars.copy_context().run, one, *span) for key, span in recent.items()}
+    for key, (since, until) in recent.items():
+        got = running[key].result()  # 장애(Neo4j 연결 실패 등)는 여기서 그대로 올라간다
         out[key] = {"from": since, "to": until, **got} if got is not None else None
     return out
 

@@ -733,7 +733,8 @@ def test_fallback_periods_change_only_period_values(periods_env, monkeypatch):
     body = show(ready_result(SHINHAN_FRONT, fallback={"reason": "ORDER"}))
     assert body["period_unavailable"] is None
     assert {c for c, _, _ in seen} == {T2C_CYPHER}
-    assert [(f, t) for _, f, t in seen] == [("2025-01-01", "2026-12-31"), ("2023-01-01", "2026-12-31"), ("2021-01-01", "2026-12-31")]
+    # 최근 1·3·5년은 동시에 돌아서 순서는 안 봄
+    assert sorted((f, t) for _, f, t in seen) == [("2021-01-01", "2026-12-31"), ("2023-01-01", "2026-12-31"), ("2025-01-01", "2026-12-31")]
     assert body["periods"]["y5"]["total"] == 3 and body["periods"]["y5"]["person_ids"] == ["VB", "VD", "VE"]
     assert body["cypher_params"]["period_from"] is None  # 저장은 전체 기간(null)으로
 
@@ -754,3 +755,17 @@ def test_fallback_period_cut_has_no_person_ids(periods_env, monkeypatch):
     assert body["periods"]["y5"]["total"] == 500 and body["periods"]["y5"]["person_ids"] is None
     assert body["periods"]["all"]["person_ids"] == ["VA", "VB", "VC", "VD", "VE"]
 
+
+def test_period_queries_run_at_the_same_time(periods_env, monkeypatch):
+    """최근 1·3·5년 쿼리를 동시에 돌려서 늘어나는 시간이 쿼리 한 번 정도."""
+    import threading
+    started = threading.Barrier(3, timeout=5)
+
+    def run_cypher(cypher, params):
+        if any(v in ("2025-01-01", "2023-01-01", "2021-01-01") for v in params.values()):
+            started.wait()  # 세 기간이 동시에 들어오지 않으면 BrokenBarrierError
+        return [{"person_id": "VB", "person_name": "이름"}]
+
+    monkeypatch.setattr(server, "run_cypher", run_cypher)
+    body = show(ready_result(SHINHAN_FRONT))
+    assert all(body["periods"][k]["total"] == 1 for k in ("y1", "y3", "y5"))
