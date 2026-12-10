@@ -78,10 +78,25 @@ def ago(years, params):
     return f"{TODAY} - duration({{months: {params.add(months(years))}}})"
 
 
-def period_conditions(period, params):
+# 화면 기간 필터(kind filter, #184). 질문 정규화는 안 만들고 에이전트가 기간별 결과를 만들 때만 넣는다.
+# 사내 이력은 프로젝트 날짜를 먼저 보고, 참여 날짜가 있는 사람은 참여 날짜도 겹쳐야 한다. 날짜가 없는 쪽은 안 본다.
+# 둘 다 없으면 뺀다. 시작일만 있으면 기준일까지 진행 중, 끝 날짜만 있으면 끝 날짜가 기간 안이어야 한다.
+# Text2Cypher 프롬프트(prompts/text2cypher_system.md)의 기간 필터 예시와 글자까지 같게 둔다. {since}, {until}은 기간 파라미터
+FILTER_SPAN = ("({start} IS NULL AND {end} IS NULL"
+               " OR ({start} IS NOT NULL AND coalesce({end}, date($today)) >= date({since}) AND {start} <= date({until}))"
+               " OR ({start} IS NULL AND date({since}) <= {end} <= date({until})))")
+FILTER_IN_HOUSE = ("(pj.start IS NOT NULL OR pj.end IS NOT NULL OR r.start IS NOT NULL OR r.end IS NOT NULL)"
+                   " AND " + FILTER_SPAN.format(start="pj.start", end="pj.end", since="{since}", until="{until}") +
+                   " AND " + FILTER_SPAN.format(start="r.start", end="r.end", since="{since}", until="{until}"))
+
+
+def period_conditions(period, params, in_house=True):
     """이력 선 r의 기간이 주어진 기간과 하루라도 겹치는지 (2026-11-16 결정).
     current는 기준일에 진행 중인 줄: 시작일 ≤ 기준일 < 종료일 (#99). planned 표시가 아니라 날짜로 본다.
-    종료일이 없는 줄은 위 규칙대로 진행 중으로 본다."""
+    종료일이 없는 줄은 위 규칙대로 진행 중으로 본다.
+    filter는 화면 기간 필터(#184). in_house면 사내 이력(프로젝트 pj가 있음), 아니면 입사 전 이력이라 range와 같게 본다."""
+    if period["kind"] == "filter" and in_house:
+        return [FILTER_IN_HOUSE.format(since=params.add(period["from"]), until=params.add(period["to"]))]
     if period["kind"] == "current":
         return [HAS_START, f"r.start <= {TODAY}", f"(r.end IS NULL OR r.end > {TODAY})"]
     if period["kind"] == "recent_years":
@@ -131,11 +146,11 @@ def pre_hire_conditions(block, params):
     if block.get("tech"):
         out += value_list(block["tech"], has_any("r.tech_ids"), params)
     if block.get("period"):
-        out += period_conditions(block["period"], params)
+        out += period_conditions(block["period"], params, in_house=False)
     return out
 
 
-IN_HOUSE = "(p)-[r:PARTICIPATED_IN]->(pj:Project)"
+IN_HOUSE ="(p)-[r:PARTICIPATED_IN]->(pj:Project)"
 PRE_HIRE = "(p)-[r:PRE_HIRE_SERVED]->(c:Client)"
 
 
@@ -369,7 +384,7 @@ VALUE_LIST = {"client", "domain", "role", "tech"}      # {"match", "values"}
 NUMBERS = {"min_count", "min_years", "max_years", "min_project_count", "max_project_count", "min_shared_projects"}
 CHOICES = {"min_proficiency": set(PROFICIENCY_RANK), "max_proficiency": set(PROFICIENCY_RANK), "basis": set(HIRE_BASIS),
            "metric": METRICS}
-PERIOD_KINDS = {"recent_years", "range", "current"}
+PERIOD_KINDS = {"recent_years", "range", "current", "filter"}
 CURRENT_BLOCKS = {"participation"}  # 진행 중은 사내 참여만. 입사 전 이력, 입사 시기에는 필요 없다 (#88)
 # 연수가 너무 크면 Neo4j duration 범위를 넘어 실행 중에 오류가 난다. top_n.n은 그대로 LIMIT이 된다
 YEARS = {"min_years", "max_years"}
@@ -408,6 +423,8 @@ def check_period(period):
         raise ValueError(f"기간 kind는 {sorted(PERIOD_KINDS)} 중 하나여야 한다: {period!r}")
     if period["kind"] == "current" and set(period) != {"kind"}:
         raise ValueError(f"current 기간은 kind 말고 다른 칸이 없어야 한다: {period!r}")
+    if period["kind"] == "filter" and (set(period) != {"kind", "from", "to"} or period["from"] is None or period["to"] is None):
+        raise ValueError(f"filter 기간은 from, to가 다 있어야 한다: {period!r}")
     if period["kind"] == "recent_years" and not (is_number(period.get("value")) and 0 < period["value"] <= MAX_YEARS):
         raise ValueError(f"recent_years의 value는 0보다 크고 {MAX_YEARS} 이하인 수여야 한다: {period!r}")
     for key in ("from", "to"):
