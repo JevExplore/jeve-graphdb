@@ -669,10 +669,12 @@ def test_ready_has_period_results(periods_env):
     body = show(ready_result(SHINHAN_FRONT))
     assert body["period_unavailable"] is None
     assert list(body["periods"]) == ["all", "y1", "y3", "y5"]
-    assert body["periods"]["all"] == {"from": None, "to": None, "total": 5, "rows": body["rows"]}
+    assert body["periods"]["all"] == {"from": None, "to": None, "total": 5, "rows": body["rows"],
+                                      "person_ids": ["VA", "VB", "VC", "VD", "VE"]}
     y5 = body["periods"]["y5"]
     assert (y5["from"], y5["to"], y5["total"]) == ("2021-01-01", "2026-12-31", 3)
     assert [r["person_id"] for r in y5["rows"]] == ["VB", "VD", "VE"]
+    assert y5["person_ids"] == ["VB", "VD", "VE"]
     # 기존 칸은 전체 기간 그대로
     assert body["total"] == 5 and len(calls) == 4
     # 근거는 네 기간 사람 합집합으로 한 번만
@@ -683,6 +685,9 @@ def test_period_rows_cut_to_show_rows(periods_env, monkeypatch):
     monkeypatch.setattr(server, "run_cypher", lambda *_: [{"person_id": f"V{i:04}", "person_name": "이름"} for i in range(150)])
     body = show(ready_result(SHINHAN_FRONT))
     assert body["periods"]["y1"]["total"] == 150 and len(body["periods"]["y1"]["rows"]) == server.SHOW_ROWS
+    # 화면이 101번째부터의 사람을 빼지 않게 사람 id는 자르기 전 전체 (#271 리뷰)
+    assert len(body["periods"]["y1"]["person_ids"]) == 150
+    assert len(body["periods"]["all"]["person_ids"]) == 150
 
 
 @pytest.mark.parametrize("blocks, reason", [
@@ -729,7 +734,7 @@ def test_fallback_periods_change_only_period_values(periods_env, monkeypatch):
     assert body["period_unavailable"] is None
     assert {c for c, _, _ in seen} == {T2C_CYPHER}
     assert [(f, t) for _, f, t in seen] == [("2025-01-01", "2026-12-31"), ("2023-01-01", "2026-12-31"), ("2021-01-01", "2026-12-31")]
-    assert body["periods"]["y5"]["total"] == 3
+    assert body["periods"]["y5"]["total"] == 3 and body["periods"]["y5"]["person_ids"] == ["VB", "VD", "VE"]
     assert body["cypher_params"]["period_from"] is None  # 저장은 전체 기간(null)으로
 
 
@@ -737,3 +742,15 @@ def test_fallback_without_period_param_is_not_parameterized(periods_env, monkeyp
     monkeypatch.setattr(server, "answer", fallback_answer(T2C_CYPHER.replace("($period_from IS NULL OR pj.start <= date($period_to)) ", "true ")))
     body = show(ready_result(SHINHAN_FRONT, fallback={"reason": "ORDER"}))
     assert body["periods"] is None and body["period_unavailable"] == "not_parameterized"
+
+
+def test_fallback_period_cut_has_no_person_ids(periods_env, monkeypatch):
+    """Text2Cypher 행 상한에 걸리면 사람 id 전체를 몰라서 null (화면이 참여 선 기준으로 거름)."""
+    monkeypatch.setattr(server, "answer", fallback_answer(T2C_CYPHER))
+    monkeypatch.setattr(server, "run_checked", lambda c, p, timeout=None, include_columns=False, **_: (
+        [{"person_id": "VB", "person_name": "이름"}], True, ["person_id", "person_name"]))
+    monkeypatch.setattr(server, "count_total", lambda *a: 500)
+    body = show(ready_result(SHINHAN_FRONT, fallback={"reason": "ORDER"}))
+    assert body["periods"]["y5"]["total"] == 500 and body["periods"]["y5"]["person_ids"] is None
+    assert body["periods"]["all"]["person_ids"] == ["VA", "VB", "VC", "VD", "VE"]
+

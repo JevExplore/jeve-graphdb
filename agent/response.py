@@ -58,6 +58,8 @@ class PeriodResult(BaseModel):
     end: str | None = Field(alias="to", description="전체 기간이면 null")
     total: int | None
     rows: list[dict] = Field(description="SHOW_ROWS(100)줄까지")
+    person_ids: list[str] | None = Field(
+        description="그 기간에 맞은 사람 id 전체 (100줄로 자르기 전). Text2Cypher 행 상한에 걸려 다 모르면 null")
 
 
 class Periods(BaseModel):

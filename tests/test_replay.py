@@ -476,7 +476,8 @@ def test_replay_without_period_gives_period_results(replay_env, monkeypatch):
     body = server.Replay(questions=["q"], cypher="MATCH (n) RETURN n", cypher_params=stored_params(), user_id="u1")
     status, got = call_result(server.post_replay(body, x_internal_token=None))
     assert status == 200 and got["period_unavailable"] is None
-    assert got["periods"]["y5"] == {"from": "2021-01-01", "to": "2026-12-31", "total": 2, "rows": rows_for("V0001", "V0002")}
+    assert got["periods"]["y5"] == {"from": "2021-01-01", "to": "2026-12-31", "total": 2, "rows": rows_for("V0001", "V0002"),
+                                    "person_ids": ["V0001", "V0002"]}
     assert len(seen) == 4
 
 
