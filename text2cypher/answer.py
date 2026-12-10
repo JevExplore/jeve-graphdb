@@ -5,9 +5,12 @@ ready 결과 → 프롬프트 입력 → LLM이 Cypher 작성 → 안전장치 �
 DB 접속/인증 실패, OpenAI 접속/키 오류 같은 장애는 잡지 않고 예외로 넘긴다.
 질문 분해, 블록 변환과 같게 해서 검색 에이전트가 한 곳에서 처리하게 한다.
 
-    {"status": "ok", "shape", "columns", "rows", "total", "cypher"}
+    {"status": "ok", "shape", "columns", "rows", "total", "cypher", "period_unavailable"}
 
     {"status": "empty" | "failed", "reason", "message", "cypher", "detail"}
+
+period_unavailable은 기간 필터를 못 쓰는 이유 (#185). 대상이 아니면 no_history, asked_period,
+대상인데 만든 Cypher에 $period_from이 없으면 not_parameterized (LLM을 다시 부르지 않는다), 쓸 수 있으면 None.
 
 rows는 화면용으로 100줄까지, total은 전체 줄 수다. 실행은 500줄에서 끊고, 끊겼으면 전체 수를 따로 센다.
 세다가 실패하면 total은 None이다 (500줄보다 많다는 것만 안다).
@@ -18,6 +21,7 @@ from time import monotonic
 import openai
 from neo4j.exceptions import ClientError
 
+from agent.period_filter import filterable
 from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, run_checked
 from text2cypher.llm import generate_cypher
 from text2cypher.prompt import build_input
@@ -105,4 +109,12 @@ def answer(ready, today=None, llm=None):
     except BadShape as e:
         return failed("bad_shape", cypher, str(e))
     out["total"] = count_total(cypher, params, deadline - monotonic()) if cut else len(rows)
-    return {"status": "ok", **out, "cypher": cypher}
+    return {"status": "ok", **out, "cypher": cypher, "period_unavailable": period_unavailable(ready, cypher)}
+
+
+def period_unavailable(ready, cypher):
+    """기간 필터를 못 쓰는 이유. 쓸 수 있으면 None."""
+    reason = filterable(ready)
+    if reason is None and "$period_from" not in cypher:
+        return "not_parameterized"
+    return reason
