@@ -106,7 +106,6 @@ JevE는 SKALA 과제 「엔티티 정규화 Agent와 관계형 인재 지식 그
 |:---:|:---:|:---:|
 | Macro F1 | **0.961** | 0.693 |
 | 완전 일치율 | **80.8%** | 21.7% |
-| Top 5 적중률 | **98.3%** | 89.2% |
 | 3회 결과 동일 | **39 / 40** | 23 / 40 |
 | 응답 시간 중앙값 / p95 | **2.61초 / 6.53초** | 14.92초 / 16.88초 |
 | 질문당 LLM 호출 | **평균 1.1회** | 58.5회 |
@@ -114,7 +113,7 @@ JevE는 SKALA 과제 「엔티티 정규화 Agent와 관계형 인재 지식 그
 
 </div>
 
-근거 경로 제시율은 91.0%이고, 그래프 근거를 만들지 않는 Text2Cypher 표 답변 3문항을 빼면 100%입니다. 실험 기록은 [jeve-agent `lab-HybridRAG`](https://github.com/JevExplore/jeve-agent/tree/lab-HybridRAG)에, 질문셋 설계는 [검색 방식 비교 질문셋](docs/search_compare_cases.md)에 있습니다.
+F1, 완전 일치율, 응답 시간, RAG 호출 수와 비용은 [`runs.json`](https://github.com/JevExplore/jeve-agent/blob/lab-HybridRAG/lab-HybridRAG/results/runs.json)에 남은 3회 실행(2026-12-10)의 평균입니다. 회차별 F1은 0.977, 0.952, 0.952였고, 응답 시간은 워밍업 1문항을 뺀 39문항 기준입니다. 3회 결과 동일 여부와 GraphDB 쪽 비용 추정은 같은 폴더의 [`numbers.json`](https://github.com/JevExplore/jeve-agent/blob/lab-HybridRAG/lab-HybridRAG/results/numbers.json) 값입니다. 실험 기록은 [jeve-agent `lab-HybridRAG`](https://github.com/JevExplore/jeve-agent/tree/lab-HybridRAG)에, 질문셋 설계는 [검색 방식 비교 질문셋](docs/search_compare_cases.md)에 있습니다.
 
 ## 전체 구성
 
