@@ -19,7 +19,7 @@
 
 정규화가 끝난 참여 이력을 Neo4j 인재 지식 그래프로 적재하고, 자연어 질문으로 그 그래프에서 사람을 찾는 검색 에이전트입니다. "국민은행 프로젝트를 수주했는데, 그 회사와 협업해 본 클라우드 개발자"처럼 물으면 질문을 조건 블록으로 나누고, 표현을 표준 코드로 맞춘 뒤 Cypher로 조회합니다. 결과에는 조건을 만족한 실제 그래프 경로가 근거로 붙습니다.
 
-JevE는 SKALA 과제 「엔티티 정규화 Agent와 관계형 인재 지식 그래프 (결정 모델(Jev) 기반)」로 만든 서비스입니다. LLM은 질문을 나누는 데만 쓰고, 사람을 고르는 일은 그래프 조회가 합니다. 그래서 같은 질문에는 같은 답이 나옵니다.
+JevE는 SKALA 과제 「엔티티 정규화 Agent와 관계형 인재 지식 그래프 (결정 모델(Jev) 기반)」로 만든 서비스입니다. LLM은 주로 질문을 나누는 데 쓰고, 사람을 고르는 일은 그래프 조회가 합니다. 그래서 같은 질문에는 같은 답이 나옵니다.
 
 [검색 흐름](#검색-흐름) · [그래프](#그래프) · [그래프 적재](#그래프-적재) · [결과](#결과) · [전체 구성](#전체-구성) · [실행](#실행)
 
@@ -79,7 +79,7 @@ JevE는 SKALA 과제 「엔티티 정규화 Agent와 관계형 인재 지식 그
 | Person, Project, Client, Program(사업 묶음), Domain, Skill | `PARTICIPATED_IN` (사람 → 프로젝트, 사내 이력) |
 | Role (참여 선의 역할 이름 조회용) | `PRE_HIRE_SERVED` (사람 → 고객사, 입사 전 이력) |
 | Meta (데이터·master 버전, 기준일) | `HAS_SKILL` (숙련도, 프로젝트 수) |
-| ProjectEmbedding (3072차원 벡터) | `WORKED_WITH` (참여 기간이 하루 이상 겹친 두 사람) |
+| ProjectEmbedding (3072차원 벡터) | `WORKED_WITH` (같은 프로젝트에서 참여 기간이 하루 이상 겹친 두 사람) |
 | | `FOR_CLIENT`, `IN_DOMAIN`, `IN_PROGRAM` (차수 순서) |
 
 </div>
@@ -91,7 +91,7 @@ JevE는 SKALA 과제 「엔티티 정규화 Agent와 관계형 인재 지식 그
 원본은 RDS이고 Neo4j는 파생본입니다. `jeve-graph-reload` CronJob이 5분마다 `python -m graph_load.load --live --outbox`를 돌립니다.
 
 - 정규화 워커가 `ops.outbox`에 남긴 변경 이벤트를 잡고, 데이터만 바뀌었으면 그 사람의 노드와 선만 고칩니다
-- master, 기준일, 임베딩 모델이 바뀌었거나 마지막 전체 적재 뒤 24시간이 지나면 전체를 다시 적재합니다
+- master, 기준일, 임베딩 모델이 바뀌었거나, 이벤트 없이 데이터가 바뀌었거나, 마지막 전체 적재 뒤 24시간이 지나면 전체를 다시 적재합니다
 - 전체 적재는 지우기부터 Meta 기록까지 한 트랜잭션이라, 중간에 실패해도 이전 그래프가 남습니다
 - 표 내용 해시가 Meta와 같으면 아무것도 하지 않습니다
 - 프로젝트·사업 이름 임베딩(`text-embedding-3-large`)은 이름이 바뀐 것만 새로 만듭니다
@@ -135,7 +135,7 @@ F1, 완전 일치율, 응답 시간, RAG 호출 수와 비용은 [`runs.json`](h
 
 ## 실행
 
-Python 3.11 기준입니다. `.env`에 Neo4j(`NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`), OpenAI(`OPENAI_API_KEY`), Jev(`TYPESAFE_API_KEY`), Redis(`REDIS_URL`) 값을 넣습니다. 사전은 RDS(`PG*`)에서 읽고, master는 그래프에서 읽습니다.
+Python 3.11 기준입니다. `.env`에 Neo4j(`NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`), OpenAI(`OPENAI_API_KEY`), Jev(`JEV_API_KEY`), Redis(`REDIS_URL`), 데이터 폴더(`DATA_DIR`) 값을 넣습니다. 사전은 RDS(`PG*`)에서 읽고, master는 그래프에서 읽습니다. `DATA_DIR` 폴더에 `nor_dict`, `n_master`가 있으면 그 파일을 대신 쓰고, 없어도 `DATA_DIR` 값은 있어야 합니다 (배포는 `/data`).
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
@@ -172,7 +172,7 @@ PR마다 CI가 `pytest tests`를 돌립니다. `main`에 머지되면 검색 에
 | `graph_load/` | RDS → Neo4j 적재, outbox 처리, 임베딩 |
 | `prompts/`, `schemas/` | 질문 분해·Text2Cypher 프롬프트, 분해 출력 스키마 |
 | `scripts/` | 질문 분해, 프로젝트 매칭, Text2Cypher 평가 |
-| `k8s/` | Neo4j StatefulSet, 에이전트, 전용 Redis, 재적재 CronJob |
+| `k8s/` | Neo4j StatefulSet, 에이전트, 전용 Redis, 재적재 CronJob과 수동 Job |
 
 </div>
 
