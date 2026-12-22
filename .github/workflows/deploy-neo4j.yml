@@ -1,15 +1,11 @@
 name: deploy-neo4j
 
-# Neo4j는 DB라 앱 코드 배포(deploy.yml)와 분리한다. 아래 파일이 바뀔 때만, 또는 사람이 직접 눌렀을 때만 돈다.
+# Neo4j는 DB라 앱 코드 배포(deploy.yml)와 분리한다. 지금은 AWS를 쓸 수 없어 자동 실행을 끄고, 사람이 직접 눌렀을 때만 돈다.
+# 배포할 환경이 생기면 push 트리거(branches: [main], paths: k8s/neo4j-statefulset.yaml, k8s/neo4j-service.yaml)를 다시 넣는다.
 # 파드 template이 바뀌는 변경은 파드를 한 번 재시작한다 (replica 1개라 그동안 검색, graph-reload 실패. 다음 주기에 복구).
-# 그래서 그런 변경은 사용이 적은 시간에 머지한다 (머지 때 자동 실행되는 이 배포가 실제 롤아웃). 주석만 바꾸면 재시작 없음.
+# 그래서 그런 변경은 사용이 적은 시간에 실행한다. 주석만 바꾸면 재시작 없음.
 # 수동 실행(workflow_dispatch)은 어느 브랜치에서 눌러도 항상 main을 checkout해 적용한다. 머지 전 변경은 적용되지 않고, 지금 main을 다시 적용하거나 복구할 때 쓴다.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'k8s/neo4j-statefulset.yaml'
-      - 'k8s/neo4j-service.yaml'
   workflow_dispatch:
 
 permissions:
