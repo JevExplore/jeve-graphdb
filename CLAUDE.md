@@ -7,7 +7,7 @@ JevE 그래프 레포. Neo4j 적재, 질의 정규화, Cypher 변환.
 - Python (`requirements.txt`)
 - 커밋 전 검사: `python -m pytest tests`. n_data(`DATA_DIR`)나 Neo4j가 있어야 도는 테스트는 없으면 건너뛴다. 로컬에서는 `.env`에 `DATA_DIR`를 넣고 돌린다
 - PR에서 `ci.yml`이 `pytest tests`를 돌린다. CI에는 n_data와 Neo4j가 없어서 그 테스트는 건너뛴다
-- `main`에 push되면 `deploy.yml`이 검색 에이전트를 배포한다. 머지가 곧 배포다. `k8s/`에는 Neo4j, 에이전트, 재적재 Job·CronJob 매니페스트가 있다. Neo4j 매니페스트(`neo4j-statefulset.yaml`, `neo4j-service.yaml`)는 main에서 바뀌면 `deploy-neo4j.yml`이 따로 적용하고(파드 재시작 가능, 사용이 적은 시간에 머지), 재적재 CronJob은 이미지만 `deploy.yml`이 맞추며 매니페스트와 Job은 수동 적용이다
+- 자동 배포는 꺼 뒀다(AWS를 쓸 수 없음). `main`에 머지해도 배포가 돌지 않고, 배포할 때는 Actions에서 `deploy`를 `main`으로 수동 실행한다. 검색 에이전트는 `deploy.yml`이 배포한다. `k8s/`에는 Neo4j, 에이전트, 재적재 Job·CronJob 매니페스트가 있다. Neo4j 매니페스트(`neo4j-statefulset.yaml`, `neo4j-service.yaml`)는 `deploy-neo4j.yml`을 수동 실행해 따로 적용하고(파드 재시작 가능, 사용이 적은 시간에 실행), 재적재 CronJob은 이미지만 `deploy.yml`이 맞추며 매니페스트와 Job은 수동 적용이다
 
 ## 협업 규칙 (JevE 레포 공통)
 
@@ -42,7 +42,7 @@ JevE 그래프 레포. Neo4j 적재, 질의 정규화, Cypher 변환.
    - 머지 커밋 제목은 `[타입] 핵심 변경 요약 (#PR번호)` 형식으로 한다 (레포 기본 설정 `PR_TITLE` + `BLANK`와 동일)
    - 머지 커밋 본문은 기본으로 비운다 (PR 본문·체크리스트·CodeRabbit 주석을 복사하지 않음). 변경 축이 여러 개라 부연이 필요할 때만 핵심 1~3줄을 개조식으로 적는다
    - CLI 머지: `gh pr merge <PR번호> --merge --subject "<PR 제목> (#<PR번호>)" --body ""`
-   - `main`에 push되면 배포가 도는 레포가 있다(레포 정보 참고). 그 레포는 머지가 곧 배포다
+   - 머지해도 배포는 돌지 않는다. 자동 배포는 꺼 뒀고, 배포할 때는 Actions에서 `deploy`를 `main`으로 수동 실행한다(레포 정보 참고)
 8. **정리.** 머지 후 연결한 이슈가 닫혔는지 확인한다. `main`으로 옮겨 pull한다. 원격, 로컬 브랜치 삭제는 물어보고 한다
 
 본문은 임시 파일에 쓰고 `--body-file`로 넘긴다.
