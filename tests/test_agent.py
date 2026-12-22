@@ -375,6 +375,12 @@ def test_details_without_people_skips_partners(monkeypatch):
     assert out["people"] == [] and out["context"]["program"] == {"code": "B0001", "name": "이름"}
 
 
+def test_people_beyond_evidence_limit():
+    """기간별 결과의 사람까지 더하면 100명을 넘는데 근거 그래프(paths)에는 앞 100명만 있다. 나머지는 카드에서 빼고 오류를 내지 않는다 (#200)."""
+    found = evidence(["V0001"])
+    assert [p["person_id"] for p in result.people(["V0001", "V0167"], found, None)] == ["V0001"]
+
+
 def test_people_skips_missing_node():
     """검색한 뒤 그래프를 다시 적재해 사람 노드가 사라져도 나머지 카드는 준다."""
     found = evidence(["V0001", "V0002"])
