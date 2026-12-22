@@ -147,14 +147,20 @@ python -m pytest tests
 
 `INTERNAL_API_TOKEN`이 비어 있으면 로컬로 보고 토큰을 확인하지 않습니다. n_data(`DATA_DIR`)나 Neo4j가 있어야 하는 테스트는 없으면 건너뜁니다.
 
-실제 데이터가 없으면 가상 데이터로 그래프를 채웁니다. 이름과 이력을 코드로 만든 것이라 실제 인물과 관련이 없고, CI도 이 데이터로 그래프 테스트를 돌립니다. `load`는 그 Neo4j의 그래프를 지우고 다시 만들어서 이 컴퓨터의 주소만 받습니다.
+실제 데이터가 없으면 가상 데이터로 그래프를 채웁니다. 이름과 이력을 코드로 만든 것이라 실제 인물과 관련이 없고, CI도 이 데이터로 그래프 테스트를 돌립니다. `load`는 그 Neo4j의 그래프를 지우고 다시 만듭니다. 그래서 이 컴퓨터의 주소만 받고, 가상 데이터가 아닌 그래프가 들어 있으면 멈춥니다.
 
 ```bash
 python -m tests.fixtures.synthetic build /tmp/jeve-synthetic
 NEO4J_PASSWORD=<로컬 비밀번호> python -m tests.fixtures.synthetic load /tmp/jeve-synthetic --uri bolt://localhost:7687
 ```
 
-OpenAI, Jev 키가 없으면 `.env`에 `LLM_MODE=recorded`와 `DATA_DIR=/tmp/jeve-synthetic/n_data`를 넣습니다. 외부 모델을 부르지 않고 `tests/decompose_cases*.json`의 질문 128개를 적어 둔 정답으로 해석합니다. 이 중 97개는 결과까지 나오고, 나머지는 데이터에 없는 정보이거나 키가 필요하다고 안내합니다. 정답을 그대로 쓰는 것이라 해석 정확도를 재는 데는 쓸 수 없습니다.
+OpenAI, Jev 키가 없으면 실행할 때 `LLM_MODE=recorded`와 가상 데이터의 `DATA_DIR`를 줍니다. `.env`에 넣으면 실제 이름을 보는 테스트까지 가상 데이터로 돌아 실패하니 실행 명령에만 붙입니다.
+
+```bash
+LLM_MODE=recorded DATA_DIR=/tmp/jeve-synthetic/n_data uvicorn agent.server:app --port 8000
+```
+
+이 모드는 외부 모델을 부르지 않고 `tests/decompose_cases*.json`의 질문 128개를 적어 둔 정답으로 해석합니다. 이 중 97개는 결과까지 나오고, 나머지는 데이터에 없는 정보이거나 키가 필요하다고 안내합니다. 정답을 그대로 쓰는 것이라 해석 정확도를 재는 데는 쓸 수 없습니다.
 
 <div align="center">
 

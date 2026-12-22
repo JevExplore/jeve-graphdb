@@ -70,6 +70,7 @@ load_dotenv(ROOT / ".env")
 log = logging.getLogger(__name__)
 if recorded.enabled():
     log.warning("LLM_MODE=recorded: OpenAI, Jev를 부르지 않고 미리 적어 둔 정답으로만 답함")
+    recorded.answers()  # 정답 파일(tests/)이 없는 배포 이미지면 여기서 멈춘다. 놔두면 질문마다 외부 장애(UPSTREAM_FAILED)처럼 보인다
 executor = ThreadPoolExecutor()
 app = FastAPI()
 
