@@ -5,7 +5,8 @@
 
 - 이름은 catalog.json, 이력은 고정 seed로 무작위로 만든다. 실제 이력은 쓰지 않는다
 - 한 원본(World)에서 두 형식을 만들어서, 그래프 결과(rds/ → Neo4j)와 직접 계산한 결과(tests/reference.py가 읽는 n_data/)를 비교할 수 있다
-- load는 적재 대상의 그래프를 지우고 다시 만들기 때문에 이 컴퓨터의 Neo4j에만 된다. 계정은 NEO4J_USER, NEO4J_PASSWORD
+- load는 적재 대상의 그래프를 지우고 다시 만들기 때문에 이 컴퓨터의 Neo4j에만, 비어 있거나 가상 데이터가 든 그래프에만 된다.
+  계정은 NEO4J_USER, NEO4J_PASSWORD
 - 날짜 없는 참여, 종료일 없는 참여, 예정 종료, 고객사 없는 입사 전 이력도 조금씩 넣는다
 """
 import argparse
@@ -302,6 +303,15 @@ def build(folder, seed=SEED):
     return folder
 
 
+def refuse_other_graph(session):
+    """가상 데이터가 아닌 그래프가 들어 있으면 멈춘다. 공용 Neo4j에 포트포워딩으로 붙으면 주소가 127.0.0.1이라 주소만으로는 못 막는다."""
+    row = session.run("OPTIONAL MATCH (m:Meta) WITH collect(coalesce(m.source, '출처 없음')) AS sources "
+                      "RETURN sources, EXISTS { MATCH (n) } AS filled").single()
+    if row["filled"] and set(row["sources"]) != {"synthetic"}:
+        raise SystemExit(f"가상 데이터가 아닌 그래프가 들어 있어 멈춤 (Meta.source: {', '.join(row['sources'])}). "
+                         "로컬 그래프가 맞으면 직접 비운 뒤 다시 실행")
+
+
 def load_graph(folder, uri):
     """rds/ CSV → Neo4j. 운영 적재(graph_load.load)와 같은 규칙, 같은 쓰기 함수를 쓰고 임베딩만 뺀다 (OpenAI 키가 필요해서)."""
     from neo4j import GraphDatabase
@@ -312,6 +322,7 @@ def load_graph(folder, uri):
     graph = rules.build(tables)
     auth = (os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"])
     with GraphDatabase.driver(uri, auth=auth) as driver, driver.session() as session:
+        refuse_other_graph(session)
         load.write(session, graph, {**load.meta(tables, BASE_DATE.isoformat()), "source": "synthetic"}, embeddings=None)
     print(load.summary(graph))
 
