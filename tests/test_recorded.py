@@ -1,5 +1,8 @@
 """LLM 키 없이 도는 녹화 응답 모드 (#198). 이름과 사전은 가상 데이터(tests/fixtures/synthetic.py)를 쓴다."""
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -96,6 +99,17 @@ def test_program_members(conditions, expected):
 def test_program_members_unknown_condition():
     with pytest.raises(recorded.NeedsKey):
         recorded.members("22년", {"P1": "KEPLA 1차"})
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_server_stops_without_answer_files(tmp_path, found):
+    """정답 파일이 없는 배포 이미지에서 이 모드로 띄우면 시작하다 멈추고, 무엇이 없는지 보인다."""
+    code = "from pathlib import Path; from query_normalization import recorded; "
+    code += "" if found else f"recorded.ROOT = Path({str(tmp_path)!r}); "
+    got = subprocess.run([sys.executable, "-c", code + "import agent.server"], cwd=recorded.ROOT, capture_output=True, text=True,
+                         env={**os.environ, "LLM_MODE": "recorded"})
+    assert (got.returncode == 0) == found
+    assert found or "decompose_cases.json" in got.stderr
 
 
 def test_keys_are_optional_only_in_this_mode(monkeypatch):
