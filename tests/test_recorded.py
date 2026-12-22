@@ -127,11 +127,11 @@ def search(monkeypatch):
 
 
 def test_search_with_follow_up_on_graph(search):
-    """D02 다음에 "그중에 PM만"(D34). 이어 물은 결과는 앞 결과 안에 있다."""
-    status, first = search(CASES["D02"]["question"])
+    """R01 "자바 최소 5년 이상" 다음에 "그중에 제2금융 경험 있는 사람만"(R29). 이어 물은 결과는 앞 결과 안에 있다."""
+    status, first = search(CASES["R01"]["question"])
     assert status == 200 and first["status"] == "ready" and first["people"]
-    status, second = search(CASES["D34"]["question"], first["session_id"])
-    assert status == 200 and second["status"] == "ready"
+    status, second = search(CASES["R29"]["question"], first["session_id"])
+    assert status == 200 and second["status"] == "ready" and second["people"]
     assert {r["person_id"] for r in second["rows"]} < {r["person_id"] for r in first["rows"]}
 
 
