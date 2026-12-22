@@ -9,7 +9,6 @@ from functools import cache
 from cypher_conversion.build import DAYS_PER_YEAR
 from query_normalization.data import data_dir, read
 
-
 TODAY = None  # answer(today=...)로 정한다. 없으면 실제 오늘
 
 

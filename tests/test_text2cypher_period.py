@@ -2,11 +2,11 @@
 import pytest
 
 from cypher_conversion.build import FILTER_IN_HOUSE
+from tests.test_text2cypher_answer import fake_run, llm
 from text2cypher import answer as answer_module
 from text2cypher.answer import answer
 from text2cypher.period import expand
 from text2cypher.prompt import SYSTEM_PROMPT, build_input
-from tests.test_text2cypher_answer import FakeLLM, fake_run, llm
 
 
 def v(*codes):

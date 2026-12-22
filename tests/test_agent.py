@@ -12,9 +12,9 @@ from neo4j.exceptions import ClientError, ServiceUnavailable
 from neo4j.time import Date
 from pydantic import TypeAdapter
 
+import cypher_conversion.run
 from agent import result, server
 from agent.response import End, Ready
-import cypher_conversion.run
 from query_normalization import pipeline, projects
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}

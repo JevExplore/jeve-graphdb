@@ -9,8 +9,9 @@ from neo4j.exceptions import ServiceUnavailable
 from neo4j.time import Date
 from pydantic import ValidationError
 
-from agent import result as result_mod, server
-from tests.test_agent import FakeRedis, SKT, TTL, evidence, output
+from agent import result as result_mod
+from agent import server
+from tests.test_agent import SKT, TTL, FakeRedis, evidence, output
 from text2cypher import guard
 from text2cypher.guard import CypherRejected, check_cypher
 

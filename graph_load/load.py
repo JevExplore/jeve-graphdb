@@ -29,7 +29,7 @@ from datetime import date
 
 from graph_load import embed, outbox, rules
 from graph_load.compare import save, to_file
-from graph_load.rds import TABLES, read_csv_dir, read_live
+from graph_load.rds import read_csv_dir, read_live
 
 BATCH = 1000
 PERSON_FIELDS = ("person_id", "person_name", "start_year", "ax_start_year")  # rules.person이 Person 노드에 쓰는 칸 (revision은 안 씀)
@@ -368,6 +368,7 @@ def run(args, claimed=None, failed=()):
 
     from dotenv import load_dotenv
     from neo4j import GraphDatabase
+
     from query_normalization.data import ROOT
 
     load_dotenv(ROOT / ".env")

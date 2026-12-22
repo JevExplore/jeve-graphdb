@@ -5,8 +5,19 @@ from collections import defaultdict
 from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, check_block, check_query, or_groups
 from query_normalization import jev, projects, recorded, timing
 from query_normalization.decompose import decompose, to_json
-from query_normalization.matching import (MASTER_FIELDS, Unsupported, find_name, has_person, lookup_key, match,
-                                          match_names, mentioned, parts, spans, value_objects)
+from query_normalization.matching import (
+    MASTER_FIELDS,
+    Unsupported,
+    find_name,
+    has_person,
+    lookup_key,
+    match,
+    match_names,
+    mentioned,
+    parts,
+    spans,
+    value_objects,
+)
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
