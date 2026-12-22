@@ -146,6 +146,13 @@ python -m pytest tests
 
 `INTERNAL_API_TOKEN`이 비어 있으면 로컬로 보고 토큰을 확인하지 않습니다. n_data(`DATA_DIR`)나 Neo4j가 있어야 하는 테스트는 없으면 건너뜁니다.
 
+실제 데이터가 없으면 가상 데이터로 그래프를 채웁니다. 이름과 이력을 코드로 만든 것이라 실제 인물과 관련이 없고, CI도 이 데이터로 그래프 테스트를 돌립니다. `load`는 그 Neo4j의 그래프를 지우고 다시 만들어서 이 컴퓨터의 주소만 받습니다.
+
+```bash
+python -m tests.fixtures.synthetic build /tmp/jeve-synthetic
+NEO4J_PASSWORD=<로컬 비밀번호> python -m tests.fixtures.synthetic load /tmp/jeve-synthetic --uri bolt://localhost:7687
+```
+
 <div align="center">
 
 | API | 내용 |
