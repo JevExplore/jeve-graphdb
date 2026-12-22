@@ -22,6 +22,7 @@ import openai
 from neo4j.exceptions import ClientError
 
 from agent.period_filter import filterable
+from query_normalization import recorded
 from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, run_checked
 from text2cypher.llm import generate_cypher
 from text2cypher.prompt import build_input
@@ -35,6 +36,7 @@ MESSAGES = {
     "query_error": f"질문을 조회 문장으로 바꾸지 못했어요. {SPLIT}",
     "bad_shape": f"질문을 조회 문장으로 바꾸지 못했어요. {SPLIT}",
     "timeout": "조회가 너무 오래 걸려 멈췄어요. 조건을 좁혀서 다시 물어봐 주세요.",
+    "needs_key": recorded.NO_LLM,
     "empty": "조건에 맞는 결과를 찾지 못했어요. 조건을 바꾸거나 나눠서 물어봐 주세요.",
 }
 # 질문 탓으로 보는 Neo4j 오류. 이 밖의 오류(인증, DB 이름, 서버 상태 등)는 장애라 넘긴다
@@ -83,6 +85,8 @@ def answer(ready, today=None, llm=None):
     message, params = build_input(ready, today)
     try:
         cypher, _ = generate_cypher(message, llm)
+    except recorded.NeedsKey:
+        return failed("needs_key")
     except openai.APITimeoutError as e:
         return failed("llm_timeout", detail=str(e))
     except (json.JSONDecodeError, KeyError, TypeError) as e:  # 약속한 모양이 아닌 답

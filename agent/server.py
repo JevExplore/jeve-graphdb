@@ -34,7 +34,7 @@ from agent.result import details, related
 from cypher_conversion.build import build_cypher, check_block
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
-from query_normalization import data, pipeline, timing
+from query_normalization import data, pipeline, recorded, timing
 from query_normalization.data import ROOT
 from query_normalization.matching import FIELDS
 from text2cypher.answer import answer, count_total, period_unavailable, query_failure
@@ -68,6 +68,8 @@ PersonCode = Annotated[str, Field(pattern=r"^V[0-9]{1,10}$")]
 
 load_dotenv(ROOT / ".env")
 log = logging.getLogger(__name__)
+if recorded.enabled():
+    log.warning("LLM_MODE=recorded: OpenAI, Jev를 부르지 않고 미리 적어 둔 정답으로만 답함")
 executor = ThreadPoolExecutor()
 app = FastAPI()
 
@@ -123,7 +125,7 @@ async def health():
 def ready():
     """요청을 받을 수 있는지(readiness). 필수 설정이 다 있고 세션 Redis에 인증까지 되는지 본다.
     Neo4j, OpenAI, Jev는 요청마다 오류 키(UPSTREAM_FAILED)로 알려 주니 여기서는 안 본다."""
-    if missing := [k for k in REQUIRED if not os.getenv(k)]:
+    if missing := missing_settings(REQUIRED):
         log.error("설정 없음: %s", ", ".join(missing))
         return JSONResponse({"status": "unavailable"}, status_code=503)
     try:
@@ -226,11 +228,16 @@ def get_person_projects(
     return dispatch(work, x_internal_token, required=required)
 
 
+def missing_settings(required):
+    optional = recorded.KEYS if recorded.enabled() else ()
+    return [k for k in required if k not in optional and not os.getenv(k)]
+
+
 def dispatch(work, token, required=REQUIRED):
     """내부 토큰·설정 확인 후 제한 시간 안에 work를 실행한다."""
     if not authorized(token):
         return error("UNAUTHORIZED")
-    if missing := [k for k in required if not os.getenv(k)]:
+    if missing := missing_settings(required):
         log.error("설정 없음: %s", ", ".join(missing))
         return error("CONFIG_MISSING")
     future = executor.submit(work)

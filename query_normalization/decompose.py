@@ -6,6 +6,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from openai import OpenAI
 
+from query_normalization import recorded
+
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = "gpt-6-luna"
 SCHEMA = json.loads((ROOT / "schemas/decompose_output.schema.json").read_text(encoding="utf-8"))
@@ -74,11 +76,15 @@ def clean(node):
 
 @cache
 def default_client():
+    if recorded.enabled():
+        raise recorded.NeedsKey(recorded.NO_LLM)
     load_dotenv(ROOT / ".env", override=True)
     return OpenAI(timeout=10, max_retries=1)
 
 
 def decompose(question, previous=None, model=MODEL, effort=None, missing=(), today=None):
+    if recorded.enabled():
+        return recorded.decompose(question, previous), None
     response = default_client().responses.create(
         model=model,
         instructions=SYSTEM_PROMPT,
