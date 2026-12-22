@@ -5,7 +5,10 @@ import pytest
 
 from graph_load import load, rules
 from graph_load.rds import read_csv_dir
+from query_normalization import data
+from tests import reference
 from tests.fixtures import synthetic
+from tests.test_cypher import AS_OF, CASES
 
 
 @pytest.fixture(scope="module")
@@ -35,6 +38,23 @@ def test_has_irregular_lines(tables):
     assert any(p["period_end_type"] == "planned" for p in lines)
     assert any(p["pre_hire"] == "t" and not p["client_id"] for p in lines)
     assert any(s["segment_no"] == "2" for s in tables["participation_segment"])
+
+
+def test_every_case_has_an_answer(tmp_path, monkeypatch):
+    """test_same_as_reference가 빈 결과끼리 비교하지 않게, 모든 조건에 맞는 사람이 있다."""
+    folder = synthetic.build(tmp_path) / "n_data"
+    monkeypatch.setattr(data, "data_dir", lambda: folder)
+    monkeypatch.setattr(reference, "data_dir", lambda: folder)
+    caches = (reference.data, reference.coworkers)
+    for cached in caches:
+        cached.cache_clear()
+    try:
+        empty = [name for name, query in CASES.items()
+                 if not (rows := reference.answer(query, today=AS_OF)) or not rows[0].get("people", rows[0].get("count", 1))]
+    finally:
+        for cached in caches:
+            cached.cache_clear()
+    assert empty == []
 
 
 def test_load_only_to_this_computer(tmp_path):

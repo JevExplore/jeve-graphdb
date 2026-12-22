@@ -36,11 +36,12 @@ STACKS = {
     "아키텍트": ("언어", "프레임워크", "클라우드", "미들웨어", "데이터 처리"),
 }
 POPULAR = {"Java": 6, "Python": 5, "Spring": 4, "Spring Boot": 4, "Oracle": 5, "Redis": 3, "Kubernetes": 4, "Linux": 3}
-PRE_HIRE_ONLY = "S0096"  # V0001이 입사 전에만 쓴 기술. 사내에서는 V0002, V0003만 쓴다
+RARE_SKILL, RARE_USERS = "S0096", ("V0002", "V0003", "V0017")  # V0001은 입사 전에만, 이 세 사람은 사내에서 쓴 기술
 # 사람마다 꼭 참여하는 사업. test_cypher.py의 함께 일함, 전 단계 조건이 빈 결과가 되지 않게 한다
 CORE_TEAMS = {
     "B0003": ("V0001", "V0011", "V0012"), "B0011": ("V0013", "V0014"), "B0012": ("V0001", "V0003", "V0015", "V0016"),
     "B0017": ("V0001", "V0002", "V0017"), "B0036": ("V0010", "V0018", "V0152"), "B0037": ("V0010", "V0018", "V0019"),
+    "B0005": ("V0010", "V0018", "V0020"), "B0006": ("V0010", "V0019", "V0020"),  # 통신(D0001). 위 두 사업은 다른 도메인
 }
 
 
@@ -105,12 +106,12 @@ class World:
                 people[code].update(career=date(1999, 3, 1), hire=date(2006, 3, 1), team="개발")
         java, python = self.skill_id["Java"], self.skill_id["Python"]
         people["V0001"]["stack"] = list(dict.fromkeys([java, python, *people["V0001"]["stack"]]))
-        for code in ("V0002", "V0003"):
-            people[code]["stack"].append(PRE_HIRE_ONLY)
+        for code in RARE_USERS:
+            people[code]["stack"].append(RARE_SKILL)
         return people
 
     def pick_stack(self, team):
-        pool = [s for s in CATALOG["skills"] if s["category"] in STACKS[team] and s["id"] != PRE_HIRE_ONLY]
+        pool = [s for s in CATALOG["skills"] if s["category"] in STACKS[team] and s["id"] != RARE_SKILL]
         weights = [POPULAR.get(s["name"], 1) for s in pool]
         return list(dict.fromkeys(s["id"] for s in self.rng.choices(pool, weights, k=self.rng.randint(4, 9))))
 
@@ -164,7 +165,7 @@ class World:
                 end = min(start + timedelta(days=self.rng.randint(150, 700)), person["hire"] - timedelta(days=1))
                 client = self.rng.choice([*self.clients, None])  # 고객사를 모르는 줄은 그래프에 선이 안 생긴다
                 self.add_line(code, start, end, None, client_id=client)
-        unix_c = [PRE_HIRE_ONLY, self.skill_id["Pro*C"]]
+        unix_c = [RARE_SKILL, self.skill_id["Pro*C"]]
         self.add_line("V0001", date(2002, 4, 1), date(2005, 6, 30), None, client_id="C0014", techs=unix_c)
         self.add_line("V0020", date(2000, 1, 1), date(2003, 12, 31), None, client_id="C0016", techs=unix_c)
         self.people["V0020"].update(career=date(1999, 3, 1), hire=max(self.people["V0020"]["hire"], date(2004, 3, 1)))

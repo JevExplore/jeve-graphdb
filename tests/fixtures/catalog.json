@@ -102,11 +102,13 @@
   "programs": [
     {"id": "B0001", "client_id": "C0006", "name": "디지털 창구 전환", "projects": ["디지털 창구 전환 1단계", "디지털 창구 전환 2단계"]},
     {"id": "B0003", "client_id": "C0007", "name": "KEPLA", "projects": ["KEPLA 1차", "KEPLA 2차", "KEPLA 3차", "KEPLA 4차", "KEPLA 고도화 1차", "KEPLA 고도화 2차", "KEPLA 고도화 3차"]},
+    {"id": "B0005", "client_id": "C0003", "name": "요금 정산 통합", "projects": ["요금 정산 통합 1차", "요금 정산 통합 2차"]},
+    {"id": "B0006", "client_id": "C0002", "name": "방송 정산 통합", "projects": ["방송 정산 통합 1차", "방송 정산 통합 2차"]},
     {"id": "B0011", "client_id": "C0001", "name": "VEKTA", "projects": ["VEKTA 1차", "VEKTA 2차", "VEKTA 3차", "VEKTA 4차"]},
     {"id": "B0012", "client_id": "C0009", "name": "SOFA", "projects": ["SOFA 1단계", "SOFA 2단계", "SOFA 3단계"]},
     {"id": "B0017", "client_id": "C0015", "name": "NEXOLA", "projects": ["NEXOLA 1차", "NEXOLA 2차", "NEXOLA 3차"]},
-    {"id": "B0036", "client_id": "C0001", "name": "MIRAK", "projects": ["MIRAK 1차", "MIRAK 2차", "MIRAK 3차"]},
-    {"id": "B0037", "client_id": "C0002", "name": "방송 정산 통합", "projects": ["방송 정산 통합 1차", "방송 정산 통합 2차"]},
+    {"id": "B0036", "client_id": "C0005", "name": "MIRAK", "projects": ["MIRAK 1차", "MIRAK 2차", "MIRAK 3차"]},
+    {"id": "B0037", "client_id": "C0013", "name": "카드 심사 자동화", "projects": ["카드 심사 자동화 1차", "카드 심사 자동화 2차"]},
     {"id": "B0040", "client_id": "C0012", "name": "차세대 부품 물류", "projects": ["차세대 부품 물류 1차", "차세대 부품 물류 2차"]}
   ],
   "extra_projects": [
