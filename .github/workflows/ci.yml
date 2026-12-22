@@ -54,11 +54,15 @@ jobs:
           python -m tests.fixtures.synthetic build "$RUNNER_TEMP/synthetic"
           python -m tests.fixtures.synthetic load "$RUNNER_TEMP/synthetic" --uri "$NEO4J_URI"
 
+      # SKIP_ALLOWED(tests/conftest.py): 허용한 것 말고 건너뛴 테스트가 있으면 실패. 접속이나 경로가 틀려도 통과하는 일을 막는다
       - name: 전체 테스트
+        env:
+          SKIP_ALLOWED: needs_data
         run: python -m pytest tests -q -rs
 
       # n_data 자리에 가상 데이터를 주면 다른 needs_data 테스트는 실제 이름이 없어 실패하므로 이 비교만 돌린다
       - name: 그래프 결과를 직접 계산한 결과와 비교
         env:
           DATA_DIR: ${{ runner.temp }}/synthetic/n_data
+          SKIP_ALLOWED: none
         run: python -m pytest tests/test_cypher.py -q -k test_same_as_reference
