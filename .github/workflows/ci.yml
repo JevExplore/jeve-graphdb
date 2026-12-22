@@ -1,5 +1,5 @@
-# PR에서 단위 테스트를 돌린다. n_data(S3)와 Neo4j가 필요한 테스트는 CI에 없어서 건너뛰고(tests/conftest.py의 needs_data, Neo4j 접속 실패)
-# 로컬에서 돌린다. 배포(deploy.yml)는 main 머지로 돌고, 테스트는 이 PR 단계에서 막는다.
+# PR에서 테스트를 돌린다. Neo4j 컨테이너에 가상 데이터(tests/fixtures/synthetic.py)를 적재해서 그래프 테스트도 같이 돈다.
+# 실제 n_data의 이름, 사전을 보는 테스트(tests/conftest.py의 needs_data)만 CI에서 건너뛴다. 배포(deploy.yml)는 수동 실행이고, 테스트는 이 PR 단계에서 막는다.
 name: CI
 
 on:
@@ -21,7 +21,20 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    services:
+      neo4j:
+        image: neo4j:5.26-community  # k8s/neo4j-statefulset.yaml과 같은 버전
+        env:
+          NEO4J_AUTH: neo4j/ci-only-password
+        ports: ['7687:7687']
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p ci-only-password 'RETURN 1'"
+          --health-interval 5s --health-timeout 10s --health-retries 20
+    env:
+      NEO4J_URI: bolt://127.0.0.1:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ci-only-password  # 이 job 안에서만 뜨는 컨테이너
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,5 +49,16 @@ jobs:
       - name: 의존성 설치
         run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
 
-      - name: 단위 테스트
-        run: python -m pytest tests -q
+      - name: 가상 데이터 적재
+        run: |
+          python -m tests.fixtures.synthetic build "$RUNNER_TEMP/synthetic"
+          python -m tests.fixtures.synthetic load "$RUNNER_TEMP/synthetic" --uri "$NEO4J_URI"
+
+      - name: 전체 테스트
+        run: python -m pytest tests -q -rs
+
+      # n_data 자리에 가상 데이터를 주면 다른 needs_data 테스트는 실제 이름이 없어 실패하므로 이 비교만 돌린다
+      - name: 그래프 결과를 직접 계산한 결과와 비교
+        env:
+          DATA_DIR: ${{ runner.temp }}/synthetic/n_data
+        run: python -m pytest tests/test_cypher.py -q -k test_same_as_reference
