@@ -328,4 +328,9 @@ def test_co_participants_on_graph(run_cypher):
                     ELSE COUNT { MATCH (p)-[w:WORKED_WITH]-(o:Person) WHERE j.id IN w.project_ids RETURN DISTINCT o } END
                AS expected""", {})
     got = {e["id"]: e["attrs"]["co_participant_count"] for e in edges([r["e"] for r in rows])}
-    assert got == {f"{r['e']['source']}-PARTICIPATED_IN-{r['e']['target']}": r["expected"] for r in rows}
+    expected = {}
+    for r in rows:  # 같은 프로젝트에 두 번 참여했으면 선 하나로 합쳐진다. 날짜 있는 줄이 하나라도 있으면 센다
+        key = f"{r['e']['source']}-PARTICIPATED_IN-{r['e']['target']}"
+        if expected.get(key) is None:
+            expected[key] = r["expected"]
+    assert got == expected
