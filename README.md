@@ -146,6 +146,13 @@ python -m pytest tests
 
 `INTERNAL_API_TOKEN`이 비어 있으면 로컬로 보고 토큰을 확인하지 않습니다. n_data(`DATA_DIR`)나 Neo4j가 있어야 하는 테스트는 없으면 건너뜁니다.
 
+실제 데이터가 없으면 가상 데이터로 그래프를 채웁니다. 이력은 전부 코드로 만든 무작위 값이고, 이름도 테스트 질문에 나오는 몇 명을 빼면 지어낸 것입니다. CI도 이 데이터로 그래프 테스트를 돌립니다. `load`는 그 Neo4j의 그래프를 지우고 다시 만듭니다. 그래서 이 컴퓨터의 주소만 받고, 가상 데이터가 아닌 그래프가 들어 있으면 멈춥니다. `build`도 이 명령이 만들지 않은 `rds/`, `n_data/`가 이미 있으면 멈춥니다. 나중에 실제 n_data를 받으면 이 명령이 만든 폴더를 지우고 넣습니다. 위에 덮어 두면 다음 `build`가 막지 못합니다.
+
+```bash
+python -m tests.fixtures.synthetic build /tmp/jeve-synthetic
+NEO4J_PASSWORD=<로컬 비밀번호> python -m tests.fixtures.synthetic load /tmp/jeve-synthetic --uri bolt://localhost:7687
+```
+
 <div align="center">
 
 | API | 내용 |
@@ -159,7 +166,7 @@ python -m pytest tests
 
 </div>
 
-PR마다 CI가 `pytest tests`를 돌립니다. 배포는 `deploy.yml`이 검색 에이전트를 올리고 재적재 CronJob의 이미지를 맞추며, Neo4j 매니페스트는 `deploy-neo4j.yml`이 따로 적용합니다. 프로젝트 기간에는 `main`에 머지될 때마다 돌았고, 지금은 수동 실행만 남겨 뒀습니다.
+PR마다, 그리고 `main`에 머지된 뒤에 CI가 `pytest tests`를 돌립니다. 배포는 `deploy.yml`이 검색 에이전트를 올리고 재적재 CronJob의 이미지를 맞추며, Neo4j 매니페스트는 `deploy-neo4j.yml`이 따로 적용합니다. 프로젝트 기간에는 `main`에 머지될 때마다 돌았고, 지금은 수동 실행만 남겨 뒀습니다.
 
 <div align="center">
 
