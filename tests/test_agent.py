@@ -255,7 +255,7 @@ def test_eval_timings_only_when_asked(agent):
     plain_status, plain = question("SKT 프로젝트 한 사람")
     assert status == plain_status == 200 and "timings" not in plain
     assert without_session(timed) == without_session(plain)
-    assert set(timings) == {"prepare", "decompose", "normalize", "query", "evidence", "total", "decompose_calls"}
+    assert set(timings) == {"prepare", "decompose", "normalize", "query", "rank", "evidence", "total", "decompose_calls"}
     assert timings["decompose_calls"] == 1 and all(v >= 0 for v in timings.values())
     assert timings["decompose"] + timings["query"] <= timings["total"] + 0.002  # 단계마다 따로 반올림
 
@@ -291,10 +291,11 @@ def test_eval_stage_times(agent, monkeypatch):
     monkeypatch.setattr(pipeline, "decompose", lambda *_, **__: step(2, (output(found), None)))
     monkeypatch.setattr(pipeline, "missing_names", lambda *_: step(3, next(missing)))
     monkeypatch.setattr(server, "run_cypher", lambda *_: step(4, []))
+    monkeypatch.setattr(server, "arrange", lambda rows, *_: step(8, (rows, "name")))
     monkeypatch.setattr(server, "details", lambda *args: step(5, details(*args)))
     status, body, timings = timed_question("아무 질문")
     assert status == 200 and body["status"] == "ready"
-    assert timings == {"prepare": 1, "decompose": 4, "normalize": 6, "query": 4, "evidence": 5, "total": 20,
+    assert timings == {"prepare": 1, "decompose": 4, "normalize": 6, "query": 4, "rank": 8, "evidence": 5, "total": 28,
                        "decompose_calls": 2}
 
     # total은 실행기 대기(7초)를 넣고 세션 저장(11초)은 뺀다
@@ -304,7 +305,7 @@ def test_eval_stage_times(agent, monkeypatch):
     monkeypatch.setattr(server.executor, "submit", lambda work: step(7, None) or submit(work))
     monkeypatch.setattr(server, "save", lambda *args: step(11, None) or save(*args))
     _, _, timings = timed_question("아무 질문")
-    assert timings["total"] == 7 + 1 + 2 + 3 + 4 + 5 and elapsed - before == timings["total"] + 11
+    assert timings["total"] == 7 + 1 + 2 + 3 + 4 + 8 + 5 and elapsed - before == timings["total"] + 11
 
 
 def test_eval_timings_header(agent, monkeypatch):

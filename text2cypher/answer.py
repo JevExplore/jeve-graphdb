@@ -26,7 +26,7 @@ from query_normalization import recorded
 from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, run_checked
 from text2cypher.llm import generate_cypher
 from text2cypher.prompt import build_input
-from text2cypher.result import BadShape, no_answer, shaped
+from text2cypher.result import BadShape, in_order, no_answer, shaped
 
 SPLIT = "조건을 나눠서 다시 물어봐 주세요."
 MESSAGES = {
@@ -109,7 +109,7 @@ def answer(ready, today=None, llm=None):
     if not rows or (not cut and not counting and no_answer(rows)):
         return failed("empty", cypher)
     try:
-        out = shaped(rows, ready.get("answer_shape"), total=None)
+        out = shaped(in_order(rows, cypher), ready.get("answer_shape"), total=None)
     except BadShape as e:
         return failed("bad_shape", cypher, str(e))
     out["total"] = count_total(cypher, params, deadline - monotonic()) if cut else len(rows)

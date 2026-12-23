@@ -101,6 +101,28 @@ def ranked(rows, column):
     return all(type(r[column]) in (int, float) and math.isfinite(r[column]) for r in rows)
 
 
+def asked_order(cypher):
+    """질문이 순서를 정한 쿼리인지. 순서가 없으면 첫 칸(사람 코드)으로 정렬하라고 시켜서 (prompts/text2cypher_system.md) 그건 아니라고 본다."""
+    *before, last = re.split(r"\bORDER\s+BY\b", cypher, flags=re.IGNORECASE)
+    if not before or last.count("}") > last.count("{"):  # 정렬이 없거나 서브쿼리 안의 정렬뿐이다
+        return False
+    keys = re.split(r"\b(?:SKIP|LIMIT)\b", last, flags=re.IGNORECASE)[0].strip(" ;\n")
+    return not re.fullmatch(r"(?:person_id|\w+\.id)(?:\s+ASC)?", keys, re.IGNORECASE)
+
+
+def is_people(rows):
+    return bool(rows) and isinstance(rows[0], dict) and "person_id" in rows[0]
+
+
+def by_name(rows):
+    return sorted(rows, key=lambda r: (str(r.get("person_name") or ""), str(r["person_id"])))
+
+
+def in_order(rows, cypher):
+    """사람 목록인데 질문에 순서가 없으면 이름순으로 (#215). 화면에 보일 만큼 자르기 전에 부른다."""
+    return rows if not is_people(rows) or asked_order(cypher) else by_name(rows)
+
+
 def shaped(rows, answer_shape, total, saved=False):
     columns = columns_of(rows)
     return {
