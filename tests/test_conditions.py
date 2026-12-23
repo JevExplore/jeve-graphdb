@@ -49,6 +49,19 @@ def test_or_group_and_negated_block_go_whole():
     assert {c["key"]: c["blocks"] for c in removals([SKT_PM, *either, without])}["or1"] == [SKT_PM, without]
 
 
+def test_year_leaves_with_its_program():
+    """"22년 KEPLA"의 연도는 사업 범위와 기간 두 곳에 있어서 같이 빠져야 한다."""
+    block = {"type": "participation", "project": {"text": "KEPLA", "conditions": "22년"}, "role": texts("PM"),
+             "period": {"kind": "range", "from": "2022-01-01", "to": "2022-12-31"}}
+    assert labels(block) == [("0.project", "KEPLA 22년"), ("0.role", "PM")]
+    assert removals([block])[0]["blocks"] == [{"type": "participation", "role": texts("PM")}]
+
+
+def test_same_words_tell_which_one():
+    twice = [{"type": "participation", "client": texts("SKT"), "role": texts("DBA")}, {"type": "participation", "client": texts("SKT"), "tech": texts("Java")}]
+    assert labels(*twice) == [("0.client", "SKT (SKT · DBA)"), ("0.role", "DBA"), ("1.client", "SKT (SKT · Java)"), ("1.tech", "Java")]
+
+
 def test_number_alone_is_not_a_group():
     assert labels({"type": "participation", "or_group": 1, "role": texts("PM")}) == [("0", "PM")]
 
@@ -91,6 +104,8 @@ def test_whole_block_labels(block, label):
     ({"min_project_count": 2, "max_project_count": 2}, "프로젝트 2개"),
     ({"min_proficiency": "중"}, "숙련도 중 이상"),
     ({"min_proficiency": "상"}, "숙련도 상"),
+    ({"min_proficiency": "하"}, "숙련도 하 이상"),
+    ({"min_proficiency": "하", "max_proficiency": "중"}, "숙련도 중 이하"),
     ({"max_proficiency": "하"}, "숙련도 하"),
 ])
 def test_limit_labels(limit, label):

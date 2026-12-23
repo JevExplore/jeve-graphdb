@@ -4,6 +4,7 @@
 빼면 사람이 줄어드는 자리는 따로 빼지 않는다. "또는" 묶음과 부정 블록은 통째로만 뺀다.
 """
 import copy
+from collections import Counter
 
 from cypher_conversion.build import REQUIRED, and_blocks, or_groups
 
@@ -19,8 +20,8 @@ def removals(blocks):
     """[{"key", "label", "blocks"}]. blocks는 그 조건을 뺀 새 블록 목록. key는 같은 분해 결과에서만 뜻이 있는 자리 이름이다."""
     out = []
 
-    def add(key, label, left):
-        out.append({"key": key, "label": label, "blocks": copy.deepcopy(left)})
+    def add(key, label, left, block=None):
+        out.append({"key": key, "label": label, "blocks": copy.deepcopy(left), "inside": block})
 
     alone = [id(b) for b in and_blocks(blocks)]
     seen = set()
@@ -39,12 +40,17 @@ def removals(blocks):
         required = "person" in REQUIRED.get(block["type"], ())
         if not block.get("negate") and block["type"] not in WHOLE:
             for key, label, left in names if len(names) > 1 or required else ():
-                add(f"{i}.{key}", label, replaced(left))
+                add(f"{i}.{key}", label, replaced(left), block)
             for key, label, left in limits if names or required or len(limits) > 1 else ():
-                add(f"{i}.{key}", label, replaced(left))
+                add(f"{i}.{key}", label, replaced(left), block)
         # 이름이 하나뿐이면 그것만 빼고 "5년 이상"만 남길 수 없어 블록째 뺀다. 상대가 꼭 있어야 하는 블록도 상대를 빼는 건 블록째다
         if block.get("negate") or block["type"] in WHOLE or required or len(names) + (len(limits) if not names else 0) <= 1:
             add(str(i), describe(block), [*blocks[:i], *blocks[i + 1:]])
+    # "A사에서 DBA 했고 A사에서 Java 쓴 사람"처럼 같은 말이 두 번 나오면 어느 쪽인지 붙인다
+    said = Counter(c["label"] for c in out)
+    for c in out:
+        if (block := c.pop("inside")) and said[c["label"]] > 1:
+            c["label"] = f"{c['label']} ({describe(block)})"
     return out
 
 
@@ -54,7 +60,9 @@ def names_of(block):
     for field in NAMES:
         if not (value := block.get(field)) or field in REQUIRED.get(block["type"], ()):
             continue
-        rest = {k: v for k, v in block.items() if k != field}
+        # "22년 KEPLA"의 연도는 사업 범위와 기간 두 곳에 있다. 사업만 빼면 기간이 말없이 남는다
+        gone = {field, "period"} if field == "project" and dated(block) else {field}
+        rest = {k: v for k, v in block.items() if k not in gone}
         if field in LISTS and value["match"] == "all" and len(value["texts"]) > 1:
             for n, text in enumerate(value["texts"]):
                 texts = [t for m, t in enumerate(value["texts"]) if m != n]
@@ -112,7 +120,7 @@ def limit_label(block, fields):
         return f"{low:g}번 이상"
     if fields[0] == "min_proficiency":
         before, unit = "숙련도 ", ""
-        low, high = (None if low == "하" else low), (None if high == "상" else high)
+        low, high = (None if low == "하" and high else low), (None if high == "상" and low else high)
         if "상" == low or "하" == high:
             return f"{before}{low or high}"
     else:
