@@ -2,7 +2,7 @@ import copy
 import uuid
 from collections import defaultdict
 
-from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, check_block, check_query, or_groups
+from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, check_block, check_query, or_groups, unconditional
 from query_normalization import jev, projects, recorded, timing
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (
@@ -21,6 +21,7 @@ from query_normalization.matching import (
 from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
+NO_CONDITION_MESSAGE = "어떤 사람을 찾는지 조건이 없어서 검색할 수 없어요. 고객사, 프로젝트, 역할, 기술 같은 조건을 넣어 질문해 주세요."
 MISSING_MESSAGE = "질문에 나온 {} 조건을 반영하지 못했어요. 다른 표현으로 다시 질문해 주세요."
 ATTEMPTS = 2
 SESSIONS = {}
@@ -116,6 +117,9 @@ def interpret(question, previous, decided, lost, today):
     earlier = (previous[0], earlier_values(previous[1], decided)) if previous and got["mode"] == "continue" else ()
     if lost := missing_names(question, values, *earlier):
         raise Missing(lost)
+    # "또는" 묶음의 한쪽만 비었으면 조건은 말한 질문이라 valid()에서 걸러 다시 분해한다
+    if unconditional(result) and not or_groups(result["blocks"]):
+        raise Stop(NO_CONDITION_MESSAGE)
     known = {decision_key(d["field"], d["value"], d.get("clients", ())): d for d in decided}
     used = {}
     pending = []

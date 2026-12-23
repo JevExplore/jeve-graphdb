@@ -187,12 +187,13 @@ def test_eval_stage_times(agent, monkeypatch):
         return value
 
     missing, details = iter([["누락"], []]), server.details
+    found = {"type": "has_skill", "min_project_count": 2}  # 이름이 없어 명단을 안 읽고, 기간별 조회도 안 하는 조건
     monkeypatch.setattr(server, "perf_counter", clock)
     monkeypatch.setattr(server.timing, "time", SimpleNamespace(perf_counter=clock))
     monkeypatch.setattr(server, "base_date", lambda **_: step(1, "2026-12-01"))
     monkeypatch.setattr(pipeline, "mentioned", lambda _: [])
     monkeypatch.setattr(pipeline, "found_notes", lambda _: [])  # 명단(DATA_DIR)을 읽지 않게
-    monkeypatch.setattr(pipeline, "decompose", lambda *_, **__: step(2, (output(), None)))
+    monkeypatch.setattr(pipeline, "decompose", lambda *_, **__: step(2, (output(found), None)))
     monkeypatch.setattr(pipeline, "missing_names", lambda *_: step(3, next(missing)))
     monkeypatch.setattr(server, "run_cypher", lambda *_: step(4, []))
     monkeypatch.setattr(server, "details", lambda *args: step(5, details(*args)))

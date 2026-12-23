@@ -637,6 +637,15 @@ def test_graph_query_end_count_and_fallback_empty():
     assert [i["person_id"] for i in count_got["items"]] == ["V0071"]
     assert any("1명" in n for n in count_got["notes"])
 
+    for excluded in ([], ["V0072"]):  # 숨긴 사람이 있어도 모든 사람을 그리지 않는다
+        everyone = graph.query_graph(
+            "s-1", "전체 몇 명", prior, result_people=["V0071"], excluded=excluded,
+            ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
+                            "result": {"mode": "new", "blocks": [], "answer_shape": {"type": "count"}, "fallback": None}},
+            run_query=lambda q, _: [{"count": 200}] if q["answer_shape"]["type"] == "count" else pytest.fail("모든 사람을 조회하면 안 된다"),
+        )
+        assert everyone["items"] == [] and everyone["notes"] == ["조건에 맞는 인원은 200명이에요."]
+
     fb_empty = graph.query_graph(
         "s-1", "가장 최근 투입자", prior, result_people=["V0071"],
         ask=lambda *_: {"status": "ready", "session": "t", "notes": [],

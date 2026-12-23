@@ -31,7 +31,7 @@ from agent import graph
 from agent.period_filter import filterable, presets, with_period
 from agent.response import End, Ready
 from agent.result import details, related
-from cypher_conversion.build import build_cypher, check_block
+from cypher_conversion.build import build_cypher, check_block, check_query
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
 from query_normalization import data, pipeline, recorded, timing
@@ -588,6 +588,7 @@ def replayed(body):
             # 처음 검색(shown)과 같은 실행 경로: 한 번 조회해 전체 건수를 그대로 세고, 화면에는 SHOW_ROWS줄만.
             # 쿼리는 저장된 문자열이 아니라 build_cypher로 다시 만든 것이라 검사는 방어용으로 한 번 더
             if period:
+                check_query(result)  # 기간을 넣은 뒤에는 조건 없는 기록도 조건이 있어 보인다 (#209)
                 result = with_period(result, *period)
             cypher, rebuilt_params = build_cypher(result, today)
             check_cypher(cypher, rebuilt_params)
