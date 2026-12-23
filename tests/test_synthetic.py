@@ -21,6 +21,26 @@ def test_same_seed_same_data(tables, tmp_path):
     assert load.meta(again, "2026-12-01") == load.meta(tables, "2026-12-01")
 
 
+@pytest.mark.parametrize("original", ["n_data/n_nor/V0001.json", "rds/person.csv"])
+def test_build_keeps_files_it_did_not_make(tmp_path, original):
+    """원본이 든 폴더면 아무것도 쓰지 않고 멈춘다."""
+    kept = tmp_path / original
+    kept.parent.mkdir(parents=True)
+    kept.write_text("원본", encoding="utf-8")
+    with pytest.raises(SystemExit, match="가상 데이터가 아닌 파일"):
+        synthetic.build(tmp_path)
+    assert [f for f in tmp_path.rglob("*") if f.is_file()] == [kept] and kept.read_text(encoding="utf-8") == "원본"
+
+
+def test_build_can_be_repeated(tmp_path):
+    synthetic.build(tmp_path)
+    changed = tmp_path / "n_data/n_nor/V0001.json"
+    before = changed.read_text(encoding="utf-8")
+    changed.write_text("", encoding="utf-8")
+    synthetic.build(tmp_path)
+    assert changed.read_text(encoding="utf-8") == before
+
+
 def test_graph_can_be_loaded(tables):
     graph = rules.build(tables)
     assert rules.missing_ends(graph) == []
