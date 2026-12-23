@@ -13,6 +13,8 @@ pytestmark = pytest.mark.usefixtures("fixed_names")
     ("tech", "MS_SQL", ("S0069", "loose")),
     ("tech", "PostgreSQL 16", ("S0071", "version")),
     ("tech", "몽고", (None, None)),
+    ("tech", "C", ("S0001", "name")),
+    ("tech", "메시지 큐", (None, None)),  # Kafka, Redis 둘 다의 별칭
     ("role", "프로젝트관리자", ("R0001", "ko_name")),
     ("role", "Project Manager", ("R0001", "full_name")),
     ("role", "데이터 PL", ("R0003", "suffix")),

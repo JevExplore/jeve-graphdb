@@ -1,5 +1,5 @@
 {
- "description": "이름 찾기, 질문 해석 테스트가 쓰는 작은 목록. 테스트 질문에 나오는 이름과 지어낸 이름만 있고 실제 n_data와 상관없다. 경로별 내용은 n_data 폴더의 파일과 같은 칸이다.",
+ "description": "이름 찾기, 질문 해석 테스트가 쓰는 작은 목록. 기존 테스트에 있던 이름과 지어낸 이름만 있다. 기존 테스트에서 온 이름, 코드는 n_data와 같을 수 있다. 경로별 내용은 n_data 폴더의 파일과 같은 칸이다.",
  "people": {"V0001": "윤도현", "V0002": "정광호", "V0020": "한광호", "V0060": "김재원", "V0067": "김민수", "V0074": "김민수", "V0131": "박가영", "V0159": "이서연"},
  "files": {
   "n_master/domain.json": [
@@ -48,6 +48,7 @@
    {"id": "R0020", "group": "품질", "name": "테스터", "full_name": "Tester", "ko_name": "테스터"}
   ],
   "n_master/tech.json": [
+   {"id": "S0001", "name": "C", "category": "언어"},
    {"id": "S0036", "name": "Java", "category": "언어"},
    {"id": "S0037", "name": "Python", "category": "언어"},
    {"id": "S0041", "name": "Spring", "category": "프레임워크"},
@@ -108,6 +109,6 @@
   ],
   "nor_dict/client.json": {"entries": [{"id": "C0002", "aliases": ["하이닉스"]}], "lookup": {}},
   "nor_dict/role.json": {"entries": [{"id": "R0011", "aliases": ["자문"]}], "lookup": {}},
-  "nor_dict/tech.json": {"entries": [{"id": "S0036", "aliases": ["자바"]}, {"id": "S0037", "aliases": ["파이썬"]}, {"id": "S0067", "aliases": ["오라클"]}, {"id": "S0116", "aliases": ["k8s", "쿠버네티스"]}], "lookup": {}}
+  "nor_dict/tech.json": {"entries": [{"id": "S0036", "aliases": ["자바"]}, {"id": "S0037", "aliases": ["파이썬"]}, {"id": "S0050", "aliases": ["메시지 큐"]}, {"id": "S0074", "aliases": ["메시지 큐"]}, {"id": "S0067", "aliases": ["오라클"]}, {"id": "S0116", "aliases": ["k8s", "쿠버네티스"]}], "lookup": {}}
  }
 }
