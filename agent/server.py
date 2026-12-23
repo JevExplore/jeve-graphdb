@@ -48,8 +48,10 @@ PERIOD_SECONDS = 35
 REQUIRED = ("DATA_DIR", "OPENAI_API_KEY", "JEV_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
 GRAPH_REQUIRED = ("NEO4J_URI", "NEO4J_PASSWORD")
 REPLAY_REQUIRED = ("NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
+REFINE_REQUIRED = ("DATA_DIR", *REPLAY_REQUIRED)  # 조건 빼기는 LLM, Jev를 안 부른다
 STATUS = {
     "INVALID_PREVIOUS": 400,
+    "INVALID_CONDITION": 400,  # 조건 빼기: 그 세션에 없거나 뺄 수 없는 조건 (#212)
     "UNAUTHORIZED": 401,
     "SESSION_NOT_FOUND": 404,
     "NOT_FOUND": 404,
@@ -113,6 +115,12 @@ class GraphQuery(BaseModel):
     user_id: str = Field(max_length=128)
 
 
+class Refine(BaseModel):
+    session_id: str = Field(max_length=128)
+    remove: str = Field(max_length=32, description="뺄 조건. 앞 응답 conditions의 key")
+    user_id: str = Field(max_length=128)
+
+
 class Rejected(Exception):
     """잘못된 요청. 오류 키를 담는다."""
 
@@ -151,6 +159,25 @@ def post_question(body: Question, x_internal_token: str | None = Header(None), x
         return lambda s, today: noted(pipeline.ask(body.question, previous, s, today), body.user_id), sessions
 
     return handle(prepare, body.user_id, x_internal_token, timed=x_eval_timings == "1")
+
+
+@app.post("/search/refine", responses={200: {"model": Ready}})
+def post_refine(body: Refine, x_internal_token: str | None = Header(None)):
+    """앞 검색에서 조건 하나를 빼고 다시 검색한다 (#212). LLM과 Jev를 부르지 않는다.
+    question은 바꾼 내용("Kafka 조건 빼기")이고, 질문 기록에 이 질문으로 남긴다."""
+    def prepare():
+        prior = load(body.session_id, body.user_id)
+        if not prior or "question" not in prior:
+            raise Rejected("SESSION_NOT_FOUND")
+
+        def refine(sessions, today):
+            if not (got := pipeline.refine(body.session_id, body.remove, sessions)):
+                raise Rejected("INVALID_CONDITION")
+            return got
+        return refine, {body.session_id: prior}
+
+    got = handle(prepare, body.user_id, x_internal_token, required=REFINE_REQUIRED)
+    return got if isinstance(got, JSONResponse) else {**got, "question": got["cypher_params"]["result"]["question"]}
 
 
 @app.post("/search/replay")
@@ -259,7 +286,7 @@ def dispatch(work, token, required=REQUIRED):
         return error("UPSTREAM_FAILED")
 
 
-def handle(prepare, user_id, token, timed=False):
+def handle(prepare, user_id, token, timed=False, required=REQUIRED):
     """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다.
     timed(평가 요청)면 단계별 소요 시간을 응답 timings에 붙인다. 검색 동작은 같다."""
     def work():
@@ -277,7 +304,7 @@ def handle(prepare, user_id, token, timed=False):
         return body, sessions, loaded
 
     started = perf_counter() if timed else None  # 평소 요청은 시계를 읽지 않는다
-    result = dispatch(work, token, required=REQUIRED)
+    result = dispatch(work, token, required=required)
     if isinstance(result, JSONResponse):
         return result
     body, sessions, loaded = result
@@ -342,8 +369,43 @@ def shown(got, sessions, today, deadline=None):
     with timing.measure("evidence"):
         added, notes = details(result, ids, today)
     return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes, **searched, "rows": plain(searched["rows"]),
-            "periods": plain(periods), "period_unavailable": unavailable,
+            "periods": plain(periods), "period_unavailable": unavailable, "conditions": relaxed(searched, sessions[sid], today, deadline),
             **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid], "notes": got["notes"]}}
+
+
+def relaxed(searched, session, today, deadline):
+    """답이 0명이면 조건을 하나씩 뺐을 때의 인원 [{"key", "label", "total"}] (#212). 답이 있거나 뺄 조건이 없으면 빈 목록.
+    곁들이는 안내라 답은 이미 나온 것을 그대로 준다. 시간이 다 됐거나 센 것까지만 주고, 오래 걸린 조건은 그것만 뺀다."""
+    if headcount(searched["shape"], searched["rows"]) != 0:
+        return []
+    out = []
+    try:
+        for change in pipeline.removable(session):
+            if monotonic() > deadline:
+                break
+            query = counted(change["result"])
+            try:
+                rows = run_cypher(*build_cypher(query, today))
+            except ClientError as e:
+                if query_failure(e) is None:
+                    raise
+                continue
+            out.append({"key": change["key"], "label": change["label"], "total": headcount(query["answer_shape"], rows)})
+    except UPSTREAM as e:
+        log.warning("조건별 인원을 세지 못함: %s", type(e).__name__)
+    return out
+
+
+def counted(result):
+    """몇 명인지만 세는 검색. 순위는 빼고 보면 나올 줄 수(n명까지)를 센다."""
+    return result if result["answer_shape"]["type"] == "top_n" else {**result, "answer_shape": {"type": "count"}}
+
+
+def headcount(shape, rows):
+    """사람을 찾거나 세는 답의 인원. 항목별 세기, 평균처럼 인원이 답이 아니면 None."""
+    if shape["type"] in ("find", "top_n"):
+        return len(rows)
+    return rows[0]["count"] if shape["type"] == "count" and rows else None
 
 
 def period_results(searched, all_ids, today, deadline, run_period):
@@ -616,6 +678,14 @@ def replayed(body):
     sid = str(uuid.uuid4())
     rebuilt = {k: v for k, v in session.items() if k != "user_id"}
     rebuilt["previous_id"] = None
+    # 기간을 골라 연 결과는 화면에서 고른 기간 때문에 0명일 수 있어 조건 탓으로 보여 주지 않는다
+    conditions = []
+    try:
+        if not fallback and not period and headcount(searched["shape"], searched["rows"]) == 0:
+            base_date(dictionary=True)  # 이름을 다시 찾아야 해서, 여기서만 사전 판을 본다
+            conditions = relaxed(searched, rebuilt, today, deadline)
+    except (KeyError, TypeError, AttributeError, *UPSTREAM) as e:  # 깨진 분해 결과(decomposed)나 사전 장애. 결과는 그대로 보여 준다
+        log.warning("저장된 조건을 나누지 못함: %s", type(e).__name__)
     body_out = {
         "status": "ready",
         "session_id": sid,
@@ -624,6 +694,7 @@ def replayed(body):
         "rows": plain(searched["rows"]),
         "periods": plain(periods),
         "period_unavailable": None if period else unavailable,
+        "conditions": conditions,
         **added,
     }
     return body_out, sid, rebuilt

@@ -71,6 +71,12 @@ class Periods(BaseModel):
     y5: PeriodResult | None
 
 
+class Condition(BaseModel):
+    key: str = Field(description="POST /search/refine의 remove에 넣는 값. 이 응답의 session_id와 같이 써야 한다")
+    label: str
+    total: int = Field(description="이 조건만 뺐을 때의 인원. 순위는 n명까지")
+
+
 class Ready(BaseModel):
     status: Literal["ready"]
     session_id: str
@@ -86,6 +92,8 @@ class Ready(BaseModel):
     periods: Periods | None = Field(description="기간 필터를 쓸 수 없으면 null. rows, total은 전체 기간 결과 그대로")
     period_unavailable: Literal["no_history", "asked_period", "not_parameterized"] | None = Field(
         description="기간 필터를 못 쓰는 이유. 참여 조건 없음, 질문에 기간 있음, 기간 파라미터 없는 Text2Cypher")
+    conditions: list[Condition] = Field(description="찾은 사람이 0명일 때 하나씩 빼 볼 수 있는 조건 (#212). 답이 있으면 빈 목록")
+    question: str | None = Field(None, description="조건을 빼고 다시 검색한 응답에만 있다. 질문 기록에 남길 말 (\"Kafka 조건 빼기\")")
     cypher: str
     cypher_params: dict
 

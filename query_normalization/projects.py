@@ -170,16 +170,21 @@ def pick(state, options):
     return jev.chosen(answer, options, J1_THRESHOLD), none
 
 
+def fixed(block):
+    """Jev 없이 정해진 값인지. master에서 찾은 프로젝트, 후보를 모두 넣은 값, 사업 전 단계의 사업."""
+    field, value = target(block)
+    return not field or (value["status"] == "confirmed"
+                         and (field == "project" or len(value["codes"]) > 1 or block.get("type") == "program_all_stages"))
+
+
 def resolve(question, block):
     """참여 블록의 사업·프로젝트 값을 정한다. master에서 찾은 프로젝트는 그대로 둔다.
     사업 전체면 program, 일부나 단일 프로젝트면 project 칸에 넣고, 못 정하면 not_found로 남긴다.
     사업은 찾았지만 맞는 소속 프로젝트가 없으면 program 칸에 사업 코드를 둔 채 not_found다."""
     field, value = target(block)
-    if not field:
+    if fixed(block):
         return
     whole_only = block.get("type") == "program_all_stages"  # 사업 전 단계 참여: 조건이 사업 코드를 받아서 사업만 고르고 소속 프로젝트는 좁히지 않는다
-    if value["status"] == "confirmed" and (field == "project" or len(value["codes"]) > 1 or whole_only):
-        return
     _, programs, clients, _ = masters()
     client_ids = block_clients(block)
     client = clients[client_ids[0]] if len(client_ids) == 1 else None

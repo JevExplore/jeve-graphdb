@@ -11,7 +11,7 @@ from cypher_conversion.build import build_cypher
 from query_normalization import data, jev, pipeline, recorded
 from query_normalization.decompose import default_client
 from tests.fixtures import synthetic
-from tests.test_agent import FakeRedis, question
+from tests.test_agent import FakeRedis, question, refine
 from text2cypher.answer import answer
 
 TODAY = "2026-12-01"  # 평가 질문의 "올해" 기준
@@ -53,6 +53,21 @@ def test_every_recorded_question_ends_or_searches():
             build_cypher(got["result"], TODAY)
             searchable += 1
     assert searchable >= 95
+
+
+def test_every_condition_can_be_removed():
+    """정답이 있는 질문마다 조건을 하나씩 빼도 LLM, Jev 없이 Cypher가 만들어진다 (#212). 하나뿐인 조건은 빼면 전원이라 안 나온다."""
+    removed = 0
+    for case_id in CASES:
+        sessions = {}
+        got = ask(case_id, sessions)
+        if got["status"] == "end" or got["result"]["fallback"]:
+            continue
+        for change in pipeline.removable(sessions[got["session"]]):
+            build_cypher(change["result"], TODAY)
+            assert change["label"] and change["result"]["blocks"] != got["result"]["blocks"], case_id
+            removed += 1
+    assert removed >= 100
 
 
 def test_unknown_question_tells_why():
@@ -177,3 +192,23 @@ def test_searchable_questions_on_graph(search):
             # 몇 명인지 묻는 질문은 0이어도 한 줄이 와서 값까지 본다
             found += bool(got["rows"]) and bool(got["rows"][0].get("people", got["rows"][0].get("count", 1)))
     assert answered >= 80 and found >= 70, (answered, found)
+
+
+def test_removed_condition_matches_its_count_on_graph(search):
+    """0명인 질문에서 조건을 하나 빼면, 미리 알려 준 인원과 다시 검색한 인원이 같다 (#212)."""
+    empty = checked = 0
+    for case_id, case in CASES.items():
+        if "previous" in case or case["expected"]["fallback"]:
+            continue
+        got = search(case["question"])[1]
+        if got["status"] != "ready" or not got["conditions"]:
+            continue
+        empty += 1
+        for condition in got["conditions"]:
+            status, less = refine(got["session_id"], condition["key"])
+            assert status == 200 and less["question"] == f"{condition['label']} 조건 빼기", case_id
+            total = less["rows"][0]["count"] if less["shape"]["type"] == "count" else less["total"]
+            limit = less["shape"].get("n", condition["total"])  # 순위는 n명까지만 온다
+            assert total == min(condition["total"], limit), (case_id, condition)
+            checked += 1
+    assert empty and checked, (empty, checked)

@@ -167,6 +167,7 @@ LLM_MODE=recorded DATA_DIR=/tmp/jeve-synthetic/n_data uvicorn agent.server:app -
 | API | 내용 |
 |:---:|:---:|
 | `POST /search/questions` | 새 질문, 이어 묻기 |
+| `POST /search/refine` | 0명일 때 받은 조건 하나를 빼고 다시 검색 (LLM 안 부름) |
 | `POST /search/replay` | 저장된 조회 쿼리로 지난 결과 다시 만들기 |
 | `GET /graph/nodes/{node_id}/neighbors` | 노드 이웃 펼치기 |
 | `POST /graph/query` | 결과 안에서 필터 조회 |
