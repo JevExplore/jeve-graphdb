@@ -1,4 +1,5 @@
 import copy
+import re
 import uuid
 from collections import defaultdict
 
@@ -27,6 +28,7 @@ REFUSALS = {
     "off_topic": "인재 검색으로 답할 수 있는 질문이 아니에요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 사람을 찾을 수 있어요.",
 }
 MISSING_MESSAGE = "질문에 나온 {} 조건을 반영하지 못했어요. 다른 표현으로 다시 질문해 주세요."
+DROPPED = re.compile("말고|대신|빼고|빼줘|제외|없이|아니라")
 ATTEMPTS = 2
 SESSIONS = {}
 
@@ -64,8 +66,9 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
         lost = []
         for _ in range(ATTEMPTS):
             try:
-                # 조건을 뺀 세션의 질문은 "Kafka 조건 빼기"라, 거기 나온 이름은 앞에 있던 조건이 아니다
-                seen = "" if prior.get("removed") else prior.get("question", "")
+                # 조건을 뺀 세션의 질문은 "Kafka 조건 빼기"라, 거기 나온 이름은 앞에 있던 조건이 아니다.
+                # 그 이름을 다시 빼는 말("Kafka 말고 Java")이면 이번에도 일부러 뺀 것이다
+                seen = "" if prior.get("removed") and not DROPPED.search(question) else prior.get("question", "")
                 decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost, today, seen)
             except Missing as missing:
                 lost, result = missing.texts, None

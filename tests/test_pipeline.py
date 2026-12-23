@@ -807,6 +807,16 @@ def test_removed_name_asked_again_must_be_kept(model):
     assert len(calls) == 3 and calls[2][2] == ["Java"]
 
 
+@pytest.mark.parametrize("question", ["Java 말고 SKT만", "Java 빼고 SKT 한 사람", "Java 대신 SKT"])
+def test_removed_name_can_be_dropped_again(model, question):
+    """뺀 조건을 다시 빼 달라는 질문이면, 분해에 그 이름이 없어도 다시 분해하지 않는다."""
+    calls, outputs = model
+    outputs += [output({**SKT, "tech": JAVA["tech"]}), output(SKT, mode="continue")]
+    first = pipeline.ask("SKT에서 Java 쓴 사람")["session"]
+    less = pipeline.refine(first, "0.tech", pipeline.SESSIONS)["session"]
+    assert pipeline.ask(question, previous_id=less)["status"] == "ready" and len(calls) == 2
+
+
 def test_refine_keeps_what_jev_decided(model, judge):
     """Jev로 정한 고객사와 사업은 다시 묻지 않는다. 고객사 조건을 빼도 그 고객사를 보고 정한 사업은 그대로다."""
     _, outputs = model
