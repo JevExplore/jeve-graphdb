@@ -1,0 +1,178 @@
+"""LLM 키 없이 도는 녹화 응답 모드 (#198). 이름과 사전은 가상 데이터(tests/fixtures/synthetic.py)를 쓴다."""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from agent import server
+from cypher_conversion.build import build_cypher
+from query_normalization import data, jev, pipeline, recorded
+from query_normalization.decompose import default_client
+from tests.fixtures import synthetic
+from tests.test_agent import FakeRedis, question
+from text2cypher.answer import answer
+
+TODAY = "2026-12-01"  # 평가 질문의 "올해" 기준
+CASES = {c["id"]: c for name in recorded.CASE_FILES
+         for c in json.loads((recorded.ROOT / "tests" / name).read_text(encoding="utf-8"))["cases"]}
+
+
+@pytest.fixture(scope="module")
+def n_data(tmp_path_factory):
+    return synthetic.build(tmp_path_factory.mktemp("recorded")) / "n_data"
+
+
+@pytest.fixture(autouse=True)
+def mode(monkeypatch, n_data):
+    monkeypatch.setenv("LLM_MODE", "recorded")
+    for name in recorded.KEYS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(data, "data_dir", lambda: n_data)
+    before = data.version.set(object())  # cached 함수가 다른 테스트의 명단, 사전을 쓰지 않게
+    yield
+    data.version.reset(before)
+
+
+def ask(case_id, sessions):
+    case, previous = CASES[case_id], None
+    if "previous" in case:
+        previous = ask(case["previous"], sessions)["session"]
+    return pipeline.ask(case["question"], previous, sessions, TODAY)
+
+
+def test_every_recorded_question_ends_or_searches():
+    """정답이 있는 질문은 오류 없이 검색 조건이 되거나 안내로 끝난다. 대부분은 LLM 없이 Cypher까지 만들어진다."""
+    searchable = 0
+    for case_id in CASES:
+        got = ask(case_id, {})
+        if got["status"] == "end":
+            assert got["message"] in (recorded.NO_LLM, recorded.NO_JEV) or "데이터에 없어요" in got["message"], case_id
+        elif not got["result"]["fallback"]:
+            build_cypher(got["result"], TODAY)
+            searchable += 1
+    assert searchable >= 95
+
+
+def test_unknown_question_tells_why():
+    assert pipeline.ask("오늘 점심 뭐 먹지", None, {}, TODAY) == {"status": "end", "message": recorded.NO_ANSWER}
+
+
+def test_follow_up_needs_its_previous_question():
+    """D37 "몇 명이야?"는 앞 질문(D01)이 있어야 뜻이 정해진다."""
+    sessions = {}
+    assert ask("D37", sessions)["result"]["mode"] == "continue"
+    assert pipeline.ask(CASES["D37"]["question"], None, {}, TODAY)["message"] == recorded.NO_ANSWER
+    other = ask("D06", sessions)["session"]  # 다른 질문 뒤에 물으면 적어 둔 정답이 없다
+    assert pipeline.ask(CASES["D37"]["question"], other, sessions, TODAY)["message"] == recorded.NO_ANSWER
+
+
+def test_answers_are_not_shared():
+    """돌려준 결과를 pipeline이 고쳐도 다음 답이 바뀌지 않는다."""
+    first = recorded.decompose(CASES["D01"]["question"])
+    first["blocks"].clear()
+    assert recorded.decompose(CASES["D01"]["question"])["blocks"]
+
+
+def test_text2cypher_question_needs_key():
+    ready = {"question": "질문", "names": [], "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "PATH"}}
+    got = answer(ready, TODAY)
+    assert got["status"] == "failed" and got["message"] == recorded.NO_LLM
+
+
+def test_models_are_never_called():
+    with pytest.raises(recorded.NeedsKey):
+        default_client()
+    with pytest.raises(recorded.NeedsKey):
+        jev.ask({}, {})
+
+
+@pytest.mark.parametrize("conditions, expected", [
+    (None, None), ("2차", ["P2"]), ("고도화", ["P3"]), ("KEPLA", None),
+])
+def test_program_members(conditions, expected):
+    names = {"P1": "KEPLA 1차", "P2": "KEPLA 2차", "P3": "KEPLA 고도화"}
+    assert recorded.members(conditions, names) == expected
+
+
+def test_program_members_unknown_condition():
+    with pytest.raises(recorded.NeedsKey):
+        recorded.members("22년", {"P1": "KEPLA 1차"})
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_server_stops_without_answer_files(tmp_path, found):
+    """정답 파일이 없는 배포 이미지에서 이 모드로 띄우면 시작하다 멈추고, 무엇이 없는지 보인다."""
+    code = "from pathlib import Path; from query_normalization import recorded; "
+    code += "" if found else f"recorded.ROOT = Path({str(tmp_path)!r}); "
+    got = subprocess.run([sys.executable, "-c", code + "import agent.server"], cwd=recorded.ROOT, capture_output=True, text=True,
+                         env={**os.environ, "LLM_MODE": "recorded"})
+    assert (got.returncode == 0) == found
+    assert found or "decompose_cases.json" in got.stderr
+
+
+def test_keys_are_optional_only_in_this_mode(monkeypatch):
+    for name in server.REQUIRED:
+        if name not in recorded.KEYS:
+            monkeypatch.setenv(name, "x")
+    assert server.missing_settings(server.REQUIRED) == []
+    monkeypatch.setenv("LLM_MODE", "")
+    assert server.missing_settings(server.REQUIRED) == list(recorded.KEYS)
+
+
+def test_mode_check_leaves_settings_alone(monkeypatch, tmp_path):
+    """.env에 키가 있는 컴퓨터에서도 테스트가 지운 키가 되살아나지 않는다. enabled()가 .env를 다시 읽으면 여기서 걸린다."""
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=from-file\n", encoding="utf-8")
+    monkeypatch.setattr(recorded, "ROOT", tmp_path)
+    assert recorded.enabled() and "OPENAI_API_KEY" not in os.environ
+
+
+def test_loader_import_reads_no_settings():
+    """적재(graph_load.load)도 이 모듈을 거친다. import할 때 .env를 읽으면 --live가 셸이 아니라 .env의 PG*로 RDS에 붙는다."""
+    code = "import sys, dotenv; dotenv.load_dotenv = lambda *a, **kw: sys.exit('.env를 읽음'); import graph_load.load"
+    got = subprocess.run([sys.executable, "-c", code], cwd=recorded.ROOT, capture_output=True, text=True)
+    assert got.returncode == 0, got.stderr
+
+
+# ---------------------------------------------------------------- 가상 데이터를 적재한 Neo4j에서 질문부터 근거 그래프까지
+
+@pytest.fixture
+def search(monkeypatch):
+    from cypher_conversion.run import run_cypher
+    try:
+        loaded = run_cypher("MATCH (m:Meta) RETURN m.source AS source", {})
+    except Exception as e:  # 접속 정보 없음, 서버 꺼짐
+        pytest.skip(f"Neo4j에 접속할 수 없어 건너뜀: {type(e).__name__}")
+    if [m["source"] for m in loaded] != ["synthetic"]:
+        pytest.skip("가상 데이터를 적재한 그래프가 아니라 건너뜀")
+    redis = FakeRedis()
+    monkeypatch.setattr(server, "store", lambda: redis)
+    for name in ("DATA_DIR", "REDIS_URL"):  # 실제 접속은 위에서 바꿨고, 설정이 있는지만 본다
+        monkeypatch.setenv(name, "x")
+    monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
+    return question
+
+
+def test_search_with_follow_up_on_graph(search):
+    """R01 "자바 최소 5년 이상" 다음에 "그중에 제2금융 경험 있는 사람만"(R29). 이어 물은 결과는 앞 결과 안에 있다."""
+    status, first = search(CASES["R01"]["question"])
+    assert status == 200 and first["status"] == "ready" and first["people"]
+    status, second = search(CASES["R29"]["question"], first["session_id"])
+    assert status == 200 and second["status"] == "ready" and second["people"]
+    assert {r["person_id"] for r in second["rows"]} < {r["person_id"] for r in first["rows"]}
+
+
+def test_searchable_questions_on_graph(search):
+    """LLM 없이 Cypher까지 만들어지는 처음 묻는 질문은 모두 오류 없이 답하고, 대부분은 사람이 나온다."""
+    answered = found = 0
+    for case_id, case in CASES.items():
+        if "previous" in case or case["expected"]["fallback"]:
+            continue
+        status, got = search(case["question"])
+        assert status == 200, case_id
+        if got["status"] == "ready":
+            answered += 1
+            # 몇 명인지 묻는 질문은 0이어도 한 줄이 와서 값까지 본다
+            found += bool(got["rows"]) and bool(got["rows"][0].get("people", got["rows"][0].get("count", 1)))
+    assert answered >= 80 and found >= 70, (answered, found)

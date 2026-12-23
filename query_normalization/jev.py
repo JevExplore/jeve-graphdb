@@ -8,6 +8,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from dotenv import load_dotenv
 
+from query_normalization import recorded
 from query_normalization.data import ROOT, cached, master
 
 AUTO_THRESHOLD = 0.85
@@ -92,6 +93,8 @@ def request(question, pending):
 
 def ask(state, questions):
     """{질문 ID: {"choice", "probabilities", ...}}. 429·529는 기다렸다가 다시 보낸다."""
+    if recorded.enabled():
+        raise recorded.NeedsKey(recorded.NO_JEV)
     url, key, model = settings()
     body = json.dumps({"model": model, "state": state, "questions": questions}, ensure_ascii=False).encode()
     sent = Request(url, data=body, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})

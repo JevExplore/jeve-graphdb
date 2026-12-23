@@ -11,6 +11,7 @@ SKIP_ALLOWED = os.environ.get("SKIP_ALLOWED")
 
 
 def pytest_configure(config):
+    os.environ["LLM_MODE"] = ""  # .env에 recorded를 넣어 둔 컴퓨터에서도 평소 경로를 본다
     config.addinivalue_line("markers", "needs_data: DATA_DIR(n_data)의 명단, 사전을 읽는 테스트. DATA_DIR이 없으면 건너뜀")
 
 

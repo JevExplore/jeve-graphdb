@@ -3,7 +3,7 @@ import uuid
 from collections import defaultdict
 
 from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, check_block, check_query, or_groups
-from query_normalization import jev, projects, timing
+from query_normalization import jev, projects, recorded, timing
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (MASTER_FIELDS, Unsupported, find_name, has_person, lookup_key, match,
                                           match_names, mentioned, parts, spans, value_objects)
@@ -52,7 +52,7 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
         else:
             names = ", ".join(f"'{text}'" for text in lost)
             raise Stop(MISSING_MESSAGE.format(names) if lost else GUARD_MESSAGE)
-    except Stop as stop:
+    except (Stop, recorded.NeedsKey) as stop:
         return {"status": "end", "message": str(stop)}
     if failed := not_found(result):
         shown = dict.fromkeys((f["field"], f["text"]) for f in failed)

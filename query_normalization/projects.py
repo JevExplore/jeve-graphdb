@@ -9,7 +9,7 @@ import re
 
 from neo4j.exceptions import ClientError
 
-from query_normalization import jev
+from query_normalization import jev, recorded
 from query_normalization.data import cached, master
 from query_normalization.decompose import default_client
 
@@ -137,6 +137,8 @@ def j1_options(order, client_ids, whole_only=False):
 def members(state, program):
     """사업 소속 중 질문이 가리키는 프로젝트 ID 목록. 사업 전체면(J3가 소속을 모두 골라도) None."""
     projects = masters()[0]
+    if recorded.enabled():
+        return recorded.members(state.get("conditions"), {pid: projects[pid]["name"] for pid in program["project_ids"]})
     lines = {pid: f"{projects[pid]['name']} ({period(projects[pid])})" for pid in program["project_ids"]}
     state = {**state, "program": program["name"], "program_projects": list(lines.values())}
     whole = jev.ask(state, {"whole": {"type": "noul", "instructions": J2_INSTRUCTIONS}}).get("whole", {})
