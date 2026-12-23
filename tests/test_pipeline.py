@@ -737,6 +737,64 @@ def test_continue_ignores_words_in_earlier_name(model):
     assert "role" not in second["result"]["blocks"][1]
 
 
+def removals(session):
+    return {c["key"]: c["label"] for c in pipeline.removable(pipeline.SESSIONS[session])}
+
+
+def test_refine_drops_one_condition(model):
+    """조건 하나를 빼면 LLM 없이 새 세션이 생기고, 이어지는 질문은 뺀 뒤의 조건을 앞 조건으로 받는다 (#212)."""
+    calls, outputs = model
+    outputs += [output({**SKT, "tech": JAVA["tech"], "role": {"match": "any", "texts": ["PM"]}}), output(SKT, mode="continue")]
+    first = pipeline.ask("SKT에서 Java 쓴 PM")
+    assert removals(first["session"]) == {"0.client": "SKT", "0.role": "PM", "0.tech": "Java"}
+    got = pipeline.refine(first["session"], "0.tech", pipeline.SESSIONS)
+    assert len(calls) == 1 and got["result"]["question"] == "Java 조건 빼기"
+    assert got["result"]["previous_query_id"] == first["session"] and got["result"]["mode"] == "continue"
+    assert got["result"]["blocks"] == [{k: v for k, v in first["result"]["blocks"][0].items() if k != "tech"}]
+    pipeline.ask("그중 SKT만", previous_id=got["session"])
+    question, before = calls[1][1]
+    assert question == "Java 조건 빼기" and "tech" not in before["blocks"][0] and "client" in before["blocks"][0]
+
+
+def test_refine_needs_a_known_condition(model):
+    _, outputs = model
+    outputs += [output(SKT), output(SKT, fallback={"reason": "ORDER"})]
+    alone = pipeline.ask("SKT 프로젝트 한 사람")["session"]
+    assert removals(alone) == {}  # 하나뿐인 조건을 빼면 전원이 나온다 (#209)
+    assert pipeline.refine(alone, "0", pipeline.SESSIONS) is None
+    assert pipeline.refine(alone, "없는 자리", pipeline.SESSIONS) is None
+    ordered = pipeline.ask("SKT 프로젝트 가장 최근에 한 사람")["session"]
+    assert removals(ordered) == {}  # Text2Cypher 질문은 조건을 나눌 수 없다
+
+
+def test_refine_keeps_what_jev_decided(model, judge):
+    """Jev로 정한 고객사와 사업은 다시 묻지 않는다. 고객사 조건을 빼도 그 고객사를 보고 정한 사업은 그대로다."""
+    _, outputs = model
+    judged, answers = judge
+    outputs.append(output({**SKT, "client": {"match": "any", "texts": ["SK하이닉스"]}, "role": {"match": "any", "texts": ["PM"]},
+                           "project": {"text": "KEPLA", "conditions": "22년"}}))
+    answers += [{"noul": 0.1}, {"noul": 0.9}, *({"noul": 0.1} for _ in range(3))]
+    first = pipeline.ask("SK하이닉스 22년 KEPLA PM")
+    asked = len(judged)
+    assert first["result"]["blocks"][0]["project"]["codes"] == ["P0768"]
+    for key in ("0.client", "0.role"):
+        got = pipeline.refine(first["session"], key, pipeline.SESSIONS)
+        assert got["result"]["blocks"][0]["project"]["codes"] == ["P0768"]
+        assert set(pipeline.SESSIONS[got["session"]]["decided"][0]) >= {"field", "to", "value"}
+    assert len(judged) == asked
+
+
+def test_refine_hides_what_must_be_judged_again(model, judge):
+    """판정 기록이 없는 표현이 남으면(옛 세션) 그 조건 빼기는 보여 주지 않는다. Jev를 부르지 않는다."""
+    _, outputs = model
+    judged, answers = judge
+    outputs.append(output({**SKT, "role": {"match": "any", "texts": ["PM"]}, "project": {"text": "KEPLA"}}))
+    answers.append({"noul": 0.9})
+    session = pipeline.ask("SKT의 KEPLA PM")["session"]
+    pipeline.SESSIONS[session]["decided"] = []
+    assert removals(session) == {"0.project": "KEPLA"} and len(judged) == 1
+
+
 def test_missing_name_twice_ends(model):
     _, outputs = model
     outputs += [output(JAVA), output(JAVA)]

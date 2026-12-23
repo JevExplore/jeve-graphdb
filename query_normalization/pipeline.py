@@ -2,8 +2,8 @@ import copy
 import uuid
 from collections import defaultdict
 
-from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, check_block, check_query, or_groups, unconditional
-from query_normalization import jev, projects, recorded, timing
+from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, build_cypher, check_block, check_query, or_groups, unconditional
+from query_normalization import conditions, jev, projects, recorded, timing
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (
     MASTER_FIELDS,
@@ -75,17 +75,8 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
     sessions[sid] = {"question": question, "decomposed": decomposed, "previous_id": previous_id, "decided": decided}
     continued = bool(prior) and result["mode"] == "continue"
     notes = [*result["notes"], *found_notes([*result["blocks"], *result["names"]])]
-    return {"status": "ready", "session": sid, "notes": notes, "result": {
-        "query_id": sid,
-        "mode": result["mode"],
-        "previous_query_id": previous_id if continued else None,
-        "question": question,
-        "previous_question": prior["question"] if continued else None,
-        "names": ready_names(question, result["names"]),
-        "blocks": result["blocks"],
-        "answer_shape": result["answer_shape"],
-        "fallback": result["fallback"],
-    }}
+    before = (previous_id, prior["question"]) if continued else ()
+    return {"status": "ready", "session": sid, "notes": notes, "result": ready_result(sid, question, result, *before)}
 
 
 def interpret(question, previous, decided, lost, today):
@@ -120,18 +111,32 @@ def interpret(question, previous, decided, lost, today):
     # "또는" 묶음의 한쪽만 비었으면 조건은 말한 질문이라 valid()에서 걸러 다시 분해한다
     if unconditional(result) and not or_groups(result["blocks"]):
         raise Stop(NO_CONDITION_MESSAGE)
+    return decomposed, result, settle(question, result, decided)
+
+
+def settle(question, result, decided, reuse=False):
+    """남은 값(pending)과 사업·프로젝트를 Jev로 정하고, 세션에 남길 판정을 돌려준다.
+    reuse면 조건만 뺀 것이라(#212) 앞에서 정한 값을 그대로 쓰고 Jev를 부르지 않는다. 다시 물어야 하는 값이 있으면 ValueError."""
     known = {decision_key(d["field"], d["value"], d.get("clients", ())): d for d in decided}
+    if reuse:  # 고객사 조건을 빼도 그 고객사를 보고 정한 사업은 그대로다. 고객사마다 다르게 정한 표현이면 어느 쪽인지 몰라 쓰지 않는다
+        same = defaultdict(list)
+        for d in decided:
+            if d["field"] in ("program", "project"):
+                same[decision_key(d["field"], d["value"])].append(d)
+        known = {**{key: found[0] for key, found in same.items() if len(found) == 1}, **known}
     used = {}
     pending = []
     for kind, value in value_objects([*result["blocks"], *result["names"]]):
         if value["status"] != "pending":
             continue
         key = decision_key(kind, value)
-        if (hit := known.get(key)) and not spans(question, value["text"]):
+        if (hit := known.get(key)) and (reuse or not spans(question, value["text"])):
             value.update(codes=hit["value"]["codes"], status="confirmed", method="jev")
             remember(used, key, hit)
         else:
             pending.append((kind, value))
+    if pending and reuse:
+        raise ValueError("앞에서 정한 값이 없다")
     if pending:
         asked = list(dict.fromkeys((kind, value["text"]) for kind, value in pending))
         state, questions = jev.request(question, asked)
@@ -143,9 +148,56 @@ def interpret(question, previous, decided, lost, today):
                 remember(used, decision_key(kind, value), {"field": kind, "to": kind, "value": copy.deepcopy(value)})
             else:
                 value["status"] = "not_found"
-    resolve_projects(question, result, known, used)
+    resolve_projects(question, result, known, used, reuse)
     result["notes"] = [note for block in parts(result["blocks"]) if (note := projects.fit_client(block))]
-    return decomposed, result, [entry for entry in used.values() if entry]
+    return [entry for entry in used.values() if entry]
+
+
+def removable(prior):
+    """세션의 조건을 하나씩 뺀 검색 [{"key", "label", "decomposed", "result", "decided"}]. LLM과 Jev를 부르지 않는다.
+    빼고 나면 검색할 수 없는 것(조건이 안 남음, 순위를 잴 이력이 없음, 다시 판정해야 함)은 목록에 넣지 않는다."""
+    decomposed = prior["decomposed"]
+    if decomposed.get("fallback"):
+        return []
+    out = []
+    for change in conditions.removals(decomposed["blocks"]):
+        changed = {**decomposed, "blocks": change.pop("blocks")}
+        try:
+            result = match(copy.deepcopy(changed))
+            decided = settle("", result, prior.get("decided", []), reuse=True)
+            build_cypher(result)
+        except ValueError:
+            continue
+        if not not_found(result):
+            out.append({**change, "decomposed": changed, "result": {**result, "names": []}, "decided": decided})
+    return out
+
+
+def refine(session_id, key, sessions):
+    """세션의 조건 하나를 빼고 이어지는 검색으로 만든다 (#212). ask()의 ready와 같은 모양. 뺄 수 없는 key면 None.
+    질문 자리에는 바꾼 내용("Kafka 조건 빼기")을 남긴다. 이어지는 질문은 뺀 뒤의 조건에서 이어진다."""
+    prior = sessions[session_id]
+    if not (change := next((c for c in removable(prior) if c["key"] == key), None)):
+        return None
+    question, result = f"{change['label']} 조건 빼기", change["result"]
+    sid = str(uuid.uuid4())
+    sessions[sid] = {"question": question, "decomposed": change["decomposed"], "previous_id": session_id, "decided": change["decided"]}
+    return {"status": "ready", "session": sid, "notes": [*result["notes"], *found_notes(result["blocks"])],
+            "result": ready_result(sid, question, result, session_id, prior["question"])}
+
+
+def ready_result(sid, question, result, previous_id=None, previous_question=None):
+    return {
+        "query_id": sid,
+        "mode": result["mode"] if previous_id is None else "continue",
+        "previous_query_id": previous_id,
+        "question": question,
+        "previous_question": previous_question,
+        "names": ready_names(question, result["names"]),
+        "blocks": result["blocks"],
+        "answer_shape": result["answer_shape"],
+        "fallback": result["fallback"],
+    }
 
 
 def join_names(question, got, previous):
@@ -188,7 +240,7 @@ def judged(kind, text, answer):
     return None if kind == "client" and any(code in found for _, found in mentioned(text)) else code
 
 
-def resolve_projects(question, result, known, used):
+def resolve_projects(question, result, known, used, reuse=False):
     """블록과 names의 사업·프로젝트를 정한다. 블록은 고객사를 보고 정하므로, 같은 표현·범위의 블록이 하나뿐인 이름은
     그 블록이 정한 값을 그대로 쓴다. 따로 정하면 블록은 사업 전체, names는 프로젝트 하나처럼 범위가 갈릴 수 있다.
     질문에 그 표현이 두 번 이상 나오면 고객사가 다른 프로젝트일 수 있어("한빛 통합시스템", "새빛 통합시스템") 따로 정한다."""
@@ -199,6 +251,8 @@ def resolve_projects(question, result, known, used):
             continue
         if block.get("type") == "program_all_stages":  # 비교 블록 양쪽에는 type이 없다
             # 사업 전 단계는 사업 코드로만 정한다. 앞 판정 재사용(known, settled)은 프로젝트로 좁힌 값일 수 있어서 쓰지 않는다
+            if reuse and not projects.fixed(block):
+                raise ValueError("사업 전 단계는 다시 판정해야 한다")
             projects.resolve(question, block)
             to, after = projects.target(block)
             if value["status"] != "confirmed" and after["status"] == "confirmed":
@@ -214,11 +268,13 @@ def resolve_projects(question, result, known, used):
             continue
         clients = projects.block_clients(block)
         key = decision_key(field, value, clients)
-        if (hit := known.get(key)) and not spans(question, value["text"]):
+        if (hit := known.get(key)) and (reuse or not spans(question, value["text"])):
             del block[field]
             block[hit["to"]] = {**hit["value"], "text": value["text"]}
             remember(used, key, hit)
         else:
+            if reuse and not projects.fixed(block):
+                raise ValueError("앞에서 정한 사업·프로젝트가 없다")
             projects.resolve(question, block)
             to, after = projects.target(block)
             if after is not value and after["status"] == "confirmed":
