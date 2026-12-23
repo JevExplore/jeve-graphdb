@@ -139,8 +139,9 @@ Python 3.11 기준입니다. `.env`에 Neo4j(`NEO4J_URI`, `NEO4J_USER`, `NEO4J_P
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt -r requirements-dev.txt
 uvicorn agent.server:app --port 8000
+ruff check .
 python -m pytest tests
 ```
 
@@ -174,7 +175,7 @@ LLM_MODE=recorded DATA_DIR=/tmp/jeve-synthetic/n_data uvicorn agent.server:app -
 
 </div>
 
-PR마다, 그리고 `main`에 머지된 뒤에 CI가 `pytest tests`를 돌립니다. 배포는 `deploy.yml`이 검색 에이전트를 올리고 재적재 CronJob의 이미지를 맞추며, Neo4j 매니페스트는 `deploy-neo4j.yml`이 따로 적용합니다. 프로젝트 기간에는 `main`에 머지될 때마다 돌았고, 지금은 수동 실행만 남겨 뒀습니다.
+PR마다, 그리고 `main`에 머지된 뒤에 CI가 ruff와 `pytest tests`를 돌립니다. 배포는 `deploy.yml`이 검색 에이전트를 올리고 재적재 CronJob의 이미지를 맞추며, Neo4j 매니페스트는 `deploy-neo4j.yml`이 따로 적용합니다. 프로젝트 기간에는 `main`에 머지될 때마다 돌았고, 지금은 수동 실행만 남겨 뒀습니다.
 
 <div align="center">
 

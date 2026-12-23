@@ -149,6 +149,7 @@ def main():
 
     from dotenv import load_dotenv
     from neo4j import GraphDatabase
+
     from query_normalization.data import ROOT
 
     load_dotenv(ROOT / ".env")

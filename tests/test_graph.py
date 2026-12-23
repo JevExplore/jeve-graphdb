@@ -11,9 +11,10 @@ from neo4j.exceptions import ClientError, ServiceUnavailable
 from neo4j.time import Date
 from pydantic import ValidationError
 
-from agent import graph, result as result_mod, server
+from agent import graph, server
+from agent import result as result_mod
 from cypher_conversion import evidence as evidence_mod
-from tests.test_agent import FakeRedis, SKT, TTL, output
+from tests.test_agent import SKT, TTL, FakeRedis, output
 
 
 def call_result(got):
@@ -491,11 +492,11 @@ def test_graph_query_fallback_narrowed_truncation_shape_and_name_validation():
             result_people=["V0010"], excluded=[],
             ask=lambda *_: {"status": "ready", "session": "t", "notes": [],
                             "result": {"mode": "continue", "blocks": [], "answer_shape": {"type": "find"}, "fallback": {"reason": "ORDER"}}},
-            fallback_answer=lambda *_: {
+            fallback_answer=lambda *_, total=truncated_total: {
                 "status": "ok",
                 "shape": {"type": "table", "kind": "person"},
                 "rows": [{"person_id": "V0010", "person_name": "김민수"}],
-                "total": truncated_total,
+                "total": total,
             },
         )
         assert cut_fb["items"] == [] and cut_fb["notes"] == [graph.SCOPED_FALLBACK_NOTE]

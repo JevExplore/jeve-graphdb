@@ -33,9 +33,23 @@ from datetime import date
 
 from neo4j import READ_ACCESS
 
-from cypher_conversion.build import (OVERLAP, SIDES, STARTED, Params, block_condition, codes, in_house_conditions,
-                                     measured_anchor, measures_days, or_groups, partner_conditions, pre_hire_conditions,
-                                     shared_scope, skill_edge, tech_codes)
+from cypher_conversion.build import (
+    OVERLAP,
+    SIDES,
+    STARTED,
+    Params,
+    block_condition,
+    codes,
+    in_house_conditions,
+    measured_anchor,
+    measures_days,
+    or_groups,
+    partner_conditions,
+    pre_hire_conditions,
+    shared_scope,
+    skill_edge,
+    tech_codes,
+)
 from cypher_conversion.graph_format import edge_id, raw, subgraph
 from cypher_conversion.run import driver
 from text2cypher.result import SHOW_ROWS

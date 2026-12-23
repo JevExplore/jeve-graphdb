@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import reference as R  # noqa: E402
 import text2cypher_expected as T2C  # noqa: E402
+
 from query_normalization.data import data_dir, read  # noqa: E402
 
 CASES = ROOT / "tests" / "search_compare_cases.json"

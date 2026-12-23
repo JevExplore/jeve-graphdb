@@ -418,7 +418,7 @@ def t29(g, case, today):
 def t30(g, case, today):
     (project,) = codes_of(case, "Project")
     out = set()
-    for p, rows in g["rows"].items():
+    for rows in g["rows"].values():
         rows = in_house(rows)
         for a in rows:
             if a["project"] not in project or a["end"] is None:

@@ -28,8 +28,8 @@ sys.path.insert(0, str(ROOT))
 import openai  # noqa: E402
 from neo4j.exceptions import ClientError  # noqa: E402
 
-from text2cypher.answer import query_failure  # noqa: E402
 from text2cypher import llm as text2cypher_llm  # noqa: E402
+from text2cypher.answer import query_failure  # noqa: E402
 from text2cypher.guard import CypherRejected, run_checked  # noqa: E402
 from text2cypher.llm import MODEL, generate_cypher  # noqa: E402
 from text2cypher.prompt import build_input  # noqa: E402
