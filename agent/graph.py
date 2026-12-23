@@ -388,7 +388,9 @@ def query_graph(
         people = extract_people(found_rows)
     else:
         shape_type = (result.get("answer_shape") or {}).get("type")
-        if is_count and unconditional({**query_for_search, "answer_shape": {"type": "find"}}):
+        # 화면에서 숨긴 사람(excluded)을 뺀 것은 조건으로 치지 않는다
+        asked = query_for_search if scope == "result" else result
+        if is_count and unconditional({**asked, "answer_shape": {"type": "find"}}):
             # "전체 몇 명"은 찾을 사람을 좁히는 조건이 없다. 인원만 세고 모든 사람을 그래프에 그리지 않는다 (#209)
             total = run_query(query_for_search, today)[0]["count"]
             return {"scope": scope, "notes": [*notes, f"조건에 맞는 인원은 {total}명이에요."], "items": [], "evidence": {"nodes": [], "edges": []}}
