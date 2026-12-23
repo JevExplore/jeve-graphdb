@@ -121,6 +121,13 @@ def test_keys_are_optional_only_in_this_mode(monkeypatch):
     assert server.missing_settings(server.REQUIRED) == list(recorded.KEYS)
 
 
+def test_mode_check_leaves_settings_alone(monkeypatch, tmp_path):
+    """.env에 키가 있는 컴퓨터에서도 테스트가 지운 키가 되살아나지 않는다. enabled()가 .env를 다시 읽으면 여기서 걸린다."""
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=from-file\n", encoding="utf-8")
+    monkeypatch.setattr(recorded, "ROOT", tmp_path)
+    assert recorded.enabled() and "OPENAI_API_KEY" not in os.environ
+
+
 # ---------------------------------------------------------------- 가상 데이터를 적재한 Neo4j에서 질문부터 근거 그래프까지
 
 @pytest.fixture
@@ -150,12 +157,15 @@ def test_search_with_follow_up_on_graph(search):
 
 
 def test_searchable_questions_on_graph(search):
-    """LLM 없이 Cypher까지 만들어지는 처음 묻는 질문은 모두 오류 없이 결과를 낸다."""
-    answered = 0
+    """LLM 없이 Cypher까지 만들어지는 처음 묻는 질문은 모두 오류 없이 답하고, 대부분은 사람이 나온다."""
+    answered = found = 0
     for case_id, case in CASES.items():
         if "previous" in case or case["expected"]["fallback"]:
             continue
         status, got = search(case["question"])
         assert status == 200, case_id
-        answered += got["status"] == "ready"
-    assert answered >= 80
+        if got["status"] == "ready":
+            answered += 1
+            # 몇 명인지 묻는 질문은 0이어도 한 줄이 와서 값까지 본다
+            found += bool(got["rows"]) and bool(got["rows"][0].get("people", got["rows"][0].get("count", 1)))
+    assert answered >= 80 and found >= 70, (answered, found)
