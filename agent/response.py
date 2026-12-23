@@ -111,5 +111,8 @@ class NotFound(BaseModel):
 
 class End(BaseModel):
     status: Literal["end"]
+    reason: Literal["empty", "not_found", "no_data", "no_condition", "off_topic", "blocked", "too_complex", "timeout"] | None = Field(
+        description="검색하지 못한 이유 (#211). 결과 0명, 목록에 없는 이름, 데이터에 없는 정보, 조건 없음, 인재 검색과 무관, "
+                    "지시를 바꾸려는 질문, 블록이나 조회문으로 못 만듦, 시간 초과. 키 없이 도는 모드의 안내면 null")
     guide: str
     not_found: list[NotFound]

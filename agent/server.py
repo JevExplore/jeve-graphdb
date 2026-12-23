@@ -64,6 +64,8 @@ STATUS = {
 }
 # 외부 호출 실패와 시간 초과(TimeoutError는 OSError). Jev는 HTTP 오류를 RuntimeError로 올린다
 UPSTREAM = (openai.APIError, Neo4jError, DriverError, redis.RedisError, OSError, RuntimeError)
+# Text2Cypher가 답을 못 낸 이유 → 화면 안내 사유. 나머지(조회문을 못 만듦, 모양이 다름)는 too_complex, 키 없이 도는 모드는 사유 없음
+END_REASONS = {"empty": "empty", "timeout": "timeout", "llm_timeout": "timeout", "needs_key": None}
 SESSION_KEY = "ask:session:{}"
 KST = timezone(timedelta(hours=9))  # 실행 환경 TZ와 상관없이 한국 날짜로 검색한다
 PersonCode = Annotated[str, Field(pattern=r"^V[0-9]{1,10}$")]
@@ -154,7 +156,7 @@ def post_question(body: Question, x_internal_token: str | None = Header(None), x
             if not prior or "question" not in prior:  # 이름을 가리던 때의 옛 세션에는 원문 질문이 없다
                 raise Rejected("INVALID_PREVIOUS")
             sessions[previous] = prior
-        return lambda s, today: pipeline.ask(body.question, previous, s, today), sessions
+        return lambda s, today: noted(pipeline.ask(body.question, previous, s, today), body.user_id), sessions
 
     return handle(prepare, body.user_id, x_internal_token, timed=x_eval_timings == "1")
 
@@ -226,7 +228,7 @@ def post_graph_query(
             body.result_people,
             body.excluded,
             today=today,
-            ask=lambda *args: pipeline.ask(*args, today),
+            ask=lambda *args: noted(pipeline.ask(*args, today), body.user_id),
             run_query=run,
             fallback_answer=answer,
             build_evidence=related,
@@ -321,12 +323,19 @@ def authorized(token):
     return not expected or hmac.compare_digest((token or "").encode(), expected.encode())
 
 
+def noted(got, user_id):
+    """지시를 바꾸려는 질문이면 누가 보냈는지만 남긴다. 질문 원문은 로그에 남기지 않는다 (#211)."""
+    if got.get("reason") == "blocked":
+        log.warning("처리하지 않은 질문: reason=blocked user_id=%s", user_id)
+    return got
+
+
 def shown(got, sessions, today, deadline=None):
     """pipeline 결과 → 화면에 보낼 모양. ready면 검색까지 하고, 검색 결과를 못 내면 그 세션은 버린다.
     기간은 실제 오늘 기준으로 계산한다.
     기간 필터 대상이면 전체, 최근 1·3·5년 결과(periods)도 같이 만든다 (#186). deadline(monotonic) 뒤에 시작할 기간은 null."""
     if got["status"] == "end":
-        return {"status": "end", "guide": got["message"], "not_found": got.get("not_found", [])}
+        return {"status": "end", "reason": got["reason"], "guide": got["message"], "not_found": got.get("not_found", [])}
     sid = got["session"]
     result = got["result"]
     deadline = monotonic() + PERIOD_SECONDS if deadline is None else deadline
@@ -335,7 +344,7 @@ def shown(got, sessions, today, deadline=None):
             found = answer(result, today)
         if found["status"] != "ok":
             sessions.pop(sid)
-            return {"status": "end", "guide": found["message"], "not_found": []}
+            return {"status": "end", "reason": END_REASONS.get(found["reason"], "too_complex"), "guide": found["message"], "not_found": []}
         searched = {k: found[k] for k in ("shape", "columns", "rows", "total")}
         cypher, params, ids = found["cypher"], build_input(result, today)[1], []
         unavailable = period_unavailable(result, cypher)

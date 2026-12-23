@@ -71,7 +71,8 @@ def test_every_condition_can_be_removed():
 
 
 def test_unknown_question_tells_why():
-    assert pipeline.ask("오늘 점심 뭐 먹지", None, {}, TODAY) == {"status": "end", "message": recorded.NO_ANSWER}
+    assert pipeline.ask("바리스타 경력 있는 사람", None, {}, TODAY) == {
+        "status": "end", "reason": None, "message": recorded.NO_ANSWER}
 
 
 def test_follow_up_needs_its_previous_question():

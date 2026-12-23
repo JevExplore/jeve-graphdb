@@ -3,7 +3,7 @@ import uuid
 from collections import defaultdict
 
 from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, build_cypher, check_block, check_query, or_groups, unconditional
-from query_normalization import conditions, jev, projects, recorded, timing
+from query_normalization import conditions, jev, projects, recorded, screen, timing
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (
     MASTER_FIELDS,
@@ -22,13 +22,21 @@ from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
 NO_CONDITION_MESSAGE = "어떤 사람을 찾는지 조건이 없어서 검색할 수 없어요. 고객사, 프로젝트, 역할, 기술 같은 조건을 넣어 질문해 주세요."
+REFUSALS = {
+    "blocked": "처리할 수 없는 요청이에요. 찾고 싶은 사람의 조건을 적어 주세요.",
+    "off_topic": "인재 검색으로 답할 수 있는 질문이 아니에요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 사람을 찾을 수 있어요.",
+}
 MISSING_MESSAGE = "질문에 나온 {} 조건을 반영하지 못했어요. 다른 표현으로 다시 질문해 주세요."
 ATTEMPTS = 2
 SESSIONS = {}
 
 
 class Stop(Exception):
-    """안내 문구와 함께 끝낸다."""
+    """안내 문구와 함께 끝낸다. reason은 화면이 안내를 고르는 사유다 (agent/response.py End). 블록으로 못 나타내는 질문이 기본이다."""
+
+    def __init__(self, message, reason="too_complex"):
+        super().__init__(message)
+        self.reason = reason
 
 
 class Missing(Exception):
@@ -48,6 +56,8 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
     if previous_id and not prior:
         raise ValueError(f"{previous_id}는 없거나 만료된 검색이다")
     previous = (prior["question"], prior["decomposed"]) if prior else None
+    if refused := screen.refusal(question, following=bool(prior)):
+        return {"status": "end", "message": REFUSALS[refused], "reason": refused}
     try:
         # 사람 이름이 다른 칸에 붙어 왔거나, Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸,
         # 날짜가 아닌 기간)이거나, 질문에 나온 이름이 빠졌으면(빠진 이름을 알려 주며) 분해를 한 번 더 한다
@@ -66,11 +76,13 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
         else:
             names = ", ".join(f"'{text}'" for text in lost)
             raise Stop(MISSING_MESSAGE.format(names) if lost else GUARD_MESSAGE)
-    except (Stop, recorded.NeedsKey) as stop:
-        return {"status": "end", "message": str(stop)}
+    except recorded.NeedsKey as stop:
+        return {"status": "end", "message": str(stop), "reason": None}  # 키 없이 도는 모드의 안내라 질문 탓이 아니다
+    except Stop as stop:
+        return {"status": "end", "message": str(stop), "reason": stop.reason}
     if failed := not_found(result):
         shown = dict.fromkeys((f["field"], f["text"]) for f in failed)
-        return {"status": "end", "message": end_message(failed), "not_found": [
+        return {"status": "end", "message": end_message(failed), "reason": "not_found", "not_found": [
             {"field": field, "text": text, "spans": spans(question, text)} for field, text in shown]}
 
     sid = str(uuid.uuid4())
@@ -96,7 +108,7 @@ def interpret(question, previous, decided, lost, today, seen=""):
     check_or_measure(got)
     if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
         missing = ", ".join(fallback.get("missing") or ["그"])
-        raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
+        raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.", "no_data")
 
     join_names(question, got, previous if got["mode"] == "continue" else None)
     decomposed = copy.deepcopy(got)
@@ -113,7 +125,7 @@ def interpret(question, previous, decided, lost, today, seen=""):
         raise Missing(lost)
     # "또는" 묶음의 한쪽만 비었으면 조건은 말한 질문이라 valid()에서 걸러 다시 분해한다
     if unconditional(result) and not or_groups(result["blocks"]):
-        raise Stop(NO_CONDITION_MESSAGE)
+        raise Stop(NO_CONDITION_MESSAGE, "no_condition")
     return decomposed, result, settle(question, result, decided)
 
 
