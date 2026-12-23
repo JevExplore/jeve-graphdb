@@ -62,6 +62,8 @@ STATUS = {
 }
 # 외부 호출 실패와 시간 초과(TimeoutError는 OSError). Jev는 HTTP 오류를 RuntimeError로 올린다
 UPSTREAM = (openai.APIError, Neo4jError, DriverError, redis.RedisError, OSError, RuntimeError)
+# Text2Cypher가 답을 못 낸 이유 → 화면 안내 사유. 나머지(조회문을 못 만듦, 모양이 다름)는 too_complex, 키 없이 도는 모드는 사유 없음
+END_REASONS = {"empty": "empty", "timeout": "timeout", "llm_timeout": "timeout", "needs_key": None}
 SESSION_KEY = "ask:session:{}"
 KST = timezone(timedelta(hours=9))  # 실행 환경 TZ와 상관없이 한국 날짜로 검색한다
 PersonCode = Annotated[str, Field(pattern=r"^V[0-9]{1,10}$")]
@@ -299,7 +301,7 @@ def shown(got, sessions, today, deadline=None):
     기간은 실제 오늘 기준으로 계산한다.
     기간 필터 대상이면 전체, 최근 1·3·5년 결과(periods)도 같이 만든다 (#186). deadline(monotonic) 뒤에 시작할 기간은 null."""
     if got["status"] == "end":
-        return {"status": "end", "guide": got["message"], "not_found": got.get("not_found", [])}
+        return {"status": "end", "reason": got["reason"], "guide": got["message"], "not_found": got.get("not_found", [])}
     sid = got["session"]
     result = got["result"]
     deadline = monotonic() + PERIOD_SECONDS if deadline is None else deadline
@@ -308,7 +310,7 @@ def shown(got, sessions, today, deadline=None):
             found = answer(result, today)
         if found["status"] != "ok":
             sessions.pop(sid)
-            return {"status": "end", "guide": found["message"], "not_found": []}
+            return {"status": "end", "reason": END_REASONS.get(found["reason"], "too_complex"), "guide": found["message"], "not_found": []}
         searched = {k: found[k] for k in ("shape", "columns", "rows", "total")}
         cypher, params, ids = found["cypher"], build_input(result, today)[1], []
         unavailable = period_unavailable(result, cypher)

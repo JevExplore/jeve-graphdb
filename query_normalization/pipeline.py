@@ -28,7 +28,11 @@ SESSIONS = {}
 
 
 class Stop(Exception):
-    """안내 문구와 함께 끝낸다."""
+    """안내 문구와 함께 끝낸다. reason은 화면이 안내를 고르는 사유다 (agent/response.py End). 블록으로 못 나타내는 질문이 기본이다."""
+
+    def __init__(self, message, reason="too_complex"):
+        super().__init__(message)
+        self.reason = reason
 
 
 class Missing(Exception):
@@ -64,11 +68,13 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
         else:
             names = ", ".join(f"'{text}'" for text in lost)
             raise Stop(MISSING_MESSAGE.format(names) if lost else GUARD_MESSAGE)
-    except (Stop, recorded.NeedsKey) as stop:
-        return {"status": "end", "message": str(stop)}
+    except recorded.NeedsKey as stop:
+        return {"status": "end", "message": str(stop), "reason": None}  # 키 없이 도는 모드의 안내라 질문 탓이 아니다
+    except Stop as stop:
+        return {"status": "end", "message": str(stop), "reason": stop.reason}
     if failed := not_found(result):
         shown = dict.fromkeys((f["field"], f["text"]) for f in failed)
-        return {"status": "end", "message": end_message(failed), "not_found": [
+        return {"status": "end", "message": end_message(failed), "reason": "not_found", "not_found": [
             {"field": field, "text": text, "spans": spans(question, text)} for field, text in shown]}
 
     sid = str(uuid.uuid4())
@@ -102,7 +108,7 @@ def interpret(question, previous, decided, lost, today):
     check_or_measure(got)
     if (fallback := got["fallback"]) and fallback["reason"] == "NO_DATA":
         missing = ", ".join(fallback.get("missing") or ["그"])
-        raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.")
+        raise Stop(f"{missing} 정보는 데이터에 없어요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 찾을 수 있어요.", "no_data")
 
     join_names(question, got, previous if got["mode"] == "continue" else None)
     decomposed = copy.deepcopy(got)
@@ -119,7 +125,7 @@ def interpret(question, previous, decided, lost, today):
         raise Missing(lost)
     # "또는" 묶음의 한쪽만 비었으면 조건은 말한 질문이라 valid()에서 걸러 다시 분해한다
     if unconditional(result) and not or_groups(result["blocks"]):
-        raise Stop(NO_CONDITION_MESSAGE)
+        raise Stop(NO_CONDITION_MESSAGE, "no_condition")
     known = {decision_key(d["field"], d["value"], d.get("clients", ())): d for d in decided}
     used = {}
     pending = []
