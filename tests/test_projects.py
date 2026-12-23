@@ -3,7 +3,7 @@ import pytest
 from query_normalization import jev, projects
 from query_normalization.matching import name_value
 
-pytestmark = pytest.mark.needs_data
+pytestmark = pytest.mark.usefixtures("fixed_names")
 
 QUESTION = "질문"
 NONE = {"target": {"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.9}}}

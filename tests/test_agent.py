@@ -15,7 +15,7 @@ from pydantic import TypeAdapter
 import cypher_conversion.run
 from agent import result, server
 from agent.response import End, Ready
-from query_normalization import pipeline, projects
+from query_normalization import jev, pipeline, projects
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}
 TTL = 1800
@@ -98,7 +98,7 @@ def question(text, previous=None, user="u1", token=None):
     return status, got
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_ready_cuts_rows_and_saves_session(agent):
     redis, outputs, rows = agent
     outputs.append(output(SKT))
@@ -111,7 +111,7 @@ def test_ready_cuts_rows_and_saves_session(agent):
     assert redis.ttl[server.SESSION_KEY.format(got["session_id"])] == TTL
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_searches_use_base_date(agent, monkeypatch):
     """질문 분해, 블록 검색, Text2Cypher 모두 요청마다 구한 기준일 하나를 같이 쓴다."""
     _, outputs, _ = agent
@@ -123,10 +123,10 @@ def test_searches_use_base_date(agent, monkeypatch):
     monkeypatch.setattr(server, "answer", lambda result, today: days.append(today) or {"status": "empty", "message": "없음"})
     question("SKT 프로젝트 한 사람")
     question("SKT 프로젝트 가장 최근에 한 사람")
-    assert days == ["2026-12-01", "2026-12-01", "2026-12-02", "2026-12-02"]
+    assert days == ["2026-12-01"] * 5 + ["2026-12-02"] * 2  # 첫 질문은 분해, 전체, 최근 1·3·5년. 둘째는 분해, Text2Cypher
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_ready_has_cypher(agent):
     """다시 열 때 쓸 쿼리. 값은 파라미터로, 세션과 조건 블록도 같이 넘긴다."""
     redis, outputs, _ = agent
@@ -151,7 +151,7 @@ def without_session(got):
     return {k: v for k, v in got.items() if k not in ("session_id", "cypher_params")}
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_eval_timings_only_when_asked(agent):
     """평가 요청에만 단계별 시간이 붙고, 나머지 응답은 평소 요청과 같다. 앞 요청의 측정이 다음 요청에 남지 않는다."""
     _, outputs, rows = agent
@@ -242,7 +242,7 @@ async def asgi_question(value):
     return json.loads(b"".join(m.get("body", b"") for m in messages))
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_truncated_evidence_adds_note(agent, monkeypatch):
     _, outputs, rows = agent
     outputs.append(output(SKT))
@@ -252,7 +252,7 @@ def test_truncated_evidence_adds_note(agent, monkeypatch):
     assert got["notes"][-1] == result.TRUNCATED and "truncated" not in got["evidence"]
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_evidence_timeout_keeps_result(agent, monkeypatch):
     """근거 그래프만 시간이 초과되면 검색 결과와 세션은 살린다. 다른 오류는 그대로 낸다."""
     redis, outputs, rows = agent
@@ -427,7 +427,7 @@ def test_follow_ups(shape, blocks, expected):
     assert result.follow_ups({"blocks": blocks, "answer_shape": {"type": shape}}, found) == expected
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_ready_has_follow_ups(agent, monkeypatch):
     """사람이 없는 답이면 빈 배열."""
     _, outputs, rows = agent
@@ -496,7 +496,7 @@ def test_base_date_updates_version_on_patched_at(monkeypatch):
     assert v1 != v2
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_previous_session(agent):
     redis, outputs, _ = agent
     outputs += [output(SKT), output(SKT)]
@@ -510,7 +510,7 @@ def test_previous_session(agent):
     assert status == 200 and redis.session(got["session_id"])["previous_id"] == first
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_fallback_failure_ends_without_session(agent, monkeypatch):
     redis, outputs, _ = agent
     outputs.append(output(SKT, fallback={"reason": "ORDER"}))
@@ -519,9 +519,11 @@ def test_fallback_failure_ends_without_session(agent, monkeypatch):
     assert redis.data == {}
 
 
-@pytest.mark.needs_data
-def test_not_found_ends_with_list(agent):
+@pytest.mark.usefixtures("fixed_names")
+def test_not_found_ends_with_list(agent, monkeypatch):
     redis, outputs, _ = agent
+    none = {"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97}}
+    monkeypatch.setattr(jev, "ask", lambda state, questions: dict.fromkeys(questions, none))
     outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["LG전자"]}}))
     assert question("LG전자 프로젝트 한 사람") == (200, {
         "status": "end", "guide": "고객사 목록에서 'LG전자'에 맞는 회사를 찾지 못해 검색할 수 없어요.",
@@ -529,7 +531,7 @@ def test_not_found_ends_with_list(agent):
     assert redis.data == {}
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_fallback_rows_become_plain(agent, monkeypatch):
     _, outputs, _ = agent
     outputs.append(output(SKT, fallback={"reason": "ORDER"}))
@@ -543,7 +545,7 @@ def test_fallback_rows_become_plain(agent, monkeypatch):
     assert got["cypher"] == "MATCH" and got["cypher_params"]["today"] == "2026-12-01" and "b1_client_1" in got["cypher_params"]
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_vector_index_failure_is_upstream_failed(agent, monkeypatch):
     """마스터에 없는 사업·프로젝트 이름은 벡터 색인에서 후보를 찾는데, 색인을 못 읽으면 "찾지 못해 검색할 수 없어요"(200 end)가 아니라
     502로 알린다. 다른 조건(SKT)이 확정돼 있어도 같다 (#154)."""
@@ -581,7 +583,7 @@ def test_deadline(agent, monkeypatch):
     assert redis.data == {}
 
 
-@pytest.mark.needs_data
+@pytest.mark.usefixtures("fixed_names")
 def test_internal_token(agent, monkeypatch):
     _, outputs, _ = agent
     outputs.append(output(SKT))

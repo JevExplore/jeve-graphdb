@@ -2,7 +2,7 @@ import pytest
 
 from query_normalization.notes import end_message, found_notes
 
-pytestmark = pytest.mark.needs_data
+pytestmark = pytest.mark.usefixtures("fixed_names")
 
 
 def test_found_notes_once_per_value():

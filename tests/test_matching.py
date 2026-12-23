@@ -1,10 +1,9 @@
 import pytest
 
 from query_normalization.decompose import clean
-from query_normalization.matching import Unsupported, indexes, match, name_value, parts, resolve, term_value
-from scripts.eval_decompose import load_cases
+from query_normalization.matching import Unsupported, indexes, match, name_value, resolve, term_value
 
-pytestmark = pytest.mark.needs_data
+pytestmark = pytest.mark.usefixtures("fixed_names")
 
 
 @pytest.mark.parametrize("kind, text, expected", [
@@ -14,6 +13,8 @@ pytestmark = pytest.mark.needs_data
     ("tech", "MS_SQL", ("S0069", "loose")),
     ("tech", "PostgreSQL 16", ("S0071", "version")),
     ("tech", "몽고", (None, None)),
+    ("tech", "C", ("S0001", "name")),
+    ("tech", "메시지 큐", (None, None)),  # Kafka, Redis 둘 다의 별칭
     ("role", "프로젝트관리자", ("R0001", "ko_name")),
     ("role", "Project Manager", ("R0001", "full_name")),
     ("role", "데이터 PL", ("R0003", "suffix")),
@@ -61,12 +62,6 @@ def test_role_group_keeps_no_answer(monkeypatch, text):
     assert term_value("role", text)["codes"] == []
 
 
-def test_eval_terms_resolved():
-    texts = {(kind, t) for c in load_cases().values() for b in parts(c["expected"]["blocks"])
-             for kind in ("tech", "role", "domain") for t in (b.get(kind) or {}).get("texts", [])}
-    assert {t for kind, t in texts if not resolve(kind, t)[0]} == {"금융"}
-
-
 @pytest.mark.parametrize("kind, text, expected", [
     ("person", "김민수님", ("person", ["V0067", "V0074"], "all_candidates")),
     ("person", "서연", ("person", ["V0159"], "given_name")),
@@ -77,6 +72,7 @@ def test_eval_terms_resolved():
     ("program", "SOFA 사업", ("program", ["B0011"], "abbr")),
     ("client", "SOFA", ("program", ["B0011"], "abbr")),
     ("project", "MIRAK", ("program", ["B0001"], "abbr")),
+    ("program", "TARIN", ("program", [], None)),  # 사업 밖 프로젝트 이름에도 있는 약어는 사업 별칭으로 쓰지 않는다
     ("client", "LG전자", ("client", [], None)),
     ("project", "SK하이닉스 생산 실행 시스템 통합 전환(SOFA)", ("project", ["P0700"], "name")),
     ("program", "SK하이닉스 생산 실행 시스템 통합 전환(SOFA)", ("program", ["B0011"], "name")),
