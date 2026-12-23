@@ -1,5 +1,6 @@
 import json
 import os
+from contextvars import ContextVar
 from pathlib import Path
 
 import pytest
@@ -40,9 +41,8 @@ def names_dir(tmp_path_factory):
 def fixed_names(monkeypatch, names_dir):
     """이름, 코드 목록을 names.json으로 고정한다. DATA_DIR에 무엇이 있든, 없든 결과가 같다."""
     monkeypatch.setattr(data, "data_dir", lambda: names_dir)
-    before = data.version.set(names_dir)  # cached 함수가 다른 테스트의 명단, 사전을 쓰지 않게
-    yield
-    data.version.reset(before)
+    # cached 함수가 다른 테스트와 명단, 사전을 나눠 쓰지 않게. set()은 검색 API가 띄우는 스레드에 안 전해져서 변수째 바꾼다
+    monkeypatch.setattr(data, "version", ContextVar("version", default=names_dir))
 
 
 @pytest.hookimpl(wrapper=True)
