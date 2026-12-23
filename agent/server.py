@@ -31,7 +31,7 @@ from agent import graph
 from agent.period_filter import filterable, presets, with_period
 from agent.response import End, Ready
 from agent.result import details, related
-from cypher_conversion.build import MAX_TOP_N, build_cypher, check_block, check_query
+from cypher_conversion.build import build_cypher, check_block, check_query
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
 from query_normalization import data, pipeline, recorded, timing
@@ -366,27 +366,30 @@ def shown(got, sessions, today, deadline=None):
 
 def relaxed(searched, session, today, deadline):
     """답이 0명이면 조건을 하나씩 뺐을 때의 인원 [{"key", "label", "total"}] (#212). 답이 있거나 뺄 조건이 없으면 빈 목록.
-    곁들이는 안내라, 시간이 다 됐거나 셀 수 없는 조건은 그것만 뺀다."""
+    곁들이는 안내라 답은 이미 나온 것을 그대로 준다. 시간이 다 됐거나 센 것까지만 주고, 오래 걸린 조건은 그것만 뺀다."""
     if headcount(searched["shape"], searched["rows"]) != 0:
         return []
     out = []
-    for change in pipeline.removable(session):
-        if monotonic() > deadline:
-            break
-        try:
-            rows = run_cypher(*build_cypher(counted(change["result"]), today))
-        except ClientError as e:
-            if query_failure(e) is None:
-                raise
-            continue
-        out.append({"key": change["key"], "label": change["label"], "total": headcount(counted(change["result"])["answer_shape"], rows)})
+    try:
+        for change in pipeline.removable(session):
+            if monotonic() > deadline:
+                break
+            query = counted(change["result"])
+            try:
+                rows = run_cypher(*build_cypher(query, today))
+            except ClientError as e:
+                if query_failure(e) is None:
+                    raise
+                continue
+            out.append({"key": change["key"], "label": change["label"], "total": headcount(query["answer_shape"], rows)})
+    except UPSTREAM as e:
+        log.warning("조건별 인원을 세지 못함: %s", type(e).__name__)
     return out
 
 
 def counted(result):
-    """몇 명인지만 세는 검색. 순위는 입사 전 이력만 있는 사람도 후보라(#150) 같은 순위를 끝까지 매겨 센다."""
-    shape = result["answer_shape"]
-    return {**result, "answer_shape": {**shape, "n": MAX_TOP_N} if shape["type"] == "top_n" else {"type": "count"}}
+    """몇 명인지만 세는 검색. 순위는 빼고 보면 나올 줄 수(n명까지)를 센다."""
+    return result if result["answer_shape"]["type"] == "top_n" else {**result, "answer_shape": {"type": "count"}}
 
 
 def headcount(shape, rows):
@@ -667,11 +670,13 @@ def replayed(body):
     rebuilt = {k: v for k, v in session.items() if k != "user_id"}
     rebuilt["previous_id"] = None
     # 기간을 골라 연 결과는 화면에서 고른 기간 때문에 0명일 수 있어 조건 탓으로 보여 주지 않는다
+    conditions = []
     try:
-        conditions = [] if fallback or period else relaxed(searched, rebuilt, today, deadline)
-    except (KeyError, TypeError, AttributeError) as e:  # 이어 묻기에만 쓰는 분해 결과(decomposed)가 깨진 기록. 결과는 그대로 보여 준다
+        if not fallback and not period and headcount(searched["shape"], searched["rows"]) == 0:
+            base_date(dictionary=True)  # 이름을 다시 찾아야 해서, 여기서만 사전 판을 본다
+            conditions = relaxed(searched, rebuilt, today, deadline)
+    except (KeyError, TypeError, AttributeError, *UPSTREAM) as e:  # 깨진 분해 결과(decomposed)나 사전 장애. 결과는 그대로 보여 준다
         log.warning("저장된 조건을 나누지 못함: %s", type(e).__name__)
-        conditions = []
     body_out = {
         "status": "ready",
         "session_id": sid,

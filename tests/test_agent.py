@@ -178,6 +178,21 @@ def test_slow_count_drops_only_that_condition(nobody, monkeypatch):
     assert question("SKT에서 Java 쓴 PM")[1]["conditions"] == []
 
 
+@pytest.mark.usefixtures("fixed_names")
+def test_answer_survives_a_broken_count(nobody, monkeypatch):
+    """조건별 인원을 세다가 Neo4j가 끊겨도 이미 나온 답은 준다. 그때까지 센 것만 붙는다."""
+    search = server.run_cypher
+
+    def run(cypher, params):
+        if "role" not in json.loads(cypher)["blocks"][0]:
+            raise ServiceUnavailable("끊김")
+        return search(cypher, params)
+
+    monkeypatch.setattr(server, "run_cypher", run)
+    status, got = question("SKT에서 Java 쓴 PM")
+    assert status == 200 and got["total"] == 0 and [c["key"] for c in got["conditions"]] == ["0.client"]
+
+
 @pytest.mark.parametrize("shape, rows, expected", [
     ({"type": "find"}, [], 0),
     ({"type": "top_n", "n": 3, "by": "days"}, [{"person_id": "V0001"}], 1),

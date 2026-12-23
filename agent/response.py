@@ -74,7 +74,7 @@ class Periods(BaseModel):
 class Condition(BaseModel):
     key: str = Field(description="POST /search/refine의 remove에 넣는 값. 이 응답의 session_id와 같이 써야 한다")
     label: str
-    total: int = Field(description="이 조건만 뺐을 때의 인원")
+    total: int = Field(description="이 조건만 뺐을 때의 인원. 순위는 n명까지")
 
 
 class Ready(BaseModel):

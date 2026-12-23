@@ -326,7 +326,7 @@ def test_replay_rejects_find_without_condition(replay_env, monkeypatch, period):
 
 
 def test_replay_tells_which_condition(replay_env, monkeypatch, fixed_names):
-    """0명이던 기록을 다시 열어도 조건별 인원이 온다 (#212). 기간을 골라 열었거나 분해 결과가 깨졌으면 결과만 준다."""
+    """0명이던 기록을 다시 열어도 조건별 인원이 온다 (#212). 기간을 골라 열었거나 사전을 못 읽으면 결과만 준다."""
     two = [SKT, {"type": "has_skill", "tech": {"match": "all", "texts": ["Java"]}}]
     params = stored_params()
     params["session"]["decomposed"] = output(*two)
@@ -340,8 +340,18 @@ def test_replay_tells_which_condition(replay_env, monkeypatch, fixed_names):
 
     assert reopen(params) == [{"key": "0", "label": "SKT", "total": 7}, {"key": "1", "label": "Java", "total": 7}]
     assert reopen(params, period={"from": "2019-01-01", "to": "2020-12-31"}) == []
+    monkeypatch.setattr(server.pipeline, "removable", lambda _: (_ for _ in ()).throw(RuntimeError("RDS 조회 실패")))
+    assert reopen(params) == []  # 사전을 못 읽어도 결과는 연다
+
+
+def test_replay_with_broken_decomposed(replay_env, monkeypatch, fixed_names):
+    """이어 묻기에만 쓰는 분해 결과가 깨졌으면 조건별 인원만 빼고 연다."""
+    params = stored_params()
     params["session"]["decomposed"] = {"blocks": [{"client": "깨짐"}]}
-    assert reopen(params) == []
+    monkeypatch.setattr(server, "run_cypher", lambda *_: [])
+    body = server.Replay(questions=["q"], cypher="", cypher_params=params, user_id="u1")
+    status, got = call_result(server.post_replay(body, x_internal_token=None))
+    assert status == 200 and got["conditions"] == []
 
 
 def test_replay_keeps_good_or_group_in_decomposed(replay_env, monkeypatch):
