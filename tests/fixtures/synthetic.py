@@ -7,6 +7,7 @@
 - 한 원본(World)에서 두 형식을 만들어서, 그래프 결과(rds/ → Neo4j)와 직접 계산한 결과(tests/reference.py가 읽는 n_data/)를 비교할 수 있다
 - load는 적재 대상의 그래프를 지우고 다시 만들기 때문에 이 컴퓨터의 Neo4j에만, 비어 있거나 가상 데이터가 든 그래프에만 된다.
   계정은 NEO4J_USER, NEO4J_PASSWORD
+- build도 이 명령이 만들지 않은 rds/, n_data/가 이미 있으면 멈춘다
 - 날짜 없는 참여, 종료일 없는 참여, 예정 종료, 고객사 없는 입사 전 이력도 조금씩 넣는다
 """
 import argparse
@@ -23,6 +24,7 @@ from graph_load.rds import TABLES, columns, read_csv_dir, stringify
 
 CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text(encoding="utf-8"))
 SEED = 196
+FOLDERS, MARK = ("rds", "n_data"), ".synthetic"  # build가 만드는 폴더와, 그 안에 남기는 표시 파일
 BASE_DATE = date(2026, 12, 1)  # tests의 AS_OF와 같은 날
 PEOPLE, PROJECTS = 200, 180
 FIRST_PROJECT = 801  # P0801부터. test_cypher.py의 P0815가 들어가게
@@ -288,9 +290,20 @@ def aliases(kind):
     return {"entries": [{"id": e["id"], "aliases": e["aliases"]} for e in CATALOG[kind] if e.get("aliases")], "lookup": {}}
 
 
+def refuse_other_files(folder):
+    """이 명령이 만들지 않은 폴더 위에 쓰지 않는다. jev, agent가 기본으로 보는 레포 옆 n_data 자리에 대고 만들면 원본이 지워지기 때문."""
+    for name in FOLDERS:
+        target = folder / name
+        if target.exists() and any(target.iterdir()) and not (target / MARK).exists():
+            raise SystemExit(f"가상 데이터가 아닌 파일이 들어 있어 멈춤: {target}. 지워도 되는 폴더가 맞으면 직접 지운 뒤 다시 실행")
+
+
 def build(folder, seed=SEED):
     world, folder = World(seed), Path(folder)
-    (folder / "rds").mkdir(parents=True, exist_ok=True)
+    refuse_other_files(folder)
+    for name in FOLDERS:
+        (folder / name).mkdir(parents=True, exist_ok=True)
+        (folder / name / MARK).touch()
     for name, rows in rds_tables(world).items():
         with open(folder / "rds" / f"{name}.csv", "w", encoding="utf-8", newline="") as f:
             writer = csv.DictWriter(f, columns(TABLES[name]))
