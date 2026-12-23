@@ -159,7 +159,7 @@ OpenAI, Jev 키가 없으면 실행할 때 `LLM_MODE=recorded`와 가상 데이�
 LLM_MODE=recorded DATA_DIR=/tmp/jeve-synthetic/n_data uvicorn agent.server:app --port 8000
 ```
 
-이 모드는 외부 모델을 부르지 않고 `tests/decompose_cases*.json`의 질문 128개를 적어 둔 정답으로 해석합니다. 이 중 97개는 결과까지 나오고, 나머지는 데이터에 없는 정보이거나 키가 필요하다고 안내합니다. 정답을 그대로 쓰는 것이라 해석 정확도를 재는 데는 쓸 수 없습니다.
+이 모드는 외부 모델을 부르지 않고 `tests/decompose_cases*.json`의 질문 128개를 적어 둔 정답으로 해석합니다. 이 중 97개는 검색까지 되고, 그중 10개는 가상 데이터에 맞는 사람이 없어 0명으로 나옵니다. 나머지는 데이터에 없는 정보이거나 키가 필요하다고 안내합니다. 정답을 그대로 쓰는 것이라 해석 정확도를 재는 데는 쓸 수 없습니다.
 
 <div align="center">
 
