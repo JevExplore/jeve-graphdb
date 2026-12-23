@@ -370,6 +370,16 @@ def test_find_without_condition_ends(model, blocks):
     assert len(calls) == 1 and sessions == {}
 
 
+def test_empty_side_of_or_is_decomposed_again(model):
+    """"또는"의 한쪽만 비면 조건은 말한 질문이다. 조건이 없다고 끝내지 않고 다시 분해한다 (#209)."""
+    calls, outputs = model
+    role = {"type": "participation", "role": {"match": "any", "texts": ["PM"]}, "or_group": 1}
+    outputs += [output(role, {"type": "participation", "or_group": 1}),
+                output(role, {"type": "hire_period", "min_years": 10, "or_group": 1})]
+    assert pipeline.ask("PM 했거나 경력 10년 넘는 사람")["status"] == "ready"
+    assert len(calls) == 2
+
+
 def test_count_everyone_is_answered(model):
     _, outputs = model
     outputs.append(output(shape={"type": "count"}))

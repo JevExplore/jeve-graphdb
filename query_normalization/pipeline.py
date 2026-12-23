@@ -117,7 +117,8 @@ def interpret(question, previous, decided, lost, today):
     earlier = (previous[0], earlier_values(previous[1], decided)) if previous and got["mode"] == "continue" else ()
     if lost := missing_names(question, values, *earlier):
         raise Missing(lost)
-    if unconditional(result):
+    # "또는" 묶음의 한쪽만 비었으면 조건은 말한 질문이라 valid()에서 걸러 다시 분해한다
+    if unconditional(result) and not or_groups(result["blocks"]):
         raise Stop(NO_CONDITION_MESSAGE)
     known = {decision_key(d["field"], d["value"], d.get("clients", ())): d for d in decided}
     used = {}
