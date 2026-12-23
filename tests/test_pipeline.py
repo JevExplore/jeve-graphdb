@@ -4,7 +4,7 @@ import pytest
 
 from query_normalization import jev, pipeline
 
-pytestmark = pytest.mark.needs_data
+pytestmark = pytest.mark.usefixtures("fixed_names")
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}
 MONGO = {**SKT, "tech": {"match": "all", "texts": ["몽고"]}}

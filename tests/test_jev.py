@@ -2,7 +2,7 @@ import pytest
 
 from query_normalization import jev
 
-pytestmark = pytest.mark.needs_data
+pytestmark = pytest.mark.usefixtures("fixed_names")
 
 
 def test_request():
