@@ -106,7 +106,8 @@ def people(ids, evidence, program, together=()):
     together(같이 일한 사업의 함께 일함 블록)가 있으면 블록 조건에 맞게 그 사람들과 같이 한 단계만."""
     persons = {n["id"]: n for n in evidence["nodes"]}
     found = own_roles(evidence)
-    roles = {i: [r["name"] for r in found[i]] for i in ids}
+    # ids는 기간별 결과 사람까지 들어 있어 근거 그래프에 담는 100명(SHOW_ROWS)보다 많을 수 있다
+    roles = {i: [r["name"] for r in found.get(i, [])] for i in ids}
     phases = {i: [] for i in ids}
     if program and ids:
         roles = {i: [] for i in ids}
