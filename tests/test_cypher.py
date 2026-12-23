@@ -586,6 +586,20 @@ def test_same_bounds_allowed(q):
     build_cypher(q)
 
 
+@pytest.mark.parametrize("block_type, field, anyone, some", [
+    ("participation", "min_count", 1, 2),
+    ("participation", "min_years", 0, 1),
+    ("has_skill", "min_project_count", 1, 2),
+    ("hire_period", "min_years", 0, 1),
+])
+def test_limit_everyone_meets_is_not_a_condition(block_type, field, anyone, some):
+    """이력이 하나라도 있으면 맞는 값만 있으면 조건이 없는 것과 같다 (#209)."""
+    with pytest.raises(ValueError, match="조건이 없는"):
+        build_cypher(query(block(block_type, **{field: anyone})))
+    build_cypher(query(block(block_type, **{field: some})))
+    build_cypher(query(block(block_type, **{field: anyone}), part(client=SKT_ANY)))
+
+
 def test_current_is_on_the_base_date():
     """진행 중: 시작일 ≤ 기준일 < 종료일. 기준일은 $today라 넘긴 날 기준이다."""
     cypher, params = build_cypher(CASES["진행 중 참여자"], today=AS_OF)

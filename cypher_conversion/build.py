@@ -528,6 +528,7 @@ def check_shape(query):
         raise ValueError(f"모르는 계산: {shape}")
 
 
+ANYONE = {"min_count": 1, "min_project_count": 1, "min_years": 0}  # 이 값까지는 이력이 하나라도 있으면 다 맞아 조건이 아니다
 OPEN_BLOCKS = {"participation", "has_skill", "hire_period"}  # 칸이 비면 거의 모든 사람이 맞는 블록. 입사 전 이력은 있는지만으로도 조건이다
 
 
@@ -539,7 +540,7 @@ def narrows(block):
     period = fields.get("period") or {}
     if period.get("kind") in ("range", "filter") and not period.get("from") and not period.get("to"):
         fields.pop("period")
-    return any(v is not None for v in fields.values())
+    return any(v is not None and not (k in ANYONE and isinstance(v, (int, float)) and v <= ANYONE[k]) for k, v in fields.items())
 
 
 def unconditional(query):
