@@ -168,9 +168,9 @@ def test_rejected_before_sending(neo4j):
 
 
 def test_heavy_query_stops_at_timeout(neo4j):
-    """같이 일한 사람을 세 다리 건너는 무거운 쿼리는 시간 제한에 걸려 멈춘다."""
+    """같이 일한 사람을 네 다리 건너는 무거운 쿼리는 시간 제한에 걸려 멈춘다. 세 다리는 가상 데이터에서 제시간에 끝날 수 있다."""
     from neo4j.exceptions import ClientError
-    heavy = ("MATCH (a:Person)-[:WORKED_WITH]-(b)-[:WORKED_WITH]-(c)-[:WORKED_WITH]-(d) "
-             "RETURN count(DISTINCT [a.id, d.id]) AS n")
+    heavy = ("MATCH (a:Person)-[:WORKED_WITH]-(b)-[:WORKED_WITH]-(c)-[:WORKED_WITH]-(d)-[:WORKED_WITH]-(e) "
+             "RETURN count(DISTINCT [a.id, e.id]) AS n")
     with pytest.raises(ClientError):
         run_checked(heavy, {})
