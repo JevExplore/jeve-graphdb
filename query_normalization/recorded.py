@@ -12,11 +12,7 @@ import json
 import os
 from functools import cache
 
-from dotenv import load_dotenv
-
 from query_normalization.data import ROOT
-
-load_dotenv(ROOT / ".env")  # 불러올 때 한 번만 읽는다. enabled()에서 매번 읽으면 테스트가 지운 설정이 다시 채워진다
 
 KEYS = ("OPENAI_API_KEY", "JEV_API_KEY")  # 이 모드에서는 없어도 되는 설정
 CASE_FILES = ("decompose_cases.json", "decompose_cases_realistic.json")
@@ -30,6 +26,7 @@ class NeedsKey(Exception):
 
 
 def enabled():
+    # .env는 서버가 시작할 때 읽는다. 여기서 읽으면 테스트가 지운 키가 되살아나고, 이 파일을 거치는 적재(--live)도 .env의 PG*로 붙는다
     return os.getenv("LLM_MODE") == "recorded"
 
 
