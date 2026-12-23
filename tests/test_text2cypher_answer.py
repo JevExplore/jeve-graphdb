@@ -254,6 +254,7 @@ def test_run_empty(neo4j):
 
 
 def test_run_timeout(neo4j):
-    heavy = ("MATCH (a:Person)-[:WORKED_WITH]-(b)-[:WORKED_WITH]-(c)-[:WORKED_WITH]-(d) "
-             "WITH a, count(DISTINCT d) AS n RETURN a.id AS person_id, a.name AS person_name, n")
+    # 가상 데이터에서 세 다리는 경로가 2천만 개라 빠른 컴퓨터면 3초 안에 끝난다. 네 다리는 10억 개라 늘 시간 제한에 걸린다
+    heavy = ("MATCH (a:Person)-[:WORKED_WITH]-(b)-[:WORKED_WITH]-(c)-[:WORKED_WITH]-(d)-[:WORKED_WITH]-(e) "
+             "WITH a, count(DISTINCT e) AS n RETURN a.id AS person_id, a.name AS person_name, n")
     assert answer(READY, llm=llm(heavy))["reason"] == "timeout"
