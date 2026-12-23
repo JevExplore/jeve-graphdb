@@ -111,6 +111,85 @@ def test_ready_cuts_rows_and_saves_session(agent):
     assert redis.ttl[server.SESSION_KEY.format(got["session_id"])] == TTL
 
 
+def refine(session, remove, user="u1"):
+    status, got = call(server.post_refine, server.Refine(session_id=session, remove=remove, user_id=user))
+    if status == 200:
+        TypeAdapter(Ready).validate_python(got, strict=True, extra="forbid")
+    return status, got
+
+
+@pytest.fixture
+def nobody(agent, monkeypatch):
+    """SKT에서 Java 쓴 PM은 0명이고, Java를 빼면 3명, PM을 빼면 5명이다."""
+    monkeypatch.setattr(server, "build_cypher", lambda result, today: (json.dumps(result), {}))
+
+    def run(cypher, _):
+        result = json.loads(cypher)
+        block, shape = result["blocks"][0], result["answer_shape"]["type"]
+        n = 3 if "tech" not in block else 5 if "role" not in block else 0
+        return [{"count": n}] if shape == "count" else [{"person_id": f"V{i:04}", "person_name": "이름"} for i in range(n)]
+
+    monkeypatch.setattr(server, "run_cypher", run)
+    agent[1].append(output({**SKT, "role": {"match": "any", "texts": ["PM"]}, "tech": {"match": "all", "texts": ["Java"]}}))
+    return agent
+
+
+@pytest.mark.usefixtures("fixed_names")
+def test_nobody_tells_which_condition(nobody, monkeypatch):
+    """0명이면 조건을 하나씩 뺀 인원이 오고, 하나를 빼면 LLM 없이 다시 검색한다 (#212)."""
+    redis, outputs, _ = nobody
+    status, got = question("SKT에서 Java 쓴 PM")
+    assert status == 200 and got["total"] == 0 and got["conditions"] == [
+        {"key": "0.client", "label": "SKT", "total": 0}, {"key": "0.role", "label": "PM", "total": 5},
+        {"key": "0.tech", "label": "Java", "total": 3}]
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # 키가 없어도 된다
+    monkeypatch.delenv("JEV_API_KEY", raising=False)
+    status, less = refine(got["session_id"], "0.tech")
+    assert status == 200 and (less["total"], less["question"], less["conditions"]) == (3, "Java 조건 빼기", [])
+    saved = redis.session(less["session_id"])
+    assert saved["user_id"] == "u1" and saved["previous_id"] == got["session_id"] and "tech" not in saved["decomposed"]["blocks"][0]
+    assert less["cypher_params"]["session"] == {k: v for k, v in saved.items() if k != "user_id"}
+
+
+@pytest.mark.usefixtures("fixed_names")
+def test_refine_checks_owner_and_condition(nobody):
+    session = question("SKT에서 Java 쓴 PM")[1]["session_id"]
+    assert refine(session, "0.tech", user="u2") == (404, {"error": "SESSION_NOT_FOUND"})
+    assert refine("없는-id", "0.tech") == (404, {"error": "SESSION_NOT_FOUND"})
+    assert refine(session, "9") == (400, {"error": "INVALID_CONDITION"})
+
+
+@pytest.mark.usefixtures("fixed_names")
+def test_slow_count_drops_only_that_condition(nobody, monkeypatch):
+    """곁들이는 인원을 못 세도 답은 그대로 준다. 시간이 다 됐으면 세지 않는다."""
+    search = server.run_cypher
+    timeout = ClientError._hydrate_neo4j(code="Neo.ClientError.Transaction.TransactionTimedOut", message="")
+
+    def run(cypher, params):
+        if "role" not in json.loads(cypher)["blocks"][0]:
+            raise timeout
+        return search(cypher, params)
+
+    monkeypatch.setattr(server, "run_cypher", run)
+    nobody[1].append(copy.deepcopy(nobody[1][0]))
+    status, got = question("SKT에서 Java 쓴 PM")
+    assert status == 200 and [c["key"] for c in got["conditions"]] == ["0.client", "0.tech"]
+    monkeypatch.setattr(server, "PERIOD_SECONDS", -1)
+    assert question("SKT에서 Java 쓴 PM")[1]["conditions"] == []
+
+
+@pytest.mark.parametrize("shape, rows, expected", [
+    ({"type": "find"}, [], 0),
+    ({"type": "top_n", "n": 3, "by": "days"}, [{"person_id": "V0001"}], 1),
+    ({"type": "count"}, [{"count": 0}], 0),
+    ({"type": "group_count", "by": "role"}, [], None),
+    ({"type": "aggregate", "func": "avg", "field": "days"}, [{"value": None, "people": 0}], None),
+    ({"type": "value"}, [{"count": 0}], None),
+])
+def test_headcount(shape, rows, expected):
+    assert server.headcount(shape, rows) == expected
+
+
 @pytest.mark.usefixtures("fixed_names")
 def test_searches_use_base_date(agent, monkeypatch):
     """질문 분해, 블록 검색, Text2Cypher 모두 요청마다 구한 기준일 하나를 같이 쓴다."""

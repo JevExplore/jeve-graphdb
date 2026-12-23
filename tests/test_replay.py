@@ -1,4 +1,5 @@
 """저장된 검색 결과 다시 열기 API 테스트 (#115, #77)."""
+import copy
 import json
 import os
 import time
@@ -322,6 +323,25 @@ def test_replay_rejects_find_without_condition(replay_env, monkeypatch, period):
     body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id", cypher_params=params, user_id="u1",
                          period=period)
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
+def test_replay_tells_which_condition(replay_env, monkeypatch, fixed_names):
+    """0명이던 기록을 다시 열어도 조건별 인원이 온다 (#212). 기간을 골라 열었거나 분해 결과가 깨졌으면 결과만 준다."""
+    two = [SKT, {"type": "has_skill", "tech": {"match": "all", "texts": ["Java"]}}]
+    params = stored_params()
+    params["session"]["decomposed"] = output(*two)
+    monkeypatch.setattr(server, "run_cypher", lambda cypher, _: [{"count": 7}] if "count" in cypher.split("RETURN")[-1] else [])
+
+    def reopen(params, **more):
+        body = server.Replay(questions=["q"], cypher="", cypher_params=copy.deepcopy(params), user_id="u1", **more)
+        status, got = call_result(server.post_replay(body, x_internal_token=None))
+        assert status == 200 and got["total"] == 0
+        return got["conditions"]
+
+    assert reopen(params) == [{"key": "0", "label": "SKT", "total": 7}, {"key": "1", "label": "Java", "total": 7}]
+    assert reopen(params, period={"from": "2019-01-01", "to": "2020-12-31"}) == []
+    params["session"]["decomposed"] = {"blocks": [{"client": "깨짐"}]}
+    assert reopen(params) == []
 
 
 def test_replay_keeps_good_or_group_in_decomposed(replay_env, monkeypatch):
