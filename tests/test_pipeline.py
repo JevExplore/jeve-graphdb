@@ -767,6 +767,24 @@ def test_refine_needs_a_known_condition(model):
     assert removals(ordered) == {}  # Text2Cypher 질문은 조건을 나눌 수 없다
 
 
+def test_only_condition_is_not_removable(model):
+    """세기, 순위는 조건이 없어도 답이 나오지만 전원이라 빼 보라고 하지 않는다."""
+    _, outputs = model
+    outputs.append(output(SKT, shape={"type": "count"}))
+    assert removals(pipeline.ask("SKT 프로젝트 한 사람 몇 명")["session"]) == {}
+
+
+def test_removed_name_asked_again_must_be_kept(model):
+    """뺀 조건을 다시 물었는데 분해가 빠뜨리면, 앞 질문("Java 조건 빼기")에 나온 이름이라고 넘어가지 않고 다시 분해한다."""
+    calls, outputs = model
+    outputs += [output({**SKT, "tech": JAVA["tech"]}), output(SKT, mode="continue"), output({**SKT, "tech": JAVA["tech"]}, mode="continue")]
+    first = pipeline.ask("SKT에서 Java 쓴 사람")["session"]
+    less = pipeline.refine(first, "0.tech", pipeline.SESSIONS)["session"]
+    got = pipeline.ask("그중 Java 쓴 사람", previous_id=less)
+    assert got["status"] == "ready" and "tech" in got["result"]["blocks"][0]
+    assert len(calls) == 3 and calls[2][2] == ["Java"]
+
+
 def test_refine_keeps_what_jev_decided(model, judge):
     """Jev로 정한 고객사와 사업은 다시 묻지 않는다. 고객사 조건을 빼도 그 고객사를 보고 정한 사업은 그대로다."""
     _, outputs = model

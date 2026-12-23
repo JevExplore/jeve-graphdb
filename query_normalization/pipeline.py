@@ -54,7 +54,9 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
         lost = []
         for _ in range(ATTEMPTS):
             try:
-                decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost, today)
+                # 조건을 뺀 세션의 질문은 "Kafka 조건 빼기"라, 거기 나온 이름은 앞에 있던 조건이 아니다
+                seen = "" if prior.get("removed") else prior.get("question", "")
+                decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost, today, seen)
             except Missing as missing:
                 lost, result = missing.texts, None
                 continue
@@ -79,12 +81,13 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
     return {"status": "ready", "session": sid, "notes": notes, "result": ready_result(sid, question, result, *before)}
 
 
-def interpret(question, previous, decided, lost, today):
+def interpret(question, previous, decided, lost, today, seen=""):
     """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, Jev로 정한 값). 끝까지 못 찾은 값은 not_found로 남긴다.
     기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다.
     decided는 이전 세션에서 Jev로 정한 값이다. 이어지는 질문에서 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다.
     이어지는 질문에 그 표현이 다시 나오면 다시 판정한다. "그중 CDC는 변경 데이터 캡처로"처럼 뜻을 고쳐 묻는 경우다.
-    fallback 질문의 names(질문에 나온 이름)도 블록 값처럼 코드를 찾는다. lost는 앞 분해에서 빠진 이름이다."""
+    fallback 질문의 names(질문에 나온 이름)도 블록 값처럼 코드를 찾는다. lost는 앞 분해에서 빠진 이름이다.
+    seen은 앞 질문 문장이다. 거기 있던 이름은 이번 분해에 없어도 빠진 것으로 보지 않는다."""
     with timing.measure("decompose"):
         got, _ = decompose(question, previous, missing=lost, today=today)
     if got["mode"] != "continue":
@@ -105,7 +108,7 @@ def interpret(question, previous, decided, lost, today):
         return decomposed, None, []
     result["names"] = match_names(got["names"]) if result["fallback"] else []
     values = [value for _, value in value_objects([*result["blocks"], *result["names"]])]
-    earlier = (previous[0], earlier_values(previous[1], decided)) if previous and got["mode"] == "continue" else ()
+    earlier = (seen, earlier_values(previous[1], decided)) if previous and got["mode"] == "continue" else ()
     if lost := missing_names(question, values, *earlier):
         raise Missing(lost)
     # "또는" 묶음의 한쪽만 비었으면 조건은 말한 질문이라 valid()에서 걸러 다시 분해한다
@@ -162,6 +165,8 @@ def removable(prior):
     out = []
     for change in conditions.removals(decomposed["blocks"]):
         changed = {**decomposed, "blocks": change.pop("blocks")}
+        if not changed["blocks"]:  # 세기, 순위는 조건이 없어도 답이 나오지만 전원이라 도움이 안 된다
+            continue
         try:
             result = match(copy.deepcopy(changed))
             decided = settle("", result, prior.get("decided", []), reuse=True)
@@ -181,7 +186,8 @@ def refine(session_id, key, sessions):
         return None
     question, result = f"{change['label']} 조건 빼기", change["result"]
     sid = str(uuid.uuid4())
-    sessions[sid] = {"question": question, "decomposed": change["decomposed"], "previous_id": session_id, "decided": change["decided"]}
+    sessions[sid] = {"question": question, "decomposed": change["decomposed"], "previous_id": session_id, "decided": change["decided"],
+                     "removed": True}
     return {"status": "ready", "session": sid, "notes": [*result["notes"], *found_notes(result["blocks"])],
             "result": ready_result(sid, question, result, session_id, prior["question"])}
 
