@@ -128,6 +128,13 @@ def test_mode_check_leaves_settings_alone(monkeypatch, tmp_path):
     assert recorded.enabled() and "OPENAI_API_KEY" not in os.environ
 
 
+def test_loader_import_reads_no_settings():
+    """적재(graph_load.load)도 이 모듈을 거친다. import할 때 .env를 읽으면 --live가 셸이 아니라 .env의 PG*로 RDS에 붙는다."""
+    code = "import sys, dotenv; dotenv.load_dotenv = lambda *a, **kw: sys.exit('.env를 읽음'); import graph_load.load"
+    got = subprocess.run([sys.executable, "-c", code], cwd=recorded.ROOT, capture_output=True, text=True)
+    assert got.returncode == 0, got.stderr
+
+
 # ---------------------------------------------------------------- 가상 데이터를 적재한 Neo4j에서 질문부터 근거 그래프까지
 
 @pytest.fixture
