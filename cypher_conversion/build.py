@@ -528,6 +528,29 @@ def check_shape(query):
         raise ValueError(f"모르는 계산: {shape}")
 
 
+OPEN_BLOCKS = {"participation", "has_skill", "hire_period"}  # 칸이 비면 거의 모든 사람이 맞는 블록. 입사 전 이력은 있는지만으로도 조건이다
+
+
+def narrows(block):
+    """사람을 좁히는 블록인지. 부정("프로젝트 이력이 없는 사람")은 칸이 비어도 조건이다."""
+    if block.get("negate") or block["type"] not in OPEN_BLOCKS:
+        return True
+    fields = {k: v for k, v in block.items() if k not in COMMON_FIELDS and k != "basis"}  # basis는 입사일·경력 중 무엇을 볼지일 뿐
+    period = fields.get("period") or {}
+    if period.get("kind") in ("range", "filter") and not period.get("from") and not period.get("to"):
+        fields.pop("period")
+    return any(v is not None for v in fields.values())
+
+
+def unconditional(query):
+    """조건이 없어 거의 모든 사람이 나오는 사람 찾기인지 (#209). 인원 세기, 순위처럼 답이 정해지는 모양은 아니다.
+    "또는" 묶음은 하나라도 비면 모두 맞으므로 묶음 전체를 조건으로 치지 않는다."""
+    if query.get("fallback") or query["answer_shape"]["type"] != "find":
+        return False
+    groups = or_groups(query["blocks"]).values()
+    return not any(map(narrows, and_blocks(query["blocks"]))) and not any(all(map(narrows, g)) for g in groups)
+
+
 def check_query(query):
     if not isinstance(query, dict):
         raise ValueError(f"조건 블록 결과가 아니다: {query!r}")
@@ -541,6 +564,8 @@ def check_query(query):
     # 재는 블록(anchor)이 "또는" 묶음에 들면, 묶음의 다른 블록으로 답이 된 사람도 그 블록 기준으로 잰다
     if query["answer_shape"]["type"] in MEASURED_SHAPES and or_groups(query["blocks"]):
         raise ValueError(f"\"또는\" 묶음이 있는 {query['answer_shape']['type']} 질문은 Text2Cypher로 처리한다")
+    if unconditional(query):
+        raise ValueError(f"조건이 없는 사람 찾기는 거의 모든 사람이 나와 검색하지 않는다: {query['blocks']!r}")
 
 
 # ---------------------------------------------------------------- 조합과 결과 형태

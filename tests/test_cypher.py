@@ -339,6 +339,11 @@ BAD_QUERIES = {
     "answer_shape 없음": {"blocks": []},
     "결과 형태 type 없음": query(shape=None),
     "모르는 결과 형태": query(shape="median"),
+    "조건 없는 사람 찾기": query(),
+    "참여 블록이 빈 사람 찾기": query(part()),
+    "기간이 빈 사람 찾기": query(part(period={"kind": "range"})),
+    "입사 기준만 있는 사람 찾기": query(block("hire_period", basis="career")),
+    "한쪽이 빈 또는 묶음": query(part(client=any_of(v(SKT)), or_group=1), part(or_group=1)),
     "group_count by 없음": query(part(client=SKT_ANY), shape="group_count"),
     "group_count 모르는 by": query(part(client=SKT_ANY), shape="group_count", by="team"),
     "top_n 모르는 by": query(part(client=SKT_ANY), shape="top_n", n=3, by="salary"),
@@ -554,6 +559,21 @@ def test_bad_input_is_value_error(name):
     """잘못된 입력은 KeyError, TypeError로 새지 않고 모두 ValueError로 멈춘다."""
     with pytest.raises(ValueError):
         build_cypher(BAD_QUERIES[name])
+
+
+@pytest.mark.parametrize("q", [
+    query(shape="count"),
+    query(shape="top_n", n=3),
+    query(part(), shape="group_count", by="role"),
+    query(part(negate=True)),
+    query(block("pre_hire")),
+    query(part(period={"kind": "current"})),
+    query(part(), block("has_skill", tech=any_of(v(JAVA)))),
+    query(part(client=SKT_ANY, or_group=1), block("has_skill", tech=any_of(v(JAVA)), or_group=1)),
+], ids=["전체 몇 명", "제일 많이 한 3명", "역할별 인원", "이력 없는 사람", "입사 전 이력 있는 사람", "지금 투입된 사람", "다른 블록이 조건", "또는 묶음"])
+def test_answerable_without_narrowing(q):
+    """조건 없는 사람 찾기만 막는다 (#209). 답이 정해지는 질문과 부정, 하나라도 조건이 있는 질문은 그대로 검색한다."""
+    assert build_cypher(q)[0].startswith("MATCH (p:Person)")
 
 
 @pytest.mark.parametrize("q", [

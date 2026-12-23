@@ -313,6 +313,15 @@ def test_replay_rejects_broken_group_count_by(replay_env, monkeypatch):
     assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
 
 
+def test_replay_rejects_find_without_condition(replay_env, monkeypatch):
+    """예전에 전체 인원으로 저장된 기록은 검색하지 않고 409로 끝낸다 (#209)."""
+    monkeypatch.setattr(server, "run_cypher", lambda *_: pytest.fail("검색하면 안 된다"))
+    params = stored_params()
+    params["result"]["blocks"] = [{"type": "participation", "negate": False}]
+    body = server.Replay(questions=["q"], cypher="MATCH (p:Person) RETURN p.id AS person_id", cypher_params=params, user_id="u1")
+    assert call_result(server.post_replay(body, x_internal_token=None)) == (409, {"error": "NOT_REPLAYABLE"})
+
+
 def test_replay_keeps_good_or_group_in_decomposed(replay_env, monkeypatch):
     """번호가 맞으면(1 이상 정수) 그대로 다시 연다."""
     monkeypatch.setattr(server, "run_checked", lambda cypher, params, include_columns=False: (
