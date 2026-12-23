@@ -121,6 +121,13 @@ def test_keys_are_optional_only_in_this_mode(monkeypatch):
     assert server.missing_settings(server.REQUIRED) == list(recorded.KEYS)
 
 
+def test_mode_check_leaves_settings_alone(monkeypatch, tmp_path):
+    """.env에 키가 있는 컴퓨터에서도 테스트가 지운 키가 되살아나지 않는다. enabled()가 .env를 다시 읽으면 여기서 걸린다."""
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=from-file\n", encoding="utf-8")
+    monkeypatch.setattr(recorded, "ROOT", tmp_path)
+    assert recorded.enabled() and "OPENAI_API_KEY" not in os.environ
+
+
 # ---------------------------------------------------------------- 가상 데이터를 적재한 Neo4j에서 질문부터 근거 그래프까지
 
 @pytest.fixture
