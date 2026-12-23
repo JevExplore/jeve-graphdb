@@ -15,7 +15,7 @@ from pydantic import TypeAdapter
 import cypher_conversion.run
 from agent import result, server
 from agent.response import End, Ready
-from query_normalization import pipeline, projects
+from query_normalization import jev, pipeline, projects
 
 SKT = {"type": "participation", "client": {"match": "any", "texts": ["SKT"]}}
 TTL = 1800
@@ -123,7 +123,7 @@ def test_searches_use_base_date(agent, monkeypatch):
     monkeypatch.setattr(server, "answer", lambda result, today: days.append(today) or {"status": "empty", "message": "없음"})
     question("SKT 프로젝트 한 사람")
     question("SKT 프로젝트 가장 최근에 한 사람")
-    assert days == ["2026-12-01", "2026-12-01", "2026-12-02", "2026-12-02"]
+    assert days == ["2026-12-01"] * 5 + ["2026-12-02"] * 2  # 첫 질문은 분해, 전체, 최근 1·3·5년. 둘째는 분해, Text2Cypher
 
 
 @pytest.mark.usefixtures("fixed_names")
@@ -520,8 +520,10 @@ def test_fallback_failure_ends_without_session(agent, monkeypatch):
 
 
 @pytest.mark.usefixtures("fixed_names")
-def test_not_found_ends_with_list(agent):
+def test_not_found_ends_with_list(agent, monkeypatch):
     redis, outputs, _ = agent
+    none = {"choice": jev.NONE_LABEL, "probabilities": {jev.NONE_LABEL: 0.97}}
+    monkeypatch.setattr(jev, "ask", lambda state, questions: dict.fromkeys(questions, none))
     outputs.append(output({"type": "participation", "client": {"match": "any", "texts": ["LG전자"]}}))
     assert question("LG전자 프로젝트 한 사람") == (200, {
         "status": "end", "guide": "고객사 목록에서 'LG전자'에 맞는 회사를 찾지 못해 검색할 수 없어요.",
