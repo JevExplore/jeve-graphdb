@@ -57,6 +57,19 @@ def test_year_leaves_with_its_program():
     assert removals([block])[0]["blocks"] == [{"type": "participation", "role": texts("PM")}]
 
 
+@pytest.mark.parametrize("scope, period, together", [
+    ("22년", {"kind": "range", "from": "2022-01-01", "to": "2022-12-31"}, True),
+    ("2022년", {"kind": "range", "from": "2022-01-01"}, True),
+    ("20년부터 22년", {"kind": "range", "from": "2020-01-01", "to": "2022-12-31"}, True),
+    ("5년차 유지보수", {"kind": "recent_years", "value": 5}, False),
+    ("22년", {"kind": "range", "from": "2024-01-01", "to": "2024-12-31"}, False),
+])
+def test_only_the_same_year_goes_together(scope, period, together):
+    block = {"type": "participation", "project": {"text": "KEPLA", "conditions": scope}, "role": texts("PM"), "period": period}
+    changes = {c["key"]: c["blocks"][0] for c in removals([block])}
+    assert ("period" in changes["0.project"]) != together and ("0.period" in changes) != together
+
+
 def test_same_words_tell_which_one():
     twice = [{"type": "participation", "client": texts("SKT"), "role": texts("DBA")}, {"type": "participation", "client": texts("SKT"), "tech": texts("Java")}]
     assert labels(*twice) == [("0.client", "SKT (SKT · DBA)"), ("0.role", "DBA"), ("1.client", "SKT (SKT · Java)"), ("1.tech", "Java")]

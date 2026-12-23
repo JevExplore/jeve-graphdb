@@ -4,6 +4,7 @@
 빼면 사람이 줄어드는 자리는 따로 빼지 않는다. "또는" 묶음과 부정 블록은 통째로만 뺀다.
 """
 import copy
+import re
 from collections import Counter
 
 from cypher_conversion.build import REQUIRED, and_blocks, or_groups
@@ -79,8 +80,11 @@ def limits_of(block):
 
 
 def dated(block):
-    """기간이 사업 범위("22년 KEPLA")에서 온 것인지. 기간만 빼도 범위에 연도가 남아 그대로라 따로 빼지 않는다."""
-    return "년" in ((block.get("project") or {}).get("conditions") or "")
+    """기간이 사업 범위("22년 KEPLA")에서 온 것인지. 기간만 빼도 범위에 연도가 남아 그대로라 따로 빼지 않는다.
+    범위에 적힌 연도가 기간의 시작이나 끝과 같을 때만이다 ("5년차 유지보수"와 "최근 5년"은 따로 물은 조건이다)."""
+    years = {year[-2:] for year in re.findall(r"(\d{2,4})\s*년", (block.get("project") or {}).get("conditions") or "")}
+    period = block.get("period") or {}
+    return any((period.get(end) or "")[2:4] in years for end in ("from", "to"))
 
 
 def describe(block):
