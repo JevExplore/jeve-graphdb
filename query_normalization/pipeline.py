@@ -3,7 +3,7 @@ import uuid
 from collections import defaultdict
 
 from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, check_block, check_query, or_groups, unconditional
-from query_normalization import jev, projects, recorded, timing
+from query_normalization import jev, projects, recorded, screen, timing
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (
     MASTER_FIELDS,
@@ -22,6 +22,10 @@ from query_normalization.notes import end_message, found_notes
 
 GUARD_MESSAGE = "질문을 처리하지 못했어요. 다시 시도해 주세요."
 NO_CONDITION_MESSAGE = "어떤 사람을 찾는지 조건이 없어서 검색할 수 없어요. 고객사, 프로젝트, 역할, 기술 같은 조건을 넣어 질문해 주세요."
+REFUSALS = {
+    "blocked": "처리할 수 없는 요청이에요. 찾고 싶은 사람의 조건을 적어 주세요.",
+    "off_topic": "인재 검색으로 답할 수 있는 질문이 아니에요. 프로젝트 이력, 고객사, 역할, 기술, 입사일로 사람을 찾을 수 있어요.",
+}
 MISSING_MESSAGE = "질문에 나온 {} 조건을 반영하지 못했어요. 다른 표현으로 다시 질문해 주세요."
 ATTEMPTS = 2
 SESSIONS = {}
@@ -52,6 +56,8 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
     if previous_id and not prior:
         raise ValueError(f"{previous_id}는 없거나 만료된 검색이다")
     previous = (prior["question"], prior["decomposed"]) if prior else None
+    if refused := screen.refusal(question, following=bool(prior)):
+        return {"status": "end", "message": REFUSALS[refused], "reason": refused}
     try:
         # 사람 이름이 다른 칸에 붙어 왔거나, Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸,
         # 날짜가 아닌 기간)이거나, 질문에 나온 이름이 빠졌으면(빠진 이름을 알려 주며) 분해를 한 번 더 한다

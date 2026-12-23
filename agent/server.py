@@ -148,7 +148,7 @@ def post_question(body: Question, x_internal_token: str | None = Header(None), x
             if not prior or "question" not in prior:  # 이름을 가리던 때의 옛 세션에는 원문 질문이 없다
                 raise Rejected("INVALID_PREVIOUS")
             sessions[previous] = prior
-        return lambda s, today: pipeline.ask(body.question, previous, s, today), sessions
+        return lambda s, today: noted(pipeline.ask(body.question, previous, s, today), body.user_id), sessions
 
     return handle(prepare, body.user_id, x_internal_token, timed=x_eval_timings == "1")
 
@@ -201,7 +201,7 @@ def post_graph_query(
             body.result_people,
             body.excluded,
             today=today,
-            ask=lambda *args: pipeline.ask(*args, today),
+            ask=lambda *args: noted(pipeline.ask(*args, today), body.user_id),
             run_query=run,
             fallback_answer=answer,
             build_evidence=related,
@@ -294,6 +294,13 @@ def handle(prepare, user_id, token, timed=False):
 def authorized(token):
     expected = os.getenv("INTERNAL_API_TOKEN")
     return not expected or hmac.compare_digest((token or "").encode(), expected.encode())
+
+
+def noted(got, user_id):
+    """지시를 바꾸려는 질문이면 누가 보냈는지만 남긴다. 질문 원문은 로그에 남기지 않는다 (#211)."""
+    if got.get("reason") == "blocked":
+        log.warning("처리하지 않은 질문: reason=blocked user_id=%s", user_id)
+    return got
 
 
 def shown(got, sessions, today, deadline=None):

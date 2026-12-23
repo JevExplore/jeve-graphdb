@@ -76,6 +76,8 @@
 | `not_found` | 목록에 없는 이름이 있음 |
 | `no_data` | 데이터에 없는 정보를 물음 (fallback `NO_DATA`) |
 | `no_condition` | 사람 찾기인데 조건이 없음 (#209) |
+| `off_topic` | 인재 검색과 무관한 질문. LLM을 부르기 전에 끝낸다 (`query_normalization/screen.py`) |
+| `blocked` | 지시를 바꾸거나 프롬프트, 접속 정보를 달라는 질문. LLM을 부르기 전에 끝내고 로그에는 사용자 id와 사유만 남긴다 |
 | `too_complex` | 블록이나 조회문으로 나타내지 못함 |
 | `timeout` | 조회문을 만들거나 돌리는 시간이 넘음 |
 | `empty` | Text2Cypher 결과가 0건. 조건 블록 질문은 0명이어도 `ready`다 |
