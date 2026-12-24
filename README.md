@@ -186,6 +186,7 @@ LLM_MODE=recorded DATA_DIR=/tmp/jeve-synthetic/n_data uvicorn agent.server:app -
 | `GET /graph/nodes/{node_id}/neighbors` | 노드 이웃 펼치기 |
 | `POST /graph/query` | 결과 안에서 필터 조회 |
 | `GET /graph/people/{person_id}/projects` | 인물 참여 이력 |
+| `POST /graph/people/{person_id}/similar` | 경력이 비슷한 사람 5명 |
 | `GET /health`, `GET /ready` | 상태 확인 |
 
 </div>
