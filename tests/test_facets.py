@@ -211,6 +211,10 @@ def test_near(agent, fixed_names, monkeypatch):
                                                                        ("바", "0.client")]
     assert got["near"][0]["busy"] is None and got["near"][-1]["busy"] == "투입 중"
     assert got["suggestions"] == []
+    # 넓혔는데 지금 나온 사람이 빠지면 "전체로 보기"가 아니라서 안 보여 준다. 조건 빼기는 그대로 둔다
+    found["client"] = ["V2", "V3", "V4"]
+    agent[1].append(output({**SKT, "role": {"match": "any", "texts": ["PM"]}, "period": {"kind": "recent_years", "value": 3}}))
+    assert [c["key"] for c in question("최근 3년 SKT PM")[1]["conditions"]] == ["0.client", "0.period"]
 
 
 # ---------------------------------------------------------------- 예시 질문
