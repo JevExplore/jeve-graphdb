@@ -34,6 +34,7 @@ from agent.result import details, related
 from cypher_conversion.build import build_cypher, check_block, check_query
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
+from query_normalization import cache as llm_answers
 from query_normalization import data, pipeline, recorded, timing
 from query_normalization.data import ROOT
 from query_normalization.matching import FIELDS
@@ -221,18 +222,19 @@ def post_graph_query(
         if not prior or "question" not in prior:
             raise Rejected("SESSION_NOT_FOUND")
         today = base_date(dictionary=True)
-        return graph.query_graph(
-            body.session_id,
-            body.question,
-            prior,
-            body.result_people,
-            body.excluded,
-            today=today,
-            ask=lambda *args: noted(pipeline.ask(*args, today), body.user_id),
-            run_query=run,
-            fallback_answer=answer,
-            build_evidence=related,
-        )
+        with llm_answers.using(store()):
+            return graph.query_graph(
+                body.session_id,
+                body.question,
+                prior,
+                body.result_people,
+                body.excluded,
+                today=today,
+                ask=lambda *args: noted(pipeline.ask(*args, today), body.user_id),
+                run_query=run,
+                fallback_answer=answered,
+                build_evidence=related,
+            )
 
     got = dispatch(work, x_internal_token, required=REQUIRED)
     if not isinstance(got, JSONResponse):
@@ -288,10 +290,10 @@ def dispatch(work, token, required=REQUIRED):
 
 def handle(prepare, user_id, token, timed=False, required=REQUIRED):
     """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다.
-    timed(평가 요청)면 단계별 소요 시간을 응답 timings에 붙인다. 검색 동작은 같다."""
+    timed(평가 요청)면 단계별 소요 시간을 응답 timings에 붙인다. 검색 동작은 같고, 모델을 재는 것이라 저장한 LLM 답을 쓰지 않는다 (#217)."""
     def work():
         started = monotonic()
-        with timing.collect(timed) as timings:
+        with llm_answers.using(None if timed else store()), timing.collect(timed) as timings:
             with timing.measure("prepare"):
                 call, sessions = prepare()
                 loaded = set(sessions)
@@ -324,10 +326,20 @@ def authorized(token):
 
 
 def noted(got, user_id):
-    """지시를 바꾸려는 질문이면 누가 보냈는지만 남긴다. 질문 원문은 로그에 남기지 않는다 (#211)."""
+    """질문을 해석한 결과에서 남길 것. 검색할 수 있게 해석된 LLM 답만 저장한다 (#217). Text2Cypher로 갈 질문은 거기서 답이 나온 뒤에 (answered).
+    지시를 바꾸려는 질문이면 누가 보냈는지만 남긴다. 질문 원문은 로그에 남기지 않는다 (#211)."""
+    if got["status"] != "ready" or not got["result"]["fallback"]:
+        llm_answers.settle(got["status"] == "ready")
     if got.get("reason") == "blocked":
         log.warning("처리하지 않은 질문: reason=blocked user_id=%s", user_id)
     return got
+
+
+def answered(result, today):
+    """Text2Cypher 검색. 답이 나왔을 때만 질문 해석과 조회문을 저장한다 (#217)."""
+    found = answer(result, today)
+    llm_answers.settle(found["status"] == "ok")
+    return found
 
 
 def shown(got, sessions, today, deadline=None):
@@ -341,7 +353,7 @@ def shown(got, sessions, today, deadline=None):
     deadline = monotonic() + PERIOD_SECONDS if deadline is None else deadline
     if result["fallback"]:
         with timing.measure("query"):
-            found = answer(result, today)
+            found = answered(result, today)
         if found["status"] != "ok":
             sessions.pop(sid)
             return {"status": "end", "reason": END_REASONS.get(found["reason"], "too_complex"), "guide": found["message"], "not_found": []}
