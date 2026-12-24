@@ -11,7 +11,8 @@ from agent import history
 from agent.history import FACETS
 from cypher_conversion.build import and_blocks
 from cypher_conversion.graph_format import as_date
-from query_normalization.matching import value_objects
+from query_normalization import conditions
+from query_normalization.matching import match, value_objects
 
 log = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ def suggestions(ids, found, known, free):
 def condition(key, names):
     """더할 조건의 (화면에 보여 줄 말, 분해 결과 모양의 블록). 모르는 key면 None."""
     if key == FREE:
-        return FREE_ONLY, {"type": "participation", "negate": True, "period": {"kind": "current"}}
+        return FREE_ONLY, conditions.FREE
     if not (value := value_of(key, names)):
         return None
     kind, name = value[0], names[value]

@@ -16,6 +16,7 @@ LIMITS = (("period",), ("min_count",), ("min_shared_projects",), ("min_years", "
           ("min_project_count", "max_project_count"), ("min_proficiency", "max_proficiency"))
 SHOWN = 3  # 값이 여럿인 조건("백엔드"는 기술 16개)에서 이름을 보여 줄 개수
 WHOLE = {"person", "program_all_stages", "compare"}  # 칸 하나만 빼면 뜻이 없어지는 블록
+FREE = {"type": "participation", "negate": True, "period": {"kind": "current"}}  # 지금 하는 일이 없는 사람
 PERIOD, LIMIT, WIDER, REST = range(4)  # 먼저 풀어 볼 차례. 언제 했는지, 얼마나 했는지, 비슷한 고객사까지, 무엇을 했는지
 
 
@@ -104,6 +105,8 @@ def dated(block):
 def describe(block):
     """블록 하나를 화면에 보여 줄 말로."""
     kind = block["type"]
+    if block == FREE:
+        return "지금 투입 가능"
     if kind == "compare":
         return f"{describe({**block['left'], 'type': 'participation'})}, {describe({**block['right'], 'type': 'participation'})} 비교"
     names = [name_label(f, block[f]) for f in NAMES if block.get(f) and not (kind == "worked_with" and f == "person")]

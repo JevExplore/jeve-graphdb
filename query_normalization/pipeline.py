@@ -221,7 +221,7 @@ def add(session_id, label, block, sessions):
     """세션에 조건 블록 하나를 더한다 (#222). 앞 조건은 정해 둔 코드를 그대로 써서 다시 판정하지 않는다. block은 분해 결과 모양이다."""
     prior = sessions[session_id]
     decomposed, result = prior["decomposed"], prior["result"]
-    added = match({"blocks": [copy.deepcopy(block)]})["blocks"]
+    block, added = copy.deepcopy(block), match({"blocks": [copy.deepcopy(block)]})["blocks"]
     return changed(session_id, f"{label}만 보기", {**result, "blocks": [*result["blocks"], *added], "notes": [], "names": []},
                    {"decomposed": {**decomposed, "blocks": [*decomposed["blocks"], block]}, "decided": prior["decided"]}, sessions)
 
