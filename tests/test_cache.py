@@ -90,6 +90,21 @@ def test_only_answers_that_led_to_a_search_are_kept(searching):
 
 
 @pytest.mark.usefixtures("fixed_names")
+@pytest.mark.parametrize("shape, found, saved", [
+    ({"type": "find"}, [], 0), ({"type": "count"}, [{"count": 0}], 0), ({"type": "count"}, [{"count": 3}], 1),
+    ({"type": "group_count", "by": "role"}, [], 1),  # 인원이 답이 아닌 질문은 결과가 비어도 잘못 나눈 것으로 보지 않는다
+])
+def test_nobody_found_is_not_kept(searching, monkeypatch, shape, found, saved):
+    """0명이면 잘못 나눈 탓일 수 있다. 저장하면 다음 사람도 하루 동안 0명을 본다."""
+    store, model = searching
+    model.outputs[:] = [{**output(SKT), "answer_shape": shape}]
+    monkeypatch.setattr(server, "run_cypher", lambda *_: found)
+    for _ in range(2):
+        assert question(ASKED)[1]["status"] == "ready"
+    assert len(kept(store)) == saved and len(model.requests) == 2 - saved
+
+
+@pytest.mark.usefixtures("fixed_names")
 def test_saved_answer_that_stops_working_is_dropped(searching):
     """저장한 답으로 검색이 안 되면 지우고, 다음에는 LLM을 부른다."""
     store, model = searching
@@ -127,6 +142,13 @@ def test_can_be_turned_off(searching, monkeypatch):
     question(ASKED)
     question(ASKED)
     assert len(model.requests) == 2 and not kept(store)
+
+
+def test_wrong_setting_stops_the_server(monkeypatch):
+    for value in ("1d", "86400.0", "-1"):
+        monkeypatch.setenv("LLM_ANSWER_TTL_SECONDS", value)
+        with pytest.raises(ValueError):
+            cache.ttl()
 
 
 CYPHER = "MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name ORDER BY person_id"

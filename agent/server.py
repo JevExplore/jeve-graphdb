@@ -72,6 +72,7 @@ KST = timezone(timedelta(hours=9))  # 실행 환경 TZ와 상관없이 한국 �
 PersonCode = Annotated[str, Field(pattern=r"^V[0-9]{1,10}$")]
 
 load_dotenv(ROOT / ".env")
+llm_answers.ttl()  # 잘못 적은 값이면 여기서 멈춘다. 놔두면 검색할 때마다 실패한다
 log = logging.getLogger(__name__)
 if recorded.enabled():
     log.warning("LLM_MODE=recorded: OpenAI, Jev를 부르지 않고 미리 적어 둔 정답으로만 답함")
@@ -223,7 +224,7 @@ def post_graph_query(
             raise Rejected("SESSION_NOT_FOUND")
         today = base_date(dictionary=True)
         with llm_answers.using(store()):
-            return graph.query_graph(
+            found = graph.query_graph(
                 body.session_id,
                 body.question,
                 prior,
@@ -235,6 +236,8 @@ def post_graph_query(
                 fallback_answer=answered,
                 build_evidence=related,
             )
+            llm_answers.settle(bool(found["items"]))
+            return found
 
     got = dispatch(work, x_internal_token, required=REQUIRED)
     if not isinstance(got, JSONResponse):
@@ -326,10 +329,10 @@ def authorized(token):
 
 
 def noted(got, user_id):
-    """질문을 해석한 결과에서 남길 것. 검색할 수 있게 해석된 LLM 답만 저장한다 (#217). Text2Cypher로 갈 질문은 거기서 답이 나온 뒤에 (answered).
+    """질문을 해석한 결과에서 남길 것. 검색할 수 없게 끝났으면 쓴 LLM 답을 버린다 (#217). 저장은 검색해서 결과가 나온 뒤에 한다.
     지시를 바꾸려는 질문이면 누가 보냈는지만 남긴다. 질문 원문은 로그에 남기지 않는다 (#211)."""
-    if got["status"] != "ready" or not got["result"]["fallback"]:
-        llm_answers.settle(got["status"] == "ready")
+    if got["status"] != "ready":
+        llm_answers.settle(False)
     if got.get("reason") == "blocked":
         log.warning("처리하지 않은 질문: reason=blocked user_id=%s", user_id)
     return got
@@ -371,6 +374,7 @@ def shown(got, sessions, today, deadline=None):
         with timing.measure("query"):
             cypher, params = build_cypher(result, today)
             rows = run_cypher(cypher, params)
+        llm_answers.settle(headcount(result["answer_shape"], rows) != 0)
         searched = {"shape": result["answer_shape"], "rows": rows[:SHOW_ROWS], "total": len(rows)}
         unavailable = filterable(result)
         periods = None
