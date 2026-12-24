@@ -91,8 +91,16 @@ def suggestions(ids, found, known, free):
     """더할 조건 [{"key", "label", "total"}]. total은 더했을 때 남는 인원. 종류마다 하나씩만."""
     if len(ids) < FEW:
         return []
-    out = [{"key": ":".join(value), "label": QUESTIONS[value[0]].format(known.names[value]), "total": n} for value, n in found]
+    out = [{"key": ":".join(value), "label": QUESTIONS[value[0]].format(known.names[value]), "total": n}
+           for value, n in found if named_once(value, known.names)]
     return out + ([{"key": FREE, "label": FREE_ONLY, "total": free}] if free else [])
+
+
+def named_once(value, names):
+    """이름으로 다시 찾아도 그 코드 하나인지. 이름이 같은 마스터가 또 있으면 둘 다 찾아져서 센 인원과 달라지고, 버튼으로도 구별이 안 된다."""
+    kind, code = value
+    found = match({"blocks": [condition(":".join(value), names)[1]]})["blocks"][0].get(kind)
+    return bool(found) and [v["codes"] for v in found["values"]] == [[code]]
 
 
 def condition(key, names):

@@ -1,12 +1,14 @@
 """정렬 기준 버튼, 조건 더하기 추천, 조건이 하나만 안 맞는 사람, 예시 질문 (#222)."""
 import copy
 import json
+import shutil
+from contextvars import ContextVar
 
 import pytest
 from pydantic import ValidationError
 
 from agent import examples, facets, history, order, server
-from query_normalization import simple
+from query_normalization import data, simple
 from tests.test_agent import SKT, output, question, refine
 from tests.test_agent import agent as agent  # 다른 파일의 fixture. noqa 없이 쓰려고 이름을 그대로 둔다
 from tests.test_cypher import any_of, block, grouped, part, query, v
@@ -29,12 +31,14 @@ IN_HOUSE = [
 ]
 KNOWN = history.history(PEOPLE, PROJECTS, IN_HOUSE, [{**BEFORE[0], "person": "V5"}], NAMES)
 ALL = [{"person_id": p["id"], "person_name": p["name"]} for p in PEOPLE]
+NAMED_ONCE = facets.named_once
 HIRED = query(block("hire_period", period={"kind": "range", "from": "2010-01-01"}))
 
 
 @pytest.fixture(autouse=True)
 def known(monkeypatch):
     monkeypatch.setattr(history, "_held", ("판", KNOWN))
+    monkeypatch.setattr(facets, "named_once", lambda *_: True)  # 여기 코드는 지어낸 것이라 이름 목록에 없다
 
 
 def codes(rows):
@@ -111,6 +115,20 @@ def test_no_suggestions():
     assert facets.choices(ALL[:4], pm, TODAY)["suggestions"] == []  # 적으면 좁히지 않는다
     assert all("PM" not in s["label"] for s in facets.choices(ALL, pm, TODAY)["suggestions"])  # 이미 물은 것
     assert facets.choices([{"count": 6}], {**pm, "answer_shape": {"type": "count"}}, TODAY) == {"orders": [], "suggestions": []}
+
+
+def test_same_name_is_not_suggested(fixed_names, names_dir, tmp_path, monkeypatch):
+    """이름이 같은 고객사가 둘이면 이름으로 찾을 때 둘 다 나와서, 한쪽만 센 인원을 적지 않는다."""
+    named = {("client", "C0005"): "가람은행", ("client", "C0006"): "나래카드", ("tech", "S0036"): "Java", ("tech", "S9999"): "목록에 없는 기술"}
+    assert [v for v in named if NAMED_ONCE(v, named)] == [("client", "C0005"), ("client", "C0006"), ("tech", "S0036")]
+    folder = shutil.copytree(names_dir, tmp_path / "names")
+    clients = json.loads((path := folder / "n_master/client.json").read_text(encoding="utf-8"))
+    path.write_text(json.dumps([*clients, {**clients[4], "id": "C9999"}], ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(data, "data_dir", lambda: folder)
+    monkeypatch.setattr(data, "version", ContextVar("version", default=folder))
+    assert [v for v in named if NAMED_ONCE(v, named)] == [("client", "C0006"), ("tech", "S0036")]
+    monkeypatch.setattr(facets, "named_once", lambda value, _: value[0] != "client")
+    assert "client:C1" not in {s["key"] for s in facets.choices(ALL, HIRED, TODAY)["suggestions"]}
 
 
 def test_not_read_yet(monkeypatch):
