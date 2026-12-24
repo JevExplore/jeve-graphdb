@@ -492,7 +492,10 @@ def graph_people(searched, periods):
     chosen = set(islice(turns, SHOW_ROWS))
     ids = [i for i in dict.fromkeys(chain(*lists)) if i in chosen]
     everyone = max(searched["total"], len({i for got in tabs for i in got["person_ids"]})) if ids else 0
-    return ids, [f"사람이 많아 관계 그래프에는 {everyone}명 중 {SHOW_ROWS}명만 보여 드려요. 기간마다 목록 앞쪽 사람부터 담았어요."] if everyone > SHOW_ROWS else []
+    if everyone <= SHOW_ROWS:
+        return ids, []
+    note = f"사람이 많아 관계 그래프에는 {everyone}명 중 {SHOW_ROWS}명만 보여 드려요."
+    return ids, [f"{note} 기간마다 목록 앞쪽 사람부터 담았어요." if tabs else note]
 
 
 def _valid_leaf_value(value):

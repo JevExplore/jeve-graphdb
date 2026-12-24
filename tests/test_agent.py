@@ -837,6 +837,14 @@ def test_graph_people_only_in_a_period_come_last():
     assert server.graph_people({"rows": [{"count": 500}], "total": 500}, None) == ([], [])
 
 
+def test_graph_people_without_periods():
+    """기술 보유처럼 기간 탭이 없는 질문에는 기간 이야기를 하지 않는다."""
+    rows = [{"person_id": f"V{i:04}"} for i in range(server.SHOW_ROWS)]
+    ids, notes = server.graph_people({"rows": rows, "total": 150}, None)
+    assert ids == [r["person_id"] for r in rows] and notes == ["사람이 많아 관계 그래프에는 150명 중 100명만 보여 드려요."]
+    assert server.graph_people({"rows": rows, "total": 100}, None)[1] == []
+
+
 @pytest.mark.parametrize("blocks, reason", [
     ([{"type": "has_skill", "negate": False, "tech": {"match": "any", "values": [confirmed("S0036")]}}], "no_history"),
     ([{**SHINHAN_FRONT, "negate": True}], "no_history"),
