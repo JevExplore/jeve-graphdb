@@ -382,7 +382,7 @@ EXPECTED = ["V2", "V1", "V4"]
 def searched(known, monkeypatch):
     """검색은 늘 사람 코드순으로 세 명을 찾고, 근거 그래프는 비운다."""
     empty = {"context": {"program": None, "client": None, "criteria": None, "period": None}, "people": [],
-             "evidence": {"nodes": [], "edges": [], "paths": {}}, "follow_ups": []}
+             "evidence": {"nodes": [], "edges": [], "paths": {}}}
     monkeypatch.setattr(server, "run_cypher", lambda *_: rows("V1", "V2", "V4"))
     monkeypatch.setattr(server, "details", lambda *_: (empty, []))
     monkeypatch.setattr(server, "base_date", lambda **_: TODAY)
@@ -393,7 +393,7 @@ def codes(found):
 
 
 def test_search_and_periods(searched):
-    body = server.shown({"status": "ready", "session": "s", "result": BOTH, "notes": []}, {"s": {"question": "질문"}}, TODAY)
+    body = server.shown({"status": "ready", "session": "s", "result": BOTH, "notes": []}, {"s": {"question": "질문", "decomposed": {"blocks": []}}}, TODAY)
     assert body["order"] == "recommended" and codes(body["rows"]) == EXPECTED and body["rows"][0]["reasons"]
     assert body["periods"]["all"]["person_ids"] == EXPECTED
     y1 = body["periods"]["y1"]  # 최근 1년(2025~2026) 안에서는 다온의 PM 경험이 없다

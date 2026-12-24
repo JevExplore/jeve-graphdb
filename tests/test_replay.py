@@ -330,7 +330,7 @@ def test_replay_tells_which_condition(replay_env, monkeypatch, fixed_names):
     two = [SKT, {"type": "has_skill", "tech": {"match": "all", "texts": ["Java"]}}]
     params = stored_params()
     params["session"]["decomposed"] = output(*two)
-    monkeypatch.setattr(server, "run_cypher", lambda cypher, _: [{"count": 7}] if "count" in cypher.split("RETURN")[-1] else [])
+    monkeypatch.setattr(server, "run_cypher", lambda *_: [])
 
     def reopen(params, **more):
         body = server.Replay(questions=["q"], cypher="", cypher_params=copy.deepcopy(params), user_id="u1", **more)
@@ -338,7 +338,7 @@ def test_replay_tells_which_condition(replay_env, monkeypatch, fixed_names):
         assert status == 200 and got["total"] == 0
         return got["conditions"]
 
-    assert reopen(params) == [{"key": "0", "label": "SKT", "total": 7}, {"key": "1", "label": "Java", "total": 7}]
+    assert [(c["key"], c["label"], c["total"]) for c in reopen(params)] == [("0", "SKT", 0), ("1", "Java", 0)]
     assert reopen(params, period={"from": "2019-01-01", "to": "2020-12-31"}) == []
     monkeypatch.setattr(server.pipeline, "removable", lambda _: (_ for _ in ()).throw(RuntimeError("RDS 조회 실패")))
     assert reopen(params) == []  # 사전을 못 읽어도 결과는 연다
@@ -410,6 +410,7 @@ def test_replay_rejects_corrupted_metadata_bounds_auth_config_and_timeout(replay
     assert redis.data == {}
 
     monkeypatch.setattr(server, "DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(server, "PERIOD_SECONDS", 0)  # 시간이 지난 뒤에도 뒤에서 이어 돌아 다음 테스트의 가짜 검색을 부르지 않게
     monkeypatch.setattr(server, "run_cypher", lambda *a, **kw: time.sleep(0.25) or [])
     assert call_result(server.post_replay(valid_body, x_internal_token=None)) == (502, {"error": "UPSTREAM_FAILED"})
     time.sleep(0.3)
@@ -513,13 +514,13 @@ def rows_for(*ids):
 
 
 def test_replay_without_period_gives_period_results(replay_env, monkeypatch):
-    seen = []
-    monkeypatch.setattr(server, "run_cypher", lambda c, p: seen.append(p) or rows_for("V0001", "V0002"))
+    seen, people = [], [f"V{n:04}" for n in range(1, 6)]
+    monkeypatch.setattr(server, "run_cypher", lambda c, p: seen.append(p) or rows_for(*people))
     body = server.Replay(questions=["q"], cypher="MATCH (n) RETURN n", cypher_params=stored_params(), user_id="u1")
     status, got = call_result(server.post_replay(body, x_internal_token=None))
     assert status == 200 and got["period_unavailable"] is None
-    assert got["periods"]["y5"] == {"from": "2021-01-01", "to": "2026-12-31", "total": 2, "rows": rows_for("V0001", "V0002"),
-                                    "person_ids": ["V0001", "V0002"]}
+    assert got["periods"]["y5"] == {"from": "2021-01-01", "to": "2026-12-31", "total": 5, "rows": rows_for(*people),
+                                    "person_ids": people}
     assert len(seen) == 4
 
 

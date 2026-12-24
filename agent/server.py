@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from neo4j.exceptions import ClientError, DriverError, Neo4jError
 from pydantic import BaseModel, Field, model_validator
 
-from agent import graph, history, ranking
+from agent import examples, facets, graph, history, ranking
 from agent.order import arrange, of_cypher
 from agent.period_filter import filterable, presets, with_period
 from agent.response import End, Ready
@@ -51,10 +51,11 @@ PERIOD_SECONDS = 35
 REQUIRED = ("DATA_DIR", "OPENAI_API_KEY", "JEV_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
 GRAPH_REQUIRED = ("NEO4J_URI", "NEO4J_PASSWORD")
 REPLAY_REQUIRED = ("NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL")
-REFINE_REQUIRED = ("DATA_DIR", *REPLAY_REQUIRED)  # 조건 빼기는 LLM, Jev를 안 부른다
+REFINE_REQUIRED = ("DATA_DIR", *REPLAY_REQUIRED)  # 조건 빼기, 더하기, 정렬 바꾸기는 LLM, Jev를 안 부른다
+NEAR, NEAR_EACH = 6, 3  # 조건이 하나만 안 맞는 사람을 모두 몇 명, 조건마다 몇 명까지 보여 줄지
 STATUS = {
     "INVALID_PREVIOUS": 400,
-    "INVALID_CONDITION": 400,  # 조건 빼기: 그 세션에 없거나 뺄 수 없는 조건 (#212)
+    "INVALID_CONDITION": 400,  # 조건 빼기, 더하기, 정렬 바꾸기: 그 세션에서 쓸 수 없는 key (#212, #222)
     "UNAUTHORIZED": 401,
     "SESSION_NOT_FOUND": 404,
     "NOT_FOUND": 404,
@@ -121,9 +122,18 @@ class GraphQuery(BaseModel):
 
 
 class Refine(BaseModel):
+    """remove, add, order 중 하나만."""
     session_id: str = Field(max_length=128)
-    remove: str = Field(max_length=32, description="뺄 조건. 앞 응답 conditions의 key")
+    remove: str | None = Field(None, max_length=32, description="빼거나 넓힐 조건. 앞 응답 conditions의 key")
+    add: str | None = Field(None, max_length=32, description="더할 조건. 앞 응답 suggestions의 key")
+    order: str | None = Field(None, max_length=32, description="바꿀 정렬 기준. 앞 응답 orders의 key")
     user_id: str = Field(max_length=128)
+
+    @model_validator(mode="after")
+    def one(self):
+        if sum(v is not None for v in (self.remove, self.add, self.order)) != 1:
+            raise ValueError("remove, add, order 중 하나만 보낸다")
+        return self
 
 
 class Rejected(Exception):
@@ -168,21 +178,27 @@ def post_question(body: Question, x_internal_token: str | None = Header(None), x
 
 @app.post("/search/refine", responses={200: {"model": Ready}})
 def post_refine(body: Refine, x_internal_token: str | None = Header(None)):
-    """앞 검색에서 조건 하나를 빼고 다시 검색한다 (#212). LLM과 Jev를 부르지 않는다.
-    question은 바꾼 내용("Kafka 조건 빼기")이고, 질문 기록에 이 질문으로 남긴다."""
+    """앞 검색에서 조건 하나를 빼거나 더하거나, 정렬 기준만 바꿔 다시 검색한다 (#212, #222). LLM과 Jev를 부르지 않는다.
+    question은 바꾼 내용("Kafka 조건 빼기", "이름순으로 보기")이고, 질문 기록에 이 질문으로 남긴다."""
     def prepare():
         prior = load(body.session_id, body.user_id)
         if not prior or "question" not in prior:
             raise Rejected("SESSION_NOT_FOUND")
 
         def refine(sessions, today):
-            if not (got := pipeline.refine(body.session_id, body.remove, sessions)):
+            if not (got := pipeline.refine(body.session_id, body.remove, sessions) if body.remove else picked(body, sessions)):
                 raise Rejected("INVALID_CONDITION")
             return got
         return refine, {body.session_id: prior}
 
     got = handle(prepare, body.user_id, x_internal_token, required=REFINE_REQUIRED)
     return got if isinstance(got, JSONResponse) else {**got, "question": got["cypher_params"]["result"]["question"]}
+
+
+@app.get("/search/examples")
+def get_examples(x_internal_token: str | None = Header(None)):
+    """검색 홈과 안내에 보여 줄 예시 질문 (#222). 이력을 아직 못 읽었으면 빈 목록이다."""
+    return dispatch(lambda: {"questions": examples.questions(base_date(dictionary=True))}, x_internal_token, required=("DATA_DIR", *GRAPH_REQUIRED))
 
 
 @app.post("/search/replay")
@@ -265,6 +281,20 @@ def get_person_projects(
         return graph.person_projects(person_id, program_code=program_code)
 
     return dispatch(work, x_internal_token, required=required)
+
+
+def picked(body, sessions):
+    """조건 더하기나 정렬 바꾸기. 사람을 찾은 조건 블록 질문에서만 된다. 쓸 수 없는 key면 None."""
+    result = sessions[body.session_id].get("result") or {}
+    if result.get("fallback") or (result.get("answer_shape") or {}).get("type") != "find":
+        return None
+    if not (known := history.current()):  # 서버가 막 떠서 이력을 읽는 중. 잠시 뒤 다시 하면 된다
+        raise RuntimeError("이력을 아직 못 읽음")
+    if body.add:
+        found = facets.condition(body.add, known.names)
+        return found and pipeline.add(body.session_id, *found, sessions)
+    question = facets.order_question(body.order or "", result["blocks"], known.names)
+    return question and pipeline.sort(body.session_id, None if body.order == facets.DEFAULT else body.order, question, sessions)
 
 
 def missing_settings(required):
@@ -361,7 +391,7 @@ def shown(got, sessions, today, deadline=None):
     if got["status"] == "end":
         return {"status": "end", "reason": got["reason"], "guide": got["message"], "not_found": got.get("not_found", [])}
     sid = got["session"]
-    result = got["result"]
+    result, buttons = got["result"], facets.NONE  # Text2Cypher 답은 화면에 사람 목록이 없어서 버튼도 없다
     deadline = monotonic() + PERIOD_SECONDS if deadline is None else deadline
     if result["fallback"]:
         with timing.measure("query"):
@@ -387,6 +417,7 @@ def shown(got, sessions, today, deadline=None):
         llm_answers.settle(somebody(rows))
         with timing.measure("rank"):
             rows, order = arrange(rows, result, today)
+            buttons = facets.choices(rows, result, today)
         searched = {"shape": result["answer_shape"], "rows": rows[:SHOW_ROWS], "total": len(rows)}
         unavailable = filterable(result)
         periods = None
@@ -396,32 +427,59 @@ def shown(got, sessions, today, deadline=None):
         ids, crowded = graph_people(searched, periods)
     with timing.measure("evidence"):
         added, notes = details(result, ids, today)
+    session = {k: v for k, v in sessions[sid].items() if k != "result"}  # result는 바로 옆에 있다
     return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes + crowded, **searched, "rows": plain(searched["rows"]), "order": order,
-            "periods": plain(periods), "period_unavailable": unavailable, "conditions": relaxed(searched, sessions[sid], today, deadline),
-            **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid], "notes": got["notes"]}}
+            "periods": plain(periods), "period_unavailable": unavailable, **buttons, **relaxed(searched, session, today, deadline),
+            **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": session, "notes": got["notes"]}}
 
 
 def relaxed(searched, session, today, deadline):
-    """답이 0명이면 조건을 하나씩 뺐을 때의 인원 [{"key", "label", "total"}] (#212). 답이 있거나 뺄 조건이 없으면 빈 목록.
+    """답이 적으면 조건을 하나씩 빼거나 넓혔을 때의 인원과, 그때 새로 나오는 사람 {"conditions", "near"} (#212, #222).
+    사람 찾기는 FEW명 미만이면, 세기와 순위는 0명이면 만든다. 답이 충분하거나 뺄 조건이 없으면 둘 다 빈 목록.
     곁들이는 안내라 답은 이미 나온 것을 그대로 준다. 시간이 다 됐거나 센 것까지만 주고, 오래 걸린 조건은 그것만 뺀다."""
-    if headcount(searched["shape"], searched["rows"]) != 0:
-        return []
-    out = []
+    found, finding = headcount(searched["shape"], searched["rows"]), searched["shape"]["type"] == "find"
+    if found is None or found >= (facets.FEW if finding else 1):
+        return {"conditions": [], "near": []}
+
+    def one(change):
+        if monotonic() > deadline:
+            return None
+        query = change["result"] if finding else counted(change["result"])
+        try:
+            return query, run_cypher(*build_cypher(query, today))
+        except ClientError as e:
+            if query_failure(e) is None:
+                raise
+            return None
+
+    got = []
     try:
-        for change in pipeline.removable(session):
-            if monotonic() > deadline:
-                break
-            query = counted(change["result"])
-            try:
-                rows = run_cypher(*build_cypher(query, today))
-            except ClientError as e:
-                if query_failure(e) is None:
-                    raise
-                continue
-            out.append({"key": change["key"], "label": change["label"], "total": headcount(query["answer_shape"], rows)})
+        changes = pipeline.removable(session)
+        with ThreadPoolExecutor(max_workers=max(len(changes), 1)) as pool:  # 한 번에 돌려서 늘어나는 시간이 쿼리 한 번 정도다
+            for change, running in zip(changes, [pool.submit(one, c) for c in changes]):
+                if (searched_again := running.result()) is None:
+                    continue
+                query, rows = searched_again
+                # 풀어도 그대로면 고를 까닭이 없다. 0명일 때 빼기만은 남긴다. 하나를 빼고 나서 더 뺄 수 있다
+                if headcount(query["answer_shape"], rows) > found or not (found or change["broader"]):
+                    got.append((change, query, rows))
     except UPSTREAM as e:
         log.warning("조건별 인원을 세지 못함: %s", type(e).__name__)
-    return out
+    return {"conditions": [{"key": c["key"], "label": c["label"], "broader": c["broader"], "total": headcount(query["answer_shape"], rows)}
+                           for c, query, rows in got],
+            "near": nearby(got, person_ids(searched["rows"]), today) if finding else []}
+
+
+def nearby(got, found, today):
+    """조건이 하나만 안 맞는 사람 [{"person_id", "person_name", "missing", "reasons"?, "weak"?, "busy"}]. missing은 conditions의 key.
+    기간, 횟수, 고객사 넓히기, 나머지 조건 차례로 풀어 보고, 조건마다 추천순 앞사람부터 담는다."""
+    out, seen = [], set(found)
+    for change, query, rows in sorted(got, key=lambda g: g[0]["step"]):
+        rows, _ = arrange([r for r in rows if r["person_id"] not in seen], query, today)
+        for row in rows[:NEAR_EACH]:
+            seen.add(row["person_id"])
+            out.append({**row, "missing": change["key"], "busy": history.busy(row["person_id"], today)})
+    return out[:NEAR]
 
 
 def counted(result):
@@ -680,6 +738,7 @@ def replayed(body):
     if period and unavailable:
         raise Rejected("PERIOD_UNAVAILABLE")
     deadline = started + PERIOD_SECONDS
+    opened, buttons = result, facets.NONE  # opened는 기간을 넣기 전
 
     try:
         if fallback:
@@ -702,6 +761,7 @@ def replayed(body):
             cypher, rebuilt_params = build_cypher(result, today)
             check_cypher(cypher, rebuilt_params)
             rows, order = arrange(run_cypher(cypher, rebuilt_params), result, today)
+            buttons = facets.choices(rows, result, today)
             shape = result.get("answer_shape") or {"type": "find"}
             searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": len(rows)}
             periods = None if period or unavailable else period_results(
@@ -717,11 +777,12 @@ def replayed(body):
     rebuilt = {k: v for k, v in session.items() if k != "user_id"}
     rebuilt["previous_id"] = None
     # 기간을 골라 연 결과는 화면에서 고른 기간 때문에 0명일 수 있어 조건 탓으로 보여 주지 않는다
-    conditions = []
+    less = {"conditions": [], "near": []}
     try:
-        if not fallback and not period and headcount(searched["shape"], searched["rows"]) == 0:
+        found = headcount(searched["shape"], searched["rows"])
+        if not fallback and not period and found is not None and found < facets.FEW:
             base_date(dictionary=True)  # 이름을 다시 찾아야 해서, 여기서만 사전 판을 본다
-            conditions = relaxed(searched, rebuilt, today, deadline)
+            less = relaxed(searched, rebuilt, today, deadline)
     except (KeyError, TypeError, AttributeError, *UPSTREAM) as e:  # 깨진 분해 결과(decomposed)나 사전 장애. 결과는 그대로 보여 준다
         log.warning("저장된 조건을 나누지 못함: %s", type(e).__name__)
     body_out = {
@@ -733,10 +794,11 @@ def replayed(body):
         "order": order,
         "periods": plain(periods),
         "period_unavailable": None if period else unavailable,
-        "conditions": conditions,
+        **buttons,
+        **less,
         **added,
     }
-    return body_out, sid, rebuilt
+    return body_out, sid, {**rebuilt, "result": opened}
 
 
 def base_date(dictionary=False):

@@ -5,6 +5,7 @@ from collections import defaultdict
 
 from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, build_cypher, check_block, check_query, or_groups, unconditional
 from query_normalization import conditions, jev, projects, recorded, screen, simple, timing
+from query_normalization.data import master
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (
     MASTER_FIELDS,
@@ -91,11 +92,12 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
             {"field": field, "text": text, "spans": spans(question, text)} for field, text in shown]}
 
     sid = str(uuid.uuid4())
-    sessions[sid] = {"question": question, "decomposed": decomposed, "previous_id": previous_id, "decided": decided}
     continued = bool(prior) and result["mode"] == "continue"
     notes = [*result["notes"], *found_notes([*result["blocks"], *result["names"]])]
     before = (previous_id, prior["question"]) if continued else ()
-    return {"status": "ready", "session": sid, "notes": notes, "result": ready_result(sid, question, result, *before)}
+    ready = ready_result(sid, question, result, *before)
+    sessions[sid] = {"question": question, "decomposed": decomposed, "previous_id": previous_id, "decided": decided, "result": ready}
+    return {"status": "ready", "session": sid, "notes": notes, "result": ready}
 
 
 def interpret(question, previous, decided, lost, today, seen="", given=None):
@@ -176,13 +178,13 @@ def settle(question, result, decided, reuse=False):
 
 
 def removable(prior):
-    """세션의 조건을 하나씩 뺀 검색 [{"key", "label", "decomposed", "result", "decided"}]. LLM과 Jev를 부르지 않는다.
+    """세션의 조건을 하나씩 빼거나 넓힌 검색 [{"key", "label", "broader", "step", "decomposed", "result", "decided"}]. LLM과 Jev를 부르지 않는다.
     빼고 나면 검색할 수 없는 것(조건이 안 남음, 순위를 잴 이력이 없음, 다시 판정해야 함)은 목록에 넣지 않는다."""
     decomposed = prior["decomposed"]
     if decomposed.get("fallback"):
         return []
     out = []
-    for change in conditions.removals(decomposed["blocks"]):
+    for change in conditions.removals(decomposed["blocks"], domain_name):
         changed = {**decomposed, "blocks": change.pop("blocks")}
         if not changed["blocks"]:  # 세기, 순위는 조건이 없어도 답이 나오지만 전원이라 도움이 안 된다
             continue
@@ -197,18 +199,46 @@ def removable(prior):
     return out
 
 
-def refine(session_id, key, sessions):
-    """세션의 조건 하나를 빼고 이어지는 검색으로 만든다 (#212). ask()의 ready와 같은 모양. 뺄 수 없는 key면 None.
-    질문 자리에는 바꾼 내용("Kafka 조건 빼기")을 남긴다. 이어지는 질문은 뺀 뒤의 조건에서 이어진다."""
-    prior = sessions[session_id]
-    if not (change := next((c for c in removable(prior) if c["key"] == key), None)):
+def domain_name(client):
+    """고객사 표현의 도메인 이름. 고객사가 하나로 정해지지 않거나 도메인이 없으면 None."""
+    if len(codes := find_name("client", client)) != 1:
         return None
-    question, result = f"{change['label']} 조건 빼기", change["result"]
+    domain = next(c.get("domain_id") for c in master("client") if c["id"] in codes)
+    return next((d["name"] for d in master("domain") if d["id"] == domain), None)
+
+
+def refine(session_id, key, sessions):
+    """세션의 조건 하나를 빼거나 넓혀서 이어지는 검색으로 만든다 (#212). ask()의 ready와 같은 모양. 뺄 수 없는 key면 None.
+    질문 자리에는 바꾼 내용("Kafka 조건 빼기")을 남긴다. 이어지는 질문은 뺀 뒤의 조건에서 이어진다."""
+    if not (change := next((c for c in removable(sessions[session_id]) if c["key"] == key), None)):
+        return None
+    label, broader, result = change["label"], change["broader"], change["result"]
+    return changed(session_id, f"{label} 대신 {broader} 전체로 보기" if broader else f"{label} 조건 빼기", result,
+                   {"decomposed": change["decomposed"], "decided": change["decided"], "removed": True}, sessions)
+
+
+def add(session_id, label, block, sessions):
+    """세션에 조건 블록 하나를 더한다 (#222). 앞 조건은 정해 둔 코드를 그대로 써서 다시 판정하지 않는다. block은 분해 결과 모양이다."""
+    prior = sessions[session_id]
+    decomposed, result = prior["decomposed"], prior["result"]
+    added = match({"blocks": [copy.deepcopy(block)]})["blocks"]
+    return changed(session_id, f"{label}만 보기", {**result, "blocks": [*result["blocks"], *added], "notes": [], "names": []},
+                   {"decomposed": {**decomposed, "blocks": [*decomposed["blocks"], block]}, "decided": prior["decided"]}, sessions)
+
+
+def sort(session_id, key, question, sessions):
+    """세션의 결과를 다른 순서로 본다 (#222). 조건은 그대로라 이어지는 질문은 앞 질문에서 이어진다. key는 agent/facets.py orders의 것이다."""
+    prior = sessions[session_id]
+    kept = {k: prior[k] for k in ("question", "decomposed", "decided", "removed") if k in prior}
+    return changed(session_id, question, {**prior["result"], "notes": [], "names": []}, kept, sessions, sort=key)
+
+
+def changed(session_id, question, result, session, sessions, **more):
+    """버튼으로 바꾼 검색의 ready. question은 질문 기록에 남길 말이다."""
     sid = str(uuid.uuid4())
-    sessions[sid] = {"question": question, "decomposed": change["decomposed"], "previous_id": session_id, "decided": change["decided"],
-                     "removed": True}
-    return {"status": "ready", "session": sid, "notes": [*result["notes"], *found_notes(result["blocks"])],
-            "result": ready_result(sid, question, result, session_id, prior["question"])}
+    ready = {**ready_result(sid, question, result, session_id, sessions[session_id]["question"]), **more}
+    sessions[sid] = {"question": question, **session, "previous_id": session_id, "result": ready}
+    return {"status": "ready", "session": sid, "notes": [*result["notes"], *found_notes(result["blocks"])], "result": ready}
 
 
 def ready_result(sid, question, result, previous_id=None, previous_question=None):

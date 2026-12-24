@@ -7,7 +7,7 @@ from collections import Counter
 
 import pytest
 
-from agent import history, server
+from agent import examples, history, server
 from cypher_conversion.build import build_cypher
 from graph_load.rds import read_csv_dir
 from query_normalization import data, jev, pipeline, recorded
@@ -210,8 +210,49 @@ def test_recommended_order_on_graph(search, monkeypatch, n_data):
     assert all(r["reasons"] for r in got["rows"]) and [p["person_id"] for p in got["people"]] == [r["person_id"] for r in got["rows"]]
 
 
+def test_buttons_match_what_they_say_on_graph(search, monkeypatch):
+    """미리 알려 준 인원이 눌러서 다시 검색한 인원과 같다. 정렬 기준을 바꿔도 사람은 그대로다 (#222). 사람 찾기 질문 전체에서 본다."""
+    monkeypatch.setattr(history, "_held", ("판", history.read()))
+    checked = Counter()
+    for case_id, case in CASES.items():
+        if "previous" in case or case["expected"]["fallback"]:
+            continue
+        got = search(case["question"])[1]
+        if got["status"] != "ready" or got["shape"]["type"] != "find":
+            continue
+        people = set(got["periods"]["all"]["person_ids"]) if got["periods"] else {r["person_id"] for r in got["rows"]}
+        for button in got["suggestions"]:
+            status, less = refine(got["session_id"], add=button["key"])
+            assert status == 200 and less["total"] == button["total"] and less["question"] == f"{button['label']}만 보기", (case_id, button)
+            assert {r["person_id"] for r in less["rows"]} <= people or got["total"] > 100, case_id
+            checked["add"] += 1
+        for button in got["orders"]:
+            status, same = refine(got["session_id"], order=button["key"])
+            assert status == 200 and same["total"] == got["total"], (case_id, button)
+            assert got["total"] > 100 or {r["person_id"] for r in same["rows"]} == people, (case_id, button)
+            assert [b["key"] for b in same["orders"] if b["selected"]] == [button["key"]], (case_id, button)
+            checked[button["key"].partition(":")[0]] += 1
+        for near in got["near"]:
+            less = refine(got["session_id"], near["missing"])[1]
+            assert near["person_id"] in {r["person_id"] for r in less["rows"]} - people or less["total"] > 100, (case_id, near)
+            checked["near"] += 1
+    assert min(checked[k] for k in ("add", "default", "name", "free", "tech", "near")) > 0, checked
+
+
+def test_examples_find_people_on_graph(search, monkeypatch):
+    """예시 질문은 LLM 없이 열리고 사람이 나온다 (#222). 날마다 이름이 바뀌니 한 주 치를 본다."""
+    monkeypatch.setenv("RULE_DECOMPOSE", "on")
+    monkeypatch.setattr(history, "_held", ("판", history.read()))
+    for day in range(1, 8):
+        found = examples.questions(f"2026-12-{day:02}")
+        assert found
+        for text in found:
+            status, got = search(text)
+            assert status == 200 and got["status"] == "ready" and got["total"] >= 5, text
+
+
 def test_removed_condition_matches_its_count_on_graph(search):
-    """0명인 질문에서 조건을 하나 빼면, 미리 알려 준 인원과 다시 검색한 인원이 같다 (#212)."""
+    """조건을 하나 빼거나 넓히면, 미리 알려 준 인원과 다시 검색한 인원이 같다 (#212, #222)."""
     empty = checked = 0
     for case_id, case in CASES.items():
         if "previous" in case or case["expected"]["fallback"]:
@@ -222,7 +263,9 @@ def test_removed_condition_matches_its_count_on_graph(search):
         empty += 1
         for condition in got["conditions"]:
             status, less = refine(got["session_id"], condition["key"])
-            assert status == 200 and less["question"] == f"{condition['label']} 조건 빼기", case_id
+            assert status == 200, case_id
+            assert less["question"] == (f"{condition['label']} 대신 {condition['broader']} 전체로 보기" if condition["broader"]
+                                        else f"{condition['label']} 조건 빼기"), case_id
             total = less["rows"][0]["count"] if less["shape"]["type"] == "count" else less["total"]
             limit = less["shape"].get("n", condition["total"])  # 순위는 n명까지만 온다
             assert total == min(condition["total"], limit), (case_id, condition)

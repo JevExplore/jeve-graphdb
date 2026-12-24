@@ -111,8 +111,8 @@ def test_ready_cuts_rows_and_saves_session(agent):
     assert redis.ttl[server.SESSION_KEY.format(got["session_id"])] == TTL
 
 
-def refine(session, remove, user="u1"):
-    status, got = call(server.post_refine, server.Refine(session_id=session, remove=remove, user_id=user))
+def refine(session, remove=None, user="u1", **change):
+    status, got = call(server.post_refine, server.Refine(session_id=session, remove=remove, user_id=user, **change))
     if status == 200:
         TypeAdapter(Ready).validate_python(got, strict=True, extra="forbid")
     return status, got
@@ -140,15 +140,16 @@ def test_nobody_tells_which_condition(nobody, monkeypatch):
     redis, outputs, _ = nobody
     status, got = question("SKT에서 Java 쓴 PM")
     assert status == 200 and got["total"] == 0 and got["conditions"] == [
-        {"key": "0.client", "label": "SKT", "total": 0}, {"key": "0.role", "label": "PM", "total": 5},
-        {"key": "0.tech", "label": "Java", "total": 3}]
+        {"key": "0.client", "label": "SKT", "broader": None, "total": 0}, {"key": "0.role", "label": "PM", "broader": None, "total": 5},
+        {"key": "0.tech", "label": "Java", "broader": None, "total": 3}]
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # 키가 없어도 된다
     monkeypatch.delenv("JEV_API_KEY", raising=False)
     status, less = refine(got["session_id"], "0.tech")
     assert status == 200 and (less["total"], less["question"], less["conditions"]) == (3, "Java 조건 빼기", [])
     saved = redis.session(less["session_id"])
     assert saved["user_id"] == "u1" and saved["previous_id"] == got["session_id"] and "tech" not in saved["decomposed"]["blocks"][0]
-    assert less["cypher_params"]["session"] == {k: v for k, v in saved.items() if k != "user_id"}
+    assert less["cypher_params"]["session"] == {k: v for k, v in saved.items() if k not in ("user_id", "result")}
+    assert less["cypher_params"]["result"] == saved["result"]
 
 
 @pytest.mark.usefixtures("fixed_names")
@@ -217,7 +218,7 @@ def test_searches_use_base_date(agent, monkeypatch):
     monkeypatch.setattr(server, "answer", lambda result, today: days.append(today) or {"status": "empty", "reason": "empty", "message": "없음"})
     question("SKT 프로젝트 한 사람")
     question("SKT 프로젝트 가장 최근에 한 사람")
-    assert days == ["2026-12-01"] * 5 + ["2026-12-02"] * 2  # 첫 질문은 분해, 전체, 최근 1·3·5년. 둘째는 분해, Text2Cypher
+    assert days == ["2026-12-01"] * 6 + ["2026-12-02"] * 2  # 첫 질문은 분해, 전체, 최근 1·3·5년, 고객사 넓히기(0명이라서). 둘째는 분해, Text2Cypher
 
 
 @pytest.mark.usefixtures("fixed_names")
@@ -228,7 +229,7 @@ def test_ready_has_cypher(agent):
     got = question("SKT 프로젝트 한 사람")[1]
     params = got["cypher_params"]
     assert "$v0" in got["cypher"] and params["v0"] == params["result"]["blocks"][0]["client"]["values"][0]["codes"]
-    assert {**params["session"], "user_id": "u1"} == redis.session(got["session_id"])
+    assert {**params["session"], "result": params["result"], "user_id": "u1"} == redis.session(got["session_id"])
 
 
 def timed_question(text):
@@ -485,58 +486,6 @@ def test_people_skips_missing_node():
     assert [p["person_id"] for p in result.people(["V0001", "V0002"], found, None)] == ["V0002"]
 
 
-def ref(code):
-    return {"id": code, "name": code}
-
-
-@pytest.mark.parametrize("shape, blocks, expected", [
-    ("find", [block(client=clients("C0001"))],
-     ["이 중 R0001 역할을 맡은 사람", "이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
-    ("find", [block(client=clients("C0001"), min_count=5)], ["이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
-    ("find", [block(role=clients("R0002"))], ["이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
-    ("find", [block(client=clients("C0001")), block(client=clients("C0002"))],
-     ["이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
-    ("find", [block(client=clients("C0001")), block("has_skill", tech=clients("S0001")), block("hire_period", min_years=3)],
-     ["이 중 R0001 역할을 맡은 사람", "이 중 S0002 기술을 보유한 사람", "이 중 S0003 기술을 보유한 사람"]),
-    ("top_n", [block(client=clients("C0001"))], []),
-    # 이력이 "또는" 묶음에 들면 역할 질문은 만들지 않는다 (#142)
-    ("find", [{**block(client=clients("C0001")), "or_group": 1}, {**block("has_skill", tech=clients("S0001")), "or_group": 1}],
-     ["이 중 S0002 기술을 보유한 사람", "이 중 S0003 기술을 보유한 사람"]),
-    ("find", [block(client=clients("C0001")), {**block("has_skill", tech=clients("S0002")), "or_group": 1},
-              {**block("has_skill", tech=clients("S0003")), "or_group": 1}],
-     ["이 중 R0001 역할을 맡은 사람", "이 중 S0001 기술을 보유한 사람"]),
-    # 같이 일한 곳이 있으면 근거에 그 곳의 참여 선도 있어 역할 질문은 만들지 않는다 (#162). 곳이 없으면 그대로
-    ("find", [block("worked_with", person=value("V0005"), client=clients("C0003")), block(client=clients("C0001"))],
-     ["이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
-    ("find", [block("worked_with", person=value("V0005")), block(client=clients("C0001"))],
-     ["이 중 R0001 역할을 맡은 사람", "이 중 S0001 기술을 보유한 사람", "이 중 S0002 기술을 보유한 사람"]),
-])
-def test_follow_ups(shape, blocks, expected):
-    """절반에 가깝게 나누는 것부터. 모두 가진 것(S0009), 질문에 나온 것, 결과에 없는 사람(V0009)의 것, 이름이 없는 것은 뺀다."""
-    skills = {"V0001": ["S0009", "S0001", "S0002"], "V0002": ["S0009", "S0001", "S0002"],
-              "V0003": ["S0009", "S0003"], "V0004": ["S0009"], "V0009": ["S0008"]}
-    edges = [{"id": f"{i}-PARTICIPATED_IN-P0001", "source": i, "attrs": {"roles": [ref("R0001")] if i < "V0003" else []}}
-             for i in skills]
-    found = evidence(skills, edges)
-    found["nodes"] = [{"id": i, "attrs": {"top_skills": [ref(s) for s in held]}} for i, held in skills.items()]
-    found["nodes"][0]["attrs"]["top_skills"].append({"id": "S0000", "name": None})
-    del found["paths"]["V0009"]
-    assert result.follow_ups({"blocks": blocks, "answer_shape": {"type": shape}}, found) == expected
-
-
-@pytest.mark.usefixtures("fixed_names")
-def test_ready_has_follow_ups(agent, monkeypatch):
-    """사람이 없는 답이면 빈 배열."""
-    _, outputs, rows = agent
-    outputs += [output(SKT), output(SKT)]
-    assert question("SKT 프로젝트 한 사람")[1]["follow_ups"] == []
-    rows += [{"person_id": i, "person_name": "이름"} for i in ("V0001", "V0002")]
-    found = evidence(["V0001", "V0002"])
-    found["nodes"][1] = {**found["nodes"][1], "attrs": {**found["nodes"][1]["attrs"], "top_skills": []}}
-    monkeypatch.setattr(result, "graph", lambda *_: found)
-    assert question("SKT 프로젝트 한 사람")[1]["follow_ups"] == ["이 중 Java 기술을 보유한 사람"]
-
-
 @pytest.mark.parametrize("found", [[{"loaded_at": "2026-12-06T00:00:00Z", "patched_at": None}], []])
 def test_base_date_is_today_in_korea(monkeypatch, found):
     """기준일은 그래프 Meta.base_date와 상관없이 한국 시간 오늘이고, 요청마다 다시 구해 자정이 지나면 바로 다음 날이 된다."""
@@ -690,6 +639,7 @@ def test_deadline(agent, monkeypatch):
     redis, outputs, rows = agent
     outputs.append(output(SKT))
     monkeypatch.setattr(server, "DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(server, "PERIOD_SECONDS", 0)  # 시간이 지난 뒤에도 뒤에서 이어 돌아 다음 테스트의 가짜 검색을 부르지 않게
     monkeypatch.setattr(server, "run_cypher", lambda *_: time.sleep(0.3) or rows)
     assert question("SKT 프로젝트 한 사람") == (502, {"error": "UPSTREAM_FAILED"})
     time.sleep(0.4)
@@ -774,13 +724,13 @@ def periods_env(monkeypatch):
     monkeypatch.setattr(server, "run_cypher", run_cypher)
     monkeypatch.setattr(server, "details", lambda res, ids, today: asked.append(ids) or (
         {"context": {"program": None, "client": None, "criteria": None, "period": None}, "people": [],
-         "evidence": {"nodes": [], "edges": [], "paths": {}}, "follow_ups": []}, []))
+         "evidence": {"nodes": [], "edges": [], "paths": {}}}, []))
     return calls, asked
 
 
 def show(res, deadline=None):
     got = {"status": "ready", "session": "s1", "result": res, "notes": []}
-    body = server.shown(got, {"s1": {"question": res["question"]}}, "2026-12-09", deadline=deadline)
+    body = server.shown(got, {"s1": {"question": res["question"], "decomposed": {"blocks": []}}}, "2026-12-09", deadline=deadline)
     TypeAdapter(Ready | End).validate_python(body, strict=True, extra="forbid")
     return body
 
