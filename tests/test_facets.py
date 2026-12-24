@@ -149,6 +149,7 @@ def test_refine_adds_and_sorts(agent, names):
     assert more["cypher_params"]["result"]["blocks"][1]["tech"]["values"][0]["codes"] == ["S0036"]
     status, free = refine(more["session_id"], add="free")
     assert status == 200 and free["cypher_params"]["result"]["blocks"][2] == {"type": "participation", "negate": True, "period": {"kind": "current"}}
+    assert free["period_unavailable"] is None and free["periods"]  # 기간을 물은 질문이 아니라 기간 탭도 그대로 쓴다
     status, by_name = refine(free["session_id"], order="name")
     assert (status, by_name["order"], by_name["question"]) == (200, "name", "이름순으로 보기")
     assert [o["key"] for o in by_name["orders"] if o["selected"]] == ["name"]
