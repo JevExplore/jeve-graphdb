@@ -811,6 +811,41 @@ def test_period_rows_cut_to_show_rows(periods_env, monkeypatch):
     assert len(body["periods"]["all"]["person_ids"]) == 150
 
 
+def test_graph_takes_people_from_every_period(periods_env, monkeypatch):
+    """결과가 100명을 넘어도 기간별 목록 앞쪽 사람은 그래프와 카드에 있고, 일부만 보인다고 알린다 (#204)."""
+    _, asked = periods_env
+    found = {None: range(150), "2025-01-01": range(100, 150), "2023-01-01": range(60, 150), "2021-01-01": range(20, 150)}
+
+    def run_cypher(cypher, params):
+        since = next((x for x in params.values() if isinstance(x, str) and x in found), None)
+        return [{"person_id": f"V{i:04}", "person_name": "이름"} for i in found[since]]
+    monkeypatch.setattr(server, "run_cypher", run_cypher)
+    body = show(ready_result(SHINHAN_FRONT))
+    [ids] = asked
+    assert len(ids) == len(set(ids)) == server.SHOW_ROWS and ids == sorted(ids)  # 순서는 전체 결과 순서
+    for period, got in body["periods"].items():
+        assert set(got["person_ids"][:25]) <= set(ids), period
+    assert body["notes"] == ["사람이 많아 관계 그래프에는 150명 중 100명만 보여 드려요. 기간마다 목록 앞쪽 사람부터 담았어요."]
+
+
+def test_graph_people_only_in_a_period_come_last():
+    """비교 질문은 전체 기간에는 안 맞고 최근 1년에만 맞는 사람이 있다. 100명 안이면 모두 담고 안내하지 않는다."""
+    rows = [{"person_id": i} for i in ("V1", "V2")]
+    recent = {"rows": [{"person_id": "V9"}, {"person_id": "V2"}], "person_ids": ["V9", "V2"]}
+    periods = {"all": {"rows": rows, "person_ids": ["V1", "V2"]}, "y1": recent, "y3": None}
+    assert server.graph_people({"rows": rows, "total": 2}, periods) == (["V1", "V2", "V9"], [])
+    assert server.graph_people({"rows": rows, "total": 2}, None) == (["V1", "V2"], [])
+    assert server.graph_people({"rows": [{"count": 500}], "total": 500}, None) == ([], [])
+
+
+def test_graph_people_without_periods():
+    """기술 보유처럼 기간 탭이 없는 질문에는 기간 이야기를 하지 않는다."""
+    rows = [{"person_id": f"V{i:04}"} for i in range(server.SHOW_ROWS)]
+    ids, notes = server.graph_people({"rows": rows, "total": 150}, None)
+    assert ids == [r["person_id"] for r in rows] and notes == ["사람이 많아 관계 그래프에는 150명 중 100명만 보여 드려요."]
+    assert server.graph_people({"rows": rows, "total": 100}, None)[1] == []
+
+
 @pytest.mark.parametrize("blocks, reason", [
     ([{"type": "has_skill", "negate": False, "tech": {"match": "any", "values": [confirmed("S0036")]}}], "no_history"),
     ([{**SHINHAN_FRONT, "negate": True}], "no_history"),

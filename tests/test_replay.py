@@ -77,7 +77,7 @@ def test_replay_block_query_rebuilds_from_result_and_keeps_full_total(replay_env
     assert got["status"] == "ready"
     assert got["session_id"]
     assert got["total"] == 142   # 화면은 100줄이어도 전체 건수는 처음 검색과 같게
-    assert got["notes"] == ["'SKT'는 SK텔레콤으로 찾았어요."]
+    assert got["notes"] == ["'SKT'는 SK텔레콤으로 찾았어요.", "사람이 많아 관계 그래프에는 142명 중 100명만 보여 드려요. 기간마다 목록 앞쪽 사람부터 담았어요."]
     assert len(got["rows"]) == server.SHOW_ROWS
     assert got["rows"][0] == {"person_id": "V0001", "person_name": "김민수", "start": "2024-03-01"}
     assert len(got["people"]) == server.SHOW_ROWS and got["people"][0]["person_id"] == "V0001"
