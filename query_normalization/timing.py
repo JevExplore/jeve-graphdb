@@ -48,6 +48,7 @@ def summary(got):
         "decompose": sec.get("decompose", 0.0),
         "normalize": max(0.0, sec.get("interpret", 0.0) - sec.get("decompose", 0.0)),
         "query": sec.get("query", 0.0),
+        "rank": sec.get("rank", 0.0),
         "periods": sec.get("periods", 0.0),
         "evidence": sec.get("evidence", 0.0),
         "total": sec.get("total", 0.0),

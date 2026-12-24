@@ -85,6 +85,9 @@ class Ready(BaseModel):
     columns: list[str] = Field(default_factory=list, description="Text2Cypher로 찾은 답에만 있다")
     rows: list[dict]
     total: int | None
+    order: Literal["recommended", "hire", "career", "question", "name"] | None = Field(
+        description="줄의 순서 (#215). 추천순, 입사일순, 경력순, 질문이 정한 순서, 이름순. 사람 목록이 아니면 null. "
+                    "추천순이면 사람 줄마다 reasons(이유 두 개까지)와 weak(약한 점 또는 null)가 있다. 기간별 rows도 그 기간의 추천순이다")
     context: Context
     people: list[Person]
     evidence: Evidence

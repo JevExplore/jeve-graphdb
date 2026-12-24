@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from dotenv import load_dotenv
 
+from agent import history
 from query_normalization import data
 from query_normalization.data import ROOT
 
@@ -23,6 +24,13 @@ def pytest_runtest_setup(item):
     load_dotenv(ROOT / ".env")
     if item.get_closest_marker("needs_data") and not os.path.isdir(os.environ.get("DATA_DIR", "")):
         pytest.skip("DATA_DIR(n_data)가 없어 건너뜀")
+
+
+@pytest.fixture(autouse=True)
+def no_history(monkeypatch):
+    """추천순에 쓰는 이력(agent/history.py)을 뒤에서 읽지 않는다. 순서를 보는 테스트는 이력을 직접 넣는다."""
+    monkeypatch.setattr(history, "refresh", lambda version: None)
+    monkeypatch.setattr(history, "_held", None)
 
 
 @pytest.fixture(scope="session")

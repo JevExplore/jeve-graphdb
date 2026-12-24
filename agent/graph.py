@@ -14,6 +14,7 @@ from contextlib import contextmanager
 
 from neo4j import READ_ACCESS
 
+from agent.order import arrange
 from agent.result import related as related_evidence
 from cypher_conversion import evidence as evidence_mod
 from cypher_conversion.build import unconditional
@@ -396,13 +397,13 @@ def query_graph(
             return {"scope": scope, "notes": [*notes, f"조건에 맞는 인원은 {total}명이에요."], "items": [], "evidence": {"nodes": [], "edges": []}}
         if is_count:
             query_for_evidence = {**query_for_search, "answer_shape": {"type": "find"}}
-            rows = run_query(query_for_evidence, today)
+            rows, _ = arrange(run_query(query_for_evidence, today), query_for_evidence, today)
             people = extract_people(rows)
         elif shape_type in evidence_mod.NUMBER_SHAPES:
             notes.append(NO_PEOPLE_NOTE)
             return {"scope": scope, "notes": notes, "items": [], "evidence": {"nodes": [], "edges": []}}
         else:
-            rows = run_query(query_for_search, today)
+            rows, _ = arrange(run_query(query_for_search, today), query_for_search, today)
             people = extract_people(rows)
 
     filtered = [
