@@ -41,13 +41,14 @@ def measure(name):
 
 def summary(got):
     """응답에 붙일 모양 (초, 소수 셋째 자리). interpret는 질문 해석 전체(pipeline.ask)이고,
-    normalize는 거기서 분해를 뺀 나머지(사전 매칭, Jev 판정, 재분해 여부 검사)다."""
+    normalize는 거기서 분해를 뺀 나머지(사전 매칭, Jev 판정, 재분해 여부 검사)다. periods는 최근 1·3·5년 조회를 동시에 돌린 시간."""
     sec = {name: value[0] for name, value in got.items()}
     out = {
         "prepare": sec.get("prepare", 0.0),
         "decompose": sec.get("decompose", 0.0),
         "normalize": max(0.0, sec.get("interpret", 0.0) - sec.get("decompose", 0.0)),
         "query": sec.get("query", 0.0),
+        "periods": sec.get("periods", 0.0),
         "evidence": sec.get("evidence", 0.0),
         "total": sec.get("total", 0.0),
     }
