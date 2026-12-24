@@ -825,11 +825,12 @@ def base_date(dictionary=False):
     """검색 기준일. 그래프 Meta.base_date(데이터 기준일)가 아니라 한국 시간 기준 오늘('YYYY-MM-DD')이다.
     Meta는 캐시 판단에만 읽는다. 전체 적재(loaded_at)뿐 아니라 outbox 부분 적재(patched_at)로 사람이 바뀌었을 때도 이름 목록 캐시를 새로 읽게 한다.
     사전 판(RDS)이 바뀌어도 사전을 새로 읽는데, 질문을 정규화하는 경로(dictionary=True)만 본다.
-    추천순에 쓰는 이력(agent/history.py)도 그래프가 바뀌었으면 여기서 뒤로 돌려 새로 읽는다."""
+    추천순에 쓰는 이력(agent/history.py)도 그래프가 바뀌었으면 여기서 뒤로 돌려 새로 읽고, 비슷한 사람을 찾을 준비도 이어서 해 둔다."""
     rows = run_cypher("MATCH (m:Meta) RETURN m.loaded_at AS loaded_at, m.patched_at AS patched_at LIMIT 1", {})
-    history.refresh(str(rows))
+    today = datetime.now(KST).date().isoformat()
+    history.refresh(str(rows), lambda known: similar.vectors(known, today))
     data.version.set(str((rows, data.dictionary_revision() if dictionary else None)))
-    return datetime.now(KST).date().isoformat()
+    return today
 
 
 def plain(rows):

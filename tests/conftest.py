@@ -30,7 +30,7 @@ def pytest_runtest_setup(item):
 @pytest.fixture(autouse=True)
 def no_history(monkeypatch):
     """추천순에 쓰는 이력(agent/history.py)을 뒤에서 읽지 않는다. 순서를 보는 테스트는 이력을 직접 넣는다."""
-    monkeypatch.setattr(history, "refresh", lambda version: None)
+    monkeypatch.setattr(history, "refresh", lambda *_: None)
     monkeypatch.setattr(history, "_held", None)
 
 

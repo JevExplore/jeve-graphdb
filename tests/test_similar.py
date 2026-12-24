@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from agent import history, server, similar
 from tests.test_agent import call
-from tests.test_order import JAVA, KAFKA, KT, PL, PM, PROJECTS, SKT, person, worked
+from tests.test_order import JAVA, KAFKA, KT, PL, PM, PROJECTS, SKT, person, refresh, worked
 
 TODAY = "2026-12-01"
 NAMES = [{"label": label, "id": code, "name": code} for label, codes in (
@@ -70,19 +70,38 @@ def test_order_does_not_depend_on_codes_or_rows(monkeypatch):
     assert names() == before
 
 
-def test_new_history_or_day_is_counted_again(monkeypatch, team):
+def test_counted_again_only_for_new_history(monkeypatch, team):
     assert names() == "나다라"
     hold(monkeypatch, spent("V1", [JAVA]), spent("V5", [JAVA]), spent("V2", [KAFKA]))
     assert names() == "마"
     made = similar._made
-    assert names() and similar._made is made  # 같은 날에는 다시 만들지 않는다
-    assert names(today="2026-12-02") and similar._made is not made
+    assert names(today="2026-12-02") and similar._made is made  # 날이 바뀌어도 그대로 쓴다
 
 
 def test_nothing_to_compare(monkeypatch, team):
     hold(monkeypatch, spent("V1", [JAVA]))
     assert similar.similar("V2", [], TODAY) == []  # 이력이 없는 사람
     assert similar.similar("V9", [], TODAY) is None
+
+
+def test_ready_before_first_open(monkeypatch):
+    """이력을 새로 읽으면 뒤에서 이어서 준비한다. 사람이 많으면 몇 초가 걸려서 처음 여는 사람이 기다리지 않게."""
+    known, done = history.history([person("V1", "가")], PROJECTS, [spent("V1", [JAVA])], [], NAMES), []
+    monkeypatch.setattr(history, "refresh", refresh)
+    for name in ("_held", "_reading", "_failed"):
+        monkeypatch.setattr(history, name, None)
+    monkeypatch.setattr(history, "read", lambda: known)
+    monkeypatch.setattr(server, "run_cypher", lambda *_: [{"loaded_at": "판", "patched_at": None}])
+    monkeypatch.setattr(similar, "vectors", lambda known, today: done.append((known, today)))
+    today = server.base_date()
+    history._reader.submit(int).result()  # 뒤에서 하던 일이 끝날 때까지
+    assert done == [(known, today)] and history.current() is known
+    # 준비하다 실패해도 이력은 쓴다
+    monkeypatch.setattr(similar, "vectors", lambda *_: 1 / 0)
+    monkeypatch.setattr(server, "run_cypher", lambda *_: [{"loaded_at": "새 판", "patched_at": None}])
+    server.base_date()
+    history._reader.submit(int).result()
+    assert history._held[1] is known and history._held[0] != "판" and history._failed is None
 
 
 def test_endpoint(monkeypatch, team):

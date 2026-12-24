@@ -16,16 +16,18 @@ SHOWN = 5  # 보여 줄 사람 수
 NAMES = 3  # 종류마다 겹치는 이름을 보여 줄 개수
 
 _lock = Lock()
-_made = None  # (이력, 기준일, 벡터). 이력이 바뀌거나 날이 바뀌면 다시 만든다
+_made = None  # (이력, 벡터)
 
 
-def vectors(known, until):
-    """{종류: {사람: {코드: 무게}}}. 무게는 경험량 × IDF이고, 종류마다 길이가 1이 되게 맞춘다. 하루에 한 번만 만든다."""
+def vectors(known, today):
+    """{종류: {사람: {코드: 무게}}}. 무게는 경험량 × IDF이고, 종류마다 길이가 1이 되게 맞춘다.
+    이력을 새로 읽었을 때 뒤에서 한 번만 만든다 (agent/server.py base_date). 날이 바뀐다고 다시 만들지는 않는다. 한 달이 지나도 순서가 거의 그대로다."""
     global _made
     with _lock:
-        if _made is None or _made[0] is not known or _made[1] != until:
-            _made = known, until, {kind: unit_vectors(known, kind, until) for kind in FACETS}
-        return _made[2]
+        if _made is None or _made[0] is not known:
+            until = as_date(today).toordinal() + 1
+            _made = known, {kind: unit_vectors(known, kind, until) for kind in FACETS}
+        return _made[1]
 
 
 def unit_vectors(known, kind, until):
@@ -49,7 +51,7 @@ def similar(person, result_people, today):
         raise RuntimeError("이력을 아직 못 읽음")
     if person not in known.people:
         return None
-    found = vectors(known, as_date(today).toordinal() + 1)
+    found = vectors(known, today)
     mine = {kind: found[kind][person] for kind in FACETS if person in found[kind]}
     scores = {}
     for kind, weights in mine.items():
