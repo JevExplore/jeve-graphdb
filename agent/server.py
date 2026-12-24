@@ -16,6 +16,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import cache
+from itertools import chain, islice, zip_longest
 from time import monotonic, perf_counter
 from typing import Annotated
 
@@ -346,7 +347,7 @@ def shown(got, sessions, today, deadline=None):
             sessions.pop(sid)
             return {"status": "end", "reason": END_REASONS.get(found["reason"], "too_complex"), "guide": found["message"], "not_found": []}
         searched = {k: found[k] for k in ("shape", "columns", "rows", "total")}
-        cypher, params, ids = found["cypher"], build_input(result, today)[1], []
+        cypher, params, ids, crowded = found["cypher"], build_input(result, today)[1], [], []
         unavailable = period_unavailable(result, cypher)
         # answer()가 준 줄이 전부일 때만 전체 사람 id를 안다
         all_ids = person_ids(found["rows"]) if found["total"] is not None and found["total"] <= len(found["rows"]) else None
@@ -365,10 +366,10 @@ def shown(got, sessions, today, deadline=None):
         if not unavailable:
             with timing.measure("periods"):
                 periods = period_results(searched, person_ids(rows), today, deadline, rule_period(result, today))
-        ids = people_in(searched["rows"], periods)
+        ids, crowded = graph_people(searched, periods)
     with timing.measure("evidence"):
         added, notes = details(result, ids, today)
-    return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes, **searched, "rows": plain(searched["rows"]),
+    return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes + crowded, **searched, "rows": plain(searched["rows"]),
             "periods": plain(periods), "period_unavailable": unavailable, "conditions": relaxed(searched, sessions[sid], today, deadline),
             **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid], "notes": got["notes"]}}
 
@@ -481,12 +482,17 @@ def fallback_rows(cypher, params, answer_shape, deadline=None, saved=False):
     return {**{k: out[k] for k in ("shape", "columns", "rows", "total")}, "person_ids": None if cut else person_ids(rows)}
 
 
-def people_in(rows, periods):
-    """전체 결과와 기간별 결과에 나온 사람 (처음 나온 순서). 근거 그래프는 이 사람들로 한 번만 만든다."""
-    found = [r["person_id"] for r in rows if "person_id" in r]
-    for got in (periods or {}).values():
-        found += [r["person_id"] for r in (got or {}).get("rows", []) if "person_id" in r]
-    return list(dict.fromkeys(found))
+def graph_people(searched, periods):
+    """근거 그래프와 카드에 담을 사람과 안내. 근거 그래프는 이 사람들로 한 번만 만들고, 기간을 바꿔도 다시 만들지 않는다.
+    전체 결과와 기간별 결과의 앞사람을 번갈아 100명(SHOW_ROWS)까지 담아서, 사람이 많아도 어느 기간이든 목록 앞쪽 사람은 그래프에 있다 (#204).
+    순서는 전체 결과 순서이고, 기간별 결과에만 있는 사람은 그 뒤다."""
+    tabs = [got for got in (periods or {}).values() if got]
+    lists = [[r["person_id"] for r in rows if "person_id" in r] for rows in (searched["rows"], *(got["rows"] for got in tabs))]
+    turns = dict.fromkeys(i for turn in zip_longest(*lists) for i in turn if i)
+    chosen = set(islice(turns, SHOW_ROWS))
+    ids = [i for i in dict.fromkeys(chain(*lists)) if i in chosen]
+    everyone = max(searched["total"], len({i for got in tabs for i in got["person_ids"]})) if ids else 0
+    return ids, [f"사람이 많아 관계 그래프에는 {everyone}명 중 {SHOW_ROWS}명만 보여 드려요. 기간마다 목록 앞쪽 사람부터 담았어요."] if everyone > SHOW_ROWS else []
 
 
 def _valid_leaf_value(value):
@@ -652,7 +658,7 @@ def replayed(body):
             answer_shape = result.get("answer_shape")
             searched = fallback_rows(body.cypher, params, answer_shape, saved=True)
             all_ids = searched.pop("person_ids")
-            ids = []
+            ids, crowded = [], []
             periods = None if period or unavailable else period_results(
                 searched, all_ids, today, deadline, fallback_period(body.cypher, params, answer_shape, saved=True))
         else:
@@ -668,7 +674,7 @@ def replayed(body):
             searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": len(rows)}
             periods = None if period or unavailable else period_results(
                 searched, person_ids(rows), today, deadline, rule_period(result, today))
-            ids = people_in(searched["rows"], periods)
+            ids, crowded = graph_people(searched, periods)
     except (CypherRejected, BadShape, ValueError) as e:
         # 저장 쿼리가 검사에 걸리거나 지금 그래프 구조·모양과 안 맞음 → 다시 시도해도 같음. Neo4j 일시 실패·시간 초과는 UPSTREAM_FAILED 그대로
         log.warning("저장된 쿼리 재실행 거부: %s", type(e).__name__)
@@ -689,7 +695,7 @@ def replayed(body):
     body_out = {
         "status": "ready",
         "session_id": sid,
-        "notes": initial_notes + notes,
+        "notes": initial_notes + notes + crowded,
         **searched,
         "rows": plain(searched["rows"]),
         "periods": plain(periods),
