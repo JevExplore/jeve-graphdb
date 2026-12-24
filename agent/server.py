@@ -28,20 +28,22 @@ from fastapi.responses import JSONResponse
 from neo4j.exceptions import ClientError, DriverError, Neo4jError
 from pydantic import BaseModel, Field, model_validator
 
-from agent import graph
+from agent import graph, history, ranking
+from agent.order import arrange, of_cypher
 from agent.period_filter import filterable, presets, with_period
 from agent.response import End, Ready
 from agent.result import details, related
 from cypher_conversion.build import build_cypher, check_block, check_query
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
+from query_normalization import cache as llm_answers
 from query_normalization import data, pipeline, recorded, timing
 from query_normalization.data import ROOT
 from query_normalization.matching import FIELDS
 from text2cypher.answer import answer, count_total, period_unavailable, query_failure
 from text2cypher.guard import TIMEOUT_SECONDS, CypherRejected, check_cypher, run_checked
 from text2cypher.prompt import build_input
-from text2cypher.result import SHOW_ROWS, BadShape, no_answer, shape_of, shaped
+from text2cypher.result import SHOW_ROWS, BadShape, in_order, no_answer, shape_of, shaped
 
 DEADLINE_SECONDS = 55
 # 기간별 결과(#186)는 요청 시작부터 이 시간 안에 시작한 것만 돌린다. 근거 그래프를 만들 시간을 남기려고
@@ -72,6 +74,8 @@ KST = timezone(timedelta(hours=9))  # 실행 환경 TZ와 상관없이 한국 �
 PersonCode = Annotated[str, Field(pattern=r"^V[0-9]{1,10}$")]
 
 load_dotenv(ROOT / ".env")
+ranking.settings()  # RANK_* 값이 잘못됐으면 여기서 멈춘다. 놔두면 조용히 이름순이 된다
+llm_answers.ttl()  # 잘못 적은 값이면 여기서 멈춘다. 놔두면 검색할 때마다 실패한다
 log = logging.getLogger(__name__)
 if recorded.enabled():
     log.warning("LLM_MODE=recorded: OpenAI, Jev를 부르지 않고 미리 적어 둔 정답으로만 답함")
@@ -222,18 +226,22 @@ def post_graph_query(
         if not prior or "question" not in prior:
             raise Rejected("SESSION_NOT_FOUND")
         today = base_date(dictionary=True)
-        return graph.query_graph(
-            body.session_id,
-            body.question,
-            prior,
-            body.result_people,
-            body.excluded,
-            today=today,
-            ask=lambda *args: noted(pipeline.ask(*args, today), body.user_id),
-            run_query=run,
-            fallback_answer=answer,
-            build_evidence=related,
-        )
+        with llm_answers.using(store()):
+            found = graph.query_graph(
+                body.session_id,
+                body.question,
+                prior,
+                body.result_people,
+                body.excluded,
+                today=today,
+                ask=lambda *args: noted(pipeline.ask(*args, today), body.user_id),
+                run_query=run,
+                fallback_answer=answered,
+                build_evidence=related,
+            )
+            if found["items"]:  # 비어 있어도 사람을 숨겼거나 인원만 묻는 질문일 수 있어, 저장해 둔 답은 지우지 않는다
+                llm_answers.settle(True)
+            return found
 
     got = dispatch(work, x_internal_token, required=REQUIRED)
     if not isinstance(got, JSONResponse):
@@ -289,10 +297,10 @@ def dispatch(work, token, required=REQUIRED):
 
 def handle(prepare, user_id, token, timed=False, required=REQUIRED):
     """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다.
-    timed(평가 요청)면 단계별 소요 시간을 응답 timings에 붙인다. 검색 동작은 같다."""
+    timed(평가 요청)면 단계별 소요 시간을 응답 timings에 붙인다. 검색 동작은 같고, 모델을 재는 것이라 저장한 LLM 답을 쓰지 않는다 (#217)."""
     def work():
         started = monotonic()
-        with timing.collect(timed) as timings:
+        with llm_answers.using(None if timed else store()), timing.collect(timed) as timings:
             with timing.measure("prepare"):
                 call, sessions = prepare()
                 loaded = set(sessions)
@@ -325,10 +333,25 @@ def authorized(token):
 
 
 def noted(got, user_id):
-    """지시를 바꾸려는 질문이면 누가 보냈는지만 남긴다. 질문 원문은 로그에 남기지 않는다 (#211)."""
+    """질문을 해석한 결과에서 남길 것. 검색할 수 없게 끝났으면 쓴 LLM 답을 버린다 (#217). 저장은 검색해서 결과가 나온 뒤에 한다.
+    지시를 바꾸려는 질문이면 누가 보냈는지만 남긴다. 질문 원문은 로그에 남기지 않는다 (#211)."""
+    if got["status"] != "ready":
+        llm_answers.settle(False)
     if got.get("reason") == "blocked":
         log.warning("처리하지 않은 질문: reason=blocked user_id=%s", user_id)
     return got
+
+
+def answered(result, today):
+    """Text2Cypher 검색. 답이 나왔을 때만 질문 해석과 조회문을 저장한다 (#217)."""
+    found = answer(result, today)
+    llm_answers.settle(found["status"] == "ok" and somebody(found["rows"]))
+    return found
+
+
+def somebody(rows):
+    """맞는 사람이 있는 답인지. 사람 목록이나 항목별 세기는 줄이 있으면, 인원과 평균은 센 사람이 0이 아니면 있다."""
+    return bool(rows) and not (len(rows) == 1 and 0 in (rows[0].get("count"), rows[0].get("people")))
 
 
 def shown(got, sessions, today, deadline=None):
@@ -342,12 +365,13 @@ def shown(got, sessions, today, deadline=None):
     deadline = monotonic() + PERIOD_SECONDS if deadline is None else deadline
     if result["fallback"]:
         with timing.measure("query"):
-            found = answer(result, today)
+            found = answered(result, today)
         if found["status"] != "ok":
             sessions.pop(sid)
             return {"status": "end", "reason": END_REASONS.get(found["reason"], "too_complex"), "guide": found["message"], "not_found": []}
         searched = {k: found[k] for k in ("shape", "columns", "rows", "total")}
         cypher, params, ids, crowded = found["cypher"], build_input(result, today)[1], [], []
+        order = of_cypher(found["rows"], cypher)
         unavailable = period_unavailable(result, cypher)
         # answer()가 준 줄이 전부일 때만 전체 사람 id를 안다
         all_ids = person_ids(found["rows"]) if found["total"] is not None and found["total"] <= len(found["rows"]) else None
@@ -360,6 +384,9 @@ def shown(got, sessions, today, deadline=None):
         with timing.measure("query"):
             cypher, params = build_cypher(result, today)
             rows = run_cypher(cypher, params)
+        llm_answers.settle(somebody(rows))
+        with timing.measure("rank"):
+            rows, order = arrange(rows, result, today)
         searched = {"shape": result["answer_shape"], "rows": rows[:SHOW_ROWS], "total": len(rows)}
         unavailable = filterable(result)
         periods = None
@@ -369,7 +396,7 @@ def shown(got, sessions, today, deadline=None):
         ids, crowded = graph_people(searched, periods)
     with timing.measure("evidence"):
         added, notes = details(result, ids, today)
-    return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes + crowded, **searched, "rows": plain(searched["rows"]),
+    return {"status": "ready", "session_id": sid, "notes": got["notes"] + notes + crowded, **searched, "rows": plain(searched["rows"]), "order": order,
             "periods": plain(periods), "period_unavailable": unavailable, "conditions": relaxed(searched, sessions[sid], today, deadline),
             **added, "cypher": cypher, "cypher_params": {**params, "result": result, "session": sessions[sid], "notes": got["notes"]}}
 
@@ -437,9 +464,10 @@ def person_ids(rows):
 def rule_period(result, today):
     """조건 블록 질문의 기간 하나. 블록에 기간을 넣고 Cypher를 다시 만든다 (LLM은 안 부른다)."""
     def run(since, until, remaining):
-        cypher, params = build_cypher(with_period(result, since, until), today)
+        dated = with_period(result, since, until)
+        cypher, params = build_cypher(dated, today)
         try:
-            rows = run_cypher(cypher, params)
+            rows, _ = arrange(run_cypher(cypher, params), dated, today)
         except ClientError as e:
             if query_failure(e) is None:  # 장애는 넘긴다. 쿼리 탓(시간 초과 등)이면 그 기간만 비운다
                 raise
@@ -477,6 +505,7 @@ def fallback_rows(cypher, params, answer_shape, deadline=None, saved=False):
     if not counting and (not rows or (not cut and no_answer(rows))):
         return {"shape": shape_of(columns, [], answer_shape, saved=saved), "columns": columns, "rows": [], "total": 0,
                 "person_ids": []}
+    rows = in_order(rows, cypher)
     out = shaped(rows, answer_shape, total=None, saved=saved)
     out["total"] = count_total(cypher, params, deadline - monotonic()) if cut else len(rows)
     return {**{k: out[k] for k in ("shape", "columns", "rows", "total")}, "person_ids": None if cut else person_ids(rows)}
@@ -661,7 +690,7 @@ def replayed(body):
             answer_shape = result.get("answer_shape")
             searched = fallback_rows(body.cypher, params, answer_shape, saved=True)
             all_ids = searched.pop("person_ids")
-            ids, crowded = [], []
+            ids, crowded, order = [], [], of_cypher(searched["rows"], body.cypher)
             periods = None if period or unavailable else period_results(
                 searched, all_ids, today, deadline, fallback_period(body.cypher, params, answer_shape, saved=True))
         else:
@@ -672,7 +701,7 @@ def replayed(body):
                 result = with_period(result, *period)
             cypher, rebuilt_params = build_cypher(result, today)
             check_cypher(cypher, rebuilt_params)
-            rows = run_cypher(cypher, rebuilt_params)
+            rows, order = arrange(run_cypher(cypher, rebuilt_params), result, today)
             shape = result.get("answer_shape") or {"type": "find"}
             searched = {"shape": shape, "rows": rows[:SHOW_ROWS], "total": len(rows)}
             periods = None if period or unavailable else period_results(
@@ -701,6 +730,7 @@ def replayed(body):
         "notes": initial_notes + notes + crowded,
         **searched,
         "rows": plain(searched["rows"]),
+        "order": order,
         "periods": plain(periods),
         "period_unavailable": None if period else unavailable,
         "conditions": conditions,
@@ -712,8 +742,10 @@ def replayed(body):
 def base_date(dictionary=False):
     """검색 기준일. 그래프 Meta.base_date(데이터 기준일)가 아니라 한국 시간 기준 오늘('YYYY-MM-DD')이다.
     Meta는 캐시 판단에만 읽는다. 전체 적재(loaded_at)뿐 아니라 outbox 부분 적재(patched_at)로 사람이 바뀌었을 때도 이름 목록 캐시를 새로 읽게 한다.
-    사전 판(RDS)이 바뀌어도 사전을 새로 읽는데, 질문을 정규화하는 경로(dictionary=True)만 본다."""
+    사전 판(RDS)이 바뀌어도 사전을 새로 읽는데, 질문을 정규화하는 경로(dictionary=True)만 본다.
+    추천순에 쓰는 이력(agent/history.py)도 그래프가 바뀌었으면 여기서 뒤로 돌려 새로 읽는다."""
     rows = run_cypher("MATCH (m:Meta) RETURN m.loaded_at AS loaded_at, m.patched_at AS patched_at LIMIT 1", {})
+    history.refresh(str(rows))
     data.version.set(str((rows, data.dictionary_revision() if dictionary else None)))
     return datetime.now(KST).date().isoformat()
 

@@ -3,13 +3,16 @@ import json
 import os
 import subprocess
 import sys
+from collections import Counter
 
 import pytest
 
-from agent import server
+from agent import history, server
 from cypher_conversion.build import build_cypher
+from graph_load.rds import read_csv_dir
 from query_normalization import data, jev, pipeline, recorded
 from query_normalization.decompose import default_client
+from scripts import check_ranking
 from tests.fixtures import synthetic
 from tests.test_agent import FakeRedis, question, refine
 from text2cypher.answer import answer
@@ -192,6 +195,19 @@ def test_searchable_questions_on_graph(search):
             # 몇 명인지 묻는 질문은 0이어도 한 줄이 와서 값까지 본다
             found += bool(got["rows"]) and bool(got["rows"][0].get("people", got["rows"][0].get("count", 1)))
     assert answered >= 80 and found >= 70, (answered, found)
+
+
+def test_recommended_order_on_graph(search, monkeypatch, n_data):
+    """그래프에서 읽은 이력이 적재한 표와 같고, 그 이력으로 정렬해도 찾은 사람은 그대로다 (#215)."""
+    known, made = history.read(), check_ranking.from_tables(read_csv_dir(n_data.parent / "rds"))
+    assert known.people == made.people and Counter(known.table.lines) == Counter(made.table.lines)
+    by_name = search(CASES["R01"]["question"])[1]
+    monkeypatch.setattr(history, "_held", ("판", known))
+    got = search(CASES["R01"]["question"])[1]
+    assert (by_name["order"], got["order"]) == ("name", "recommended")
+    for period in ("all", "y1", "y3", "y5"):
+        assert sorted(got["periods"][period]["person_ids"]) == sorted(by_name["periods"][period]["person_ids"]), period
+    assert all(r["reasons"] for r in got["rows"]) and [p["person_id"] for p in got["people"]] == [r["person_id"] for r in got["rows"]]
 
 
 def test_removed_condition_matches_its_count_on_graph(search):

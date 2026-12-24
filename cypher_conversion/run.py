@@ -24,8 +24,8 @@ def driver():
                                 auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
 
 
-def run_cypher(cypher, params):
-    @unit_of_work(timeout=TIMEOUT_SECONDS)
+def run_cypher(cypher, params, timeout=TIMEOUT_SECONDS):
+    @unit_of_work(timeout=timeout)
     def read(tx):
         return tx.run(cypher, params).data()
 

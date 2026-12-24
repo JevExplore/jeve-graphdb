@@ -4,7 +4,7 @@ import uuid
 from collections import defaultdict
 
 from cypher_conversion.build import COMMON_FIELDS, MEASURED_SHAPES, build_cypher, check_block, check_query, or_groups, unconditional
-from query_normalization import conditions, jev, projects, recorded, screen, timing
+from query_normalization import conditions, jev, projects, recorded, screen, simple, timing
 from query_normalization.decompose import decompose, to_json
 from query_normalization.matching import (
     MASTER_FIELDS,
@@ -64,14 +64,16 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
         # 사람 이름이 다른 칸에 붙어 왔거나, Cypher 변환이 받지 못하는 모양(블록에 맞지 않는 칸,
         # 날짜가 아닌 기간)이거나, 질문에 나온 이름이 빠졌으면(빠진 이름을 알려 주며) 분해를 한 번 더 한다
         lost = []
-        for _ in range(ATTEMPTS):
+        # 짧고 흔한 질문은 규칙으로 먼저 나눈다 (#219). 그걸로 안 되면 LLM으로 처음부터 다시 한다
+        ready_made = simple.decompose(question) if simple.enabled() and not prior else None
+        for given in ([ready_made] if ready_made else []) + [None] * ATTEMPTS:
             try:
                 # 조건을 뺀 세션의 질문은 "Kafka 조건 빼기"라, 거기 나온 이름은 앞에 있던 조건이 아니다.
                 # 그 이름을 다시 빼는 말("Kafka 말고 Java")이면 이번에도 일부러 뺀 것이다
                 seen = "" if prior.get("removed") and not DROPPED.search(question) else prior.get("question", "")
-                decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost, today, seen)
+                decomposed, result, decided = interpret(question, previous, prior.get("decided", []), lost, today, seen, given)
             except Missing as missing:
-                lost, result = missing.texts, None
+                lost, result = [] if given else missing.texts, None
                 continue
             lost = []
             if result and (not_found(result) or valid(result)):
@@ -96,15 +98,17 @@ def ask(question, previous_id=None, sessions=SESSIONS, today=None):
     return {"status": "ready", "session": sid, "notes": notes, "result": ready_result(sid, question, result, *before)}
 
 
-def interpret(question, previous, decided, lost, today, seen=""):
+def interpret(question, previous, decided, lost, today, seen="", given=None):
     """분해하고 코드를 찾는다. (분해 결과, 코드를 찾은 결과, Jev로 정한 값). 끝까지 못 찾은 값은 not_found로 남긴다.
     기술·역할·도메인에 사람 이름이 붙어 오면("이서연 PM") 사람 조건이 빠지므로 결과 없이 돌려 다시 분해하게 한다.
     decided는 이전 세션에서 Jev로 정한 값이다. 이어지는 질문에서 같은 칸·표현·conditions면 Jev를 부르지 않고 그대로 쓴다.
     이어지는 질문에 그 표현이 다시 나오면 다시 판정한다. "그중 CDC는 변경 데이터 캡처로"처럼 뜻을 고쳐 묻는 경우다.
     fallback 질문의 names(질문에 나온 이름)도 블록 값처럼 코드를 찾는다. lost는 앞 분해에서 빠진 이름이다.
-    seen은 앞 질문 문장이다. 거기 있던 이름은 이번 분해에 없어도 빠진 것으로 보지 않는다."""
-    with timing.measure("decompose"):
-        got, _ = decompose(question, previous, missing=lost, today=today)
+    seen은 앞 질문 문장이다. 거기 있던 이름은 이번 분해에 없어도 빠진 것으로 보지 않는다.
+    given은 규칙으로 나눈 결과다 (#219). 있으면 LLM을 부르지 않는다."""
+    if (got := copy.deepcopy(given)) is None:
+        with timing.measure("decompose"):
+            got, _ = decompose(question, previous, missing=lost, today=today)
     if got["mode"] != "continue":
         decided = []
     check_shared(got)

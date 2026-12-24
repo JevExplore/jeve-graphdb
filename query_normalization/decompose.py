@@ -6,6 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from openai import OpenAI
 
+from query_normalization import cache as saved_answers
 from query_normalization import recorded
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,17 +86,23 @@ def default_client():
 def decompose(question, previous=None, model=MODEL, effort=None, missing=(), today=None):
     if recorded.enabled():
         return recorded.decompose(question, previous), None
-    response = default_client().responses.create(
-        model=model,
-        instructions=SYSTEM_PROMPT,
-        input=user_message(question, previous, missing, today or date.today()),
-        text=TEXT_FORMAT,
-        store=False,
-        service_tier="priority",
-        **({"reasoning": {"effort": effort}} if effort else {}),
-    )
-    result = json.loads(response.output_text)
+    message = user_message(question, previous, missing, today or date.today())
+
+    def call():
+        response = default_client().responses.create(
+            model=model,
+            instructions=SYSTEM_PROMPT,
+            input=message,
+            text=TEXT_FORMAT,
+            store=False,
+            service_tier="priority",
+            **({"reasoning": {"effort": effort}} if effort else {}),
+        )
+        return response.output_text, response.usage
+
+    text, usage = saved_answers.answer(call, model, effort, SYSTEM_PROMPT, TEXT_FORMAT, message)
+    result = json.loads(text)
     result["blocks"] = clean(result["blocks"])
     result["fallback"] = result["fallback"] and clean(result["fallback"])
     result["names"] = clean(result.get("names") or [])
-    return result, response.usage
+    return result, usage

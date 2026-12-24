@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from dotenv import load_dotenv
 
+from agent import history
 from query_normalization import data
 from query_normalization.data import ROOT
 
@@ -16,6 +17,7 @@ SKIP_ALLOWED = os.environ.get("SKIP_ALLOWED")
 
 def pytest_configure(config):
     os.environ["LLM_MODE"] = ""  # .env에 recorded를 넣어 둔 컴퓨터에서도 평소 경로를 본다
+    os.environ["RULE_DECOMPOSE"] = "off"  # LLM이 나눈 결과를 넣고 보는 테스트가 많다. 규칙 분해(#219)는 test_simple.py가 켜고 본다
     config.addinivalue_line("markers", "needs_data: 실제 n_data(DATA_DIR)와 맞는지 보는 테스트. DATA_DIR이 없으면 건너뜀. 이름, 코드 목록만 필요하면 fixed_names를 쓴다")
 
 
@@ -23,6 +25,13 @@ def pytest_runtest_setup(item):
     load_dotenv(ROOT / ".env")
     if item.get_closest_marker("needs_data") and not os.path.isdir(os.environ.get("DATA_DIR", "")):
         pytest.skip("DATA_DIR(n_data)가 없어 건너뜀")
+
+
+@pytest.fixture(autouse=True)
+def no_history(monkeypatch):
+    """추천순에 쓰는 이력(agent/history.py)을 뒤에서 읽지 않는다. 순서를 보는 테스트는 이력을 직접 넣는다."""
+    monkeypatch.setattr(history, "refresh", lambda version: None)
+    monkeypatch.setattr(history, "_held", None)
 
 
 @pytest.fixture(scope="session")
