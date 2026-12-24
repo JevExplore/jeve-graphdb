@@ -47,6 +47,8 @@ JevE는 엔티티 정규화 Agent와 관계형 인재 지식 그래프를 결정
 
 못 찾은 값이 하나라도 있으면 검색하지 않고, 어떤 표현을 못 찾았는지 안내하고 끝냅니다. 틀린 코드로 엉뚱한 사람을 돌려주지 않으려는 것입니다.
 
+짧고 흔한 질문("PM 해 본 사람", "SKT 프로젝트에서 Kafka 쓴 사람")은 LLM을 부르지 않고 규칙으로 나눕니다(`query_normalization/simple.py`). 문장 전체가 정해 둔 틀에 맞고 이름이 목록에 글자 그대로 있을 때만 쓰고, 나머지와 이어 묻는 질문은 LLM으로 넘깁니다. `RULE_DECOMPOSE=off`로 끌 수 있고, 질문 해석 모델끼리 비교할 때는 끄고 잽니다(규칙이 답한 질문은 평가 응답의 `decompose_calls`가 0입니다).
+
 ### 조건 블록
 
 블록은 참여(`participation`), 기술 보유(`has_skill`), 함께 일함(`worked_with`), 전 단계 참여, 입사 전 수행, 사람, 입사 시기, 두 경험 비교의 8종입니다. 블록마다 부정(`negate`)과 또는(`or_group`)을 붙일 수 있습니다. 답 모양은 사람 찾기(`find`), 인원(`count`), 묶음별 인원(`group_count`), 순위(`top_n`), 평균·합계(`aggregate`)로 나뉩니다. 형식은 [조건 블록 JSON 형식](docs/condition_block_format.md)에 있습니다.

@@ -17,6 +17,7 @@ SKIP_ALLOWED = os.environ.get("SKIP_ALLOWED")
 
 def pytest_configure(config):
     os.environ["LLM_MODE"] = ""  # .env에 recorded를 넣어 둔 컴퓨터에서도 평소 경로를 본다
+    os.environ["RULE_DECOMPOSE"] = "off"  # LLM이 나눈 결과를 넣고 보는 테스트가 많다. 규칙 분해(#219)는 test_simple.py가 켜고 본다
     config.addinivalue_line("markers", "needs_data: 실제 n_data(DATA_DIR)와 맞는지 보는 테스트. DATA_DIR이 없으면 건너뜀. 이름, 코드 목록만 필요하면 fixed_names를 쓴다")
 
 
