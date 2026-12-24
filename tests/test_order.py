@@ -1,5 +1,7 @@
 """검색 결과의 순서와 이유 (#215). 그래프 이력 → 근거 표 → 조건마다 맞는 이력 → 순서."""
 import json
+import threading
+import time
 from datetime import date
 
 import pytest
@@ -266,7 +268,7 @@ def refreshed(version):
     """뒤에서 읽는 일이 끝날 때까지 기다린다."""
     refresh(version)
     if reading := history._reading:
-        reading.result(timeout=5)
+        reading[0].result(timeout=5)
 
 
 def test_reads_again_only_when_graph_changes(reads):
@@ -285,18 +287,23 @@ def test_failed_read_keeps_the_old_one(reads, monkeypatch, caplog):
     refreshed("2")
     assert history.current() is KNOWN and caplog.messages == ["이력을 읽지 못함: OSError"]
     monkeypatch.setattr(history, "read", lambda: reads.append(1) or KNOWN)
-    refreshed("2")  # 다음 요청 때 다시 읽는다
-    assert len(reads) == 2
+    refreshed("2")  # 바로 또 읽지 않고 잠시 쉰다. 그동안 검색은 기다리지 않는다
+    assert len(reads) == 1 and history._reading is None
+    monkeypatch.setattr(history, "RETRY_SECONDS", 0)
+    refreshed("2")
+    assert len(reads) == 2 and history._failed is None
 
 
 def test_first_search_waits_a_little(monkeypatch):
     """서버가 뜬 뒤 첫 검색은 읽기를 잠깐 기다리고, 오래 걸리면 이력 없이 답한다."""
-    import threading
     ready = threading.Event()
     monkeypatch.setattr(history, "read", lambda: ready.wait(5) and KNOWN)
-    monkeypatch.setattr(history, "WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(history, "WAIT_SECONDS", 0.2)
     refresh("1")
-    assert history.current() is None
+    started = time.monotonic()
+    for _ in range(4):  # 본 검색과 기간 탭 셋. 한 번씩 기다리지 않고, 읽기 시작한 때부터 합쳐서 그만큼만
+        assert history.current() is None
+    assert time.monotonic() - started < 0.4
     ready.set()
     monkeypatch.setattr(history, "WAIT_SECONDS", 5)
     assert history.current() is KNOWN

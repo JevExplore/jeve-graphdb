@@ -10,6 +10,7 @@ from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from threading import Lock
+from time import monotonic
 from typing import NamedTuple
 
 from agent.ranking import MONTH, Condition, Line, Span, Table
@@ -18,7 +19,9 @@ from cypher_conversion.build import months as to_months
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run_cypher
 
-WAIT_SECONDS = 1  # 서버가 뜬 뒤 첫 검색만, 아직 읽는 중이면 이만큼 기다린다
+WAIT_SECONDS = 1  # 서버가 뜬 뒤 첫 검색은 읽기 시작한 때부터 이만큼까지 기다린다
+RETRY_SECONDS = 60  # 읽기에 실패하면 이만큼 쉬었다가 다시 읽는다. 그동안은 기다리지 않고 이름순으로 답한다
+READ_TIMEOUT_SECONDS = 60  # 뒤에서 읽어서 검색(10초)보다 넉넉히 준다
 KINDS = ("project", "program", "client", "domain", "role", "tech")  # 표의 값 종류. 조건 블록의 칸 이름과 같다
 UPPER = ("max_years", "max_proficiency", "max_project_count")  # "조금 써 본"을 많이 한 순으로 세우면 뜻이 뒤집힌다. 거르기만 한다
 PRE_HIRE = ("stage", "pre_hire")  # 입사 전 이력 줄에 붙는 값
@@ -49,8 +52,8 @@ class History(NamedTuple):
 
 # ---------------------------------------------------------------- 읽기
 
-def read(run=run_cypher):
-    return history(*(run(cypher, {}) for cypher in (PEOPLE, PROJECTS, IN_HOUSE, BEFORE)))
+def read():
+    return history(*(run_cypher(cypher, {}, timeout=READ_TIMEOUT_SECONDS) for cypher in (PEOPLE, PROJECTS, IN_HOUSE, BEFORE)))
 
 
 def history(people, projects, in_house, before):
@@ -90,25 +93,29 @@ def day(value, after=0):
 _lock = Lock()
 _reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="history")
 _held = None  # (그래프 판, History)
-_reading = None  # 읽는 중인 작업
+_reading = None  # 읽는 중인 (작업, 시작 시각)
+_failed = None  # 마지막으로 실패한 시각
 
 
 def refresh(version):
     """그래프 판(적재 시각)이 바뀌었으면 뒤에서 새로 읽는다. 기다리지 않는다."""
     global _reading
     with _lock:
-        if _reading is None and (_held is None or _held[0] != version):
-            _reading = _reader.submit(_load, version)
+        resting = _failed is not None and monotonic() - _failed < RETRY_SECONDS
+        if _reading is None and not resting and (_held is None or _held[0] != version):
+            _reading = _reader.submit(_load, version), monotonic()
 
 
 def _load(version):
-    global _held, _reading
+    global _held, _reading, _failed
     try:
         got = read()
         with _lock:
-            _held = version, got
-    except Exception as e:  # 곁들이는 정보라 검색을 막지 않는다. 다음 요청 때 다시 읽는다
+            _held, _failed = (version, got), None
+    except Exception as e:  # 곁들이는 정보라 검색을 막지 않는다
         log.warning("이력을 읽지 못함: %s", type(e).__name__)
+        with _lock:
+            _failed = monotonic()
     finally:
         with _lock:
             _reading = None
@@ -119,8 +126,9 @@ def current():
     with _lock:
         held, reading = _held, _reading
     if held is None and reading is not None:
+        work, started = reading
         try:
-            reading.result(timeout=WAIT_SECONDS)
+            work.result(timeout=max(0, started + WAIT_SECONDS - monotonic()))
         except TimeoutError:
             return None
         held = _held
