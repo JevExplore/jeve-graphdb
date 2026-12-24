@@ -158,7 +158,8 @@ def test_only_the_last_day_is_known():
     """끝난 날만 알아도 그 기간 검색에는 맞는다. 있었을 수 있는 범위 중 기간에 드는 만큼만 센다."""
     known = history.history(PEOPLE, PROJECTS, [worked("V1", "P1", None, "2025-12-31", role=[PM])], [before("V4", KT, None, "2024-12-31", role=[PM])])
     assert known.table.lines[1].room == (date(2025, 1, 1).toordinal() - 365, date(2025, 1, 1).toordinal())
-    for period, people in ((recent(3), {"V1", "V4"}), (recent(1), {"V1"}), ({"kind": "range", "from": "2026-06-01"}, set())):
+    for period, people in ((recent(3), {"V1", "V4"}), (recent(1), {"V1"}), ({"kind": "range", "from": "2026-06-01"}, set()),
+                           ({"kind": "range", "from": "2020-01-01", "to": "2026-12-31"}, set())):
         [found] = history.conditions([part(role=any_of(v(PM, text="PM")), period=period)], known.table, TODAY)
         assert set(found.people) == people, period
 
@@ -253,6 +254,16 @@ def test_last_date_is_not_said_when_some_dates_are_missing(monkeypatch):
     monkeypatch.setattr(history, "_held", ("판", history.history(PEOPLE, PROJECTS, lines, [])))
     got = {r["person_id"]: r["reasons"][0] for r in order.arrange(rows("V1", "V2"), query(part(tech=any_of(v(JAVA, text="Java")))), TODAY)[0]}
     assert got == {"V1": "Java 15개월 (해 본 사람 보통 13개월)", "V2": "Java 12개월 (해 본 사람 보통 13개월), 마지막 2018-12"}
+
+
+def test_day_long_records_are_told_in_counts(monkeypatch):
+    """하루짜리 기록만 있는 데이터는 횟수로 말하고, 약한 점도 횟수로 비교한다."""
+    lines = [worked("V1", "P1", f"2016-0{n}-01", f"2016-0{n}-01", tech=[JAVA]) for n in range(1, 4)]
+    lines += [worked(who, "P2", "2026-10-01", "2026-10-02", tech=[JAVA, KAFKA]) for who in ("V2", "V3")] + [worked("V1", "P2", "2026-10-01", "2026-10-02", tech=[KAFKA])]
+    monkeypatch.setattr(history, "_held", ("판", history.history(PEOPLE, PROJECTS, lines, [])))
+    got = {r["person_id"]: r for r in order.arrange(rows("V1", "V2"), query(part(tech=any_of(v(JAVA, text="Java"))), part(tech=any_of(v(KAFKA, text="Kafka")))), TODAY)[0]}
+    assert "Java 1번 (해 본 사람 보통 1번), 마지막 2026-10" in got["V2"]["reasons"]
+    assert got["V1"]["weak"] == "Java 마지막이 2016-03"  # 세 번이라 적은 게 아니라 오래된 것
 
 
 @pytest.mark.parametrize("b, by, expected", [

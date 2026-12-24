@@ -114,7 +114,7 @@ def fact(condition, person, usual, until):
     ended = "" if not dated else "진행 중" if last == until else f"{date.fromordinal(last - 1):%Y-%m}"
     weak = ""
     if usual and not condition.mixed:
-        if mine < normal and done != often:
+        if (len(works) < times) if short else (mine < normal and done != often):
             weak = f"{within}{label} {done}, 해 본 사람 보통은 {often}"
         elif dated and last < normal_last:
             weak = f"{label} 마지막이 {ended}"

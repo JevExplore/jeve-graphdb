@@ -218,7 +218,8 @@ def within(period, ids, table, until):
         if period["kind"] == "filter" and line.room and PRE_HIRE not in line.values:
             # 화면 기간 탭은 프로젝트 날짜를 먼저 본다. 참여 날짜를 몰라도 프로젝트가 겹치면 맞는다
             return line.room[0] < window[1] and (line.room[1] or until) > window[0]
-        return line.start is not None or END_ONLY in line.values
+        # 끝난 날만 알면 언제 시작했는지 모르니, "~까지"가 있는 기간에는 검색처럼 맞지 않는 것으로 본다
+        return line.start is not None or (END_ONLY in line.values and (period["kind"] == "filter" or not period.get("to")))
     return {i for i in ids if fits(lines[i])}, window
 
 
