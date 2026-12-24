@@ -64,6 +64,10 @@ def known(monkeypatch):
     return KNOWN
 
 
+def weak_points(*blocks, people=()):
+    return {r["person_id"]: r["weak"] for r in order.arrange(rows(*people), query(*blocks), TODAY)[0]}
+
+
 def rows(*codes):
     return [{"person_id": p["id"], "person_name": p["name"]} for p in PEOPLE if not codes or p["id"] in codes]
 
@@ -150,6 +154,15 @@ def test_dates_filled_from_what_is_known():
     assert early[0].room == (date(2001, 1, 1).toordinal(), date(2021, 3, 1).toordinal()) and early[1].room is None
 
 
+def test_only_the_last_day_is_known():
+    """끝난 날만 알아도 그 기간 검색에는 맞는다. 있었을 수 있는 범위 중 기간에 드는 만큼만 센다."""
+    known = history.history(PEOPLE, PROJECTS, [worked("V1", "P1", None, "2025-12-31", role=[PM])], [before("V4", KT, None, "2024-12-31", role=[PM])])
+    assert known.table.lines[1].room == (date(2025, 1, 1).toordinal() - 365, date(2025, 1, 1).toordinal())
+    for period, people in ((recent(3), {"V1", "V4"}), (recent(1), {"V1"}), ({"kind": "range", "from": "2026-06-01"}, set())):
+        [found] = history.conditions([part(role=any_of(v(PM, text="PM")), period=period)], known.table, TODAY)
+        assert set(found.people) == people, period
+
+
 def test_everyone_found_is_measured(tmp_path, monkeypatch):
     """검색에 맞은 사람은 조건마다 맞는 이력이 잡힌다. 표에서 줄을 고르는 기준이 검색(build.py)과 어긋나면 점수가 조용히 바닥이 된다.
     아직 시작 안 한 참여는 검색에는 맞아도 한 일이 아니라 세지 않으니, 그런 줄이 있는 사람은 뺀다."""
@@ -199,7 +212,7 @@ def test_reasons_for_old_and_unseen(known):
     java = query(block("has_skill", tech=all_of(v(JAVA, text="Java"), v(KAFKA, text="Kafka"))))
     got = {r["person_id"]: r for r in order.arrange(rows(), java, TODAY)[0]}
     assert got["V1"]["weak"] == "Kafka 6개월, 해 본 사람 보통은 14개월"
-    assert got["V4"]["weak"] == "Java 지금까지 한 이력 없음"
+    assert got["V4"]["weak"] == "Java 이력 없음"
     pl = query(part(role=any_of(v(PM, text="PM"))), part(role=any_of(v(PL, text="PL"))))
     got = {r["person_id"]: r for r in order.arrange(rows("V1", "V2"), pl, TODAY)[0]}
     assert got["V2"]["weak"] is None and got["V1"]["weak"] == "PL 6개월, 해 본 사람 보통은 23개월"
@@ -212,6 +225,34 @@ def test_reasons_inside_period(known):
     asked = query(part(role=any_of(v(PM, text="PM")), period={"kind": "range", "from": "2018-01-01", "to": "2024-12-31"}))
     got, _ = order.arrange(rows("V1", "V2"), asked, TODAY)
     assert [r["reasons"] for r in got] == [["기간 안에 PM 6개월 (해 본 사람 보통 9개월)"], ["기간 안에 PM 12개월 (해 본 사람 보통 9개월)"]]
+
+
+def test_either_with_different_periods(known):
+    """"또는"의 한쪽만 기간이 있으면 "기간 안에"라고 하지 않고, 마지막 날짜와 약한 점도 말하지 않는다."""
+    asked = query(grouped(1, part(client=any_of(v(SKT, text="SKT")), period={"kind": "filter", "from": "2025-01-01", "to": "2026-12-31"})),
+                  grouped(1, block("has_skill", tech=any_of(v(JAVA, text="Java")))))
+    got, _ = order.arrange(rows("V1", "V2"), asked, TODAY)
+    assert [r["reasons"][0] for r in got] == ["SKT 또는 Java 72개월 (해 본 사람 보통 36개월)", "SKT 또는 Java 36개월 (해 본 사람 보통 36개월)"]
+
+
+def test_weak_points_are_true(known):
+    pm, java = part(role=any_of(v(PM, text="PM"))), part(tech=any_of(v(JAVA, text="Java")))
+    hired = block("hire_period", basis="hire", period={"kind": "range", "from": "2020-01-01"})
+    # PM 이력이 없어도 입사일로 맞은 사람이다. 없다고 하지 않는다
+    assert weak_points(grouped(1, pm), grouped(1, hired), people=("V3",)) == {"V3": None}
+    # 기간 안에 없을 뿐 예전에는 했다
+    assert weak_points(part(role=any_of(v(PM, text="PM")), period=recent(1)), java, people=("V1",)) == {"V1": "기간 안에 PM 이력 없음"}
+    # 진행 중인 일, 보통보다 많이 한 일은 약한 점이 아니다
+    for found in (weak_points(pm, java), weak_points(java, part(tech=any_of(v(KAFKA, text="Kafka")))), weak_points(part(role=any_of(v(PL, text="PL"))), java)):
+        assert not any(w and "진행 중" in w for w in found.values()), found
+
+
+def test_last_date_is_not_said_when_some_dates_are_missing(monkeypatch):
+    lines = [worked("V1", "P1", "2018-01-01", "2018-12-31", tech=[JAVA]), worked("V1", "P3", None, None, tech=[JAVA], months=3),
+             worked("V2", "P1", "2018-01-01", "2018-12-31", tech=[JAVA])]
+    monkeypatch.setattr(history, "_held", ("판", history.history(PEOPLE, PROJECTS, lines, [])))
+    got = {r["person_id"]: r["reasons"][0] for r in order.arrange(rows("V1", "V2"), query(part(tech=any_of(v(JAVA, text="Java")))), TODAY)[0]}
+    assert got == {"V1": "Java 15개월 (해 본 사람 보통 13개월)", "V2": "Java 12개월 (해 본 사람 보통 13개월), 마지막 2018-12"}
 
 
 @pytest.mark.parametrize("b, by, expected", [

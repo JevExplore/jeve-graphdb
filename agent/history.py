@@ -25,6 +25,7 @@ READ_TIMEOUT_SECONDS = 60  # 뒤에서 읽어서 검색(10초)보다 넉넉히 �
 KINDS = ("project", "program", "client", "domain", "role", "tech")  # 표의 값 종류. 조건 블록의 칸 이름과 같다
 UPPER = ("max_years", "max_proficiency", "max_project_count")  # "조금 써 본"을 많이 한 순으로 세우면 뜻이 뒤집힌다. 거르기만 한다
 PRE_HIRE = ("stage", "pre_hire")  # 입사 전 이력 줄에 붙는 값
+END_ONLY = ("stage", "end_only")  # 끝난 날만 아는 줄에 붙는 값
 SHOWN = 3  # 값이 여럿인 조건("백엔드"는 기술 16개)에서 이름을 보여 줄 개수
 
 PEOPLE = "MATCH (p:Person) RETURN p.id AS id, p.name AS name, p.ax_start_year AS hire, p.start_year AS career"
@@ -77,8 +78,11 @@ def line(row, work, at, opened, closed, *marks):
     if start is None and end is not None:
         if months:  # 끝난 날과 개월 수를 알면 시작도 안다
             start = end - round(months * MONTH)
-        elif opened is None or opened < end:
+        else:
+            marks = (*marks, END_ONLY)
             closed = end if closed is None else min(closed, end)
+            if opened is None or opened >= closed:  # 언제 시작했을지 짐작할 날짜가 없으면 끝난 날 앞 1년으로 본다
+                opened = closed - round(12 * MONTH)
     values = {(kind, code) for kind, found in {**at, "role": row["role"], "tech": row["tech"]}.items() for code in found or () if code}
     room = (opened, closed) if opened is not None and (closed is None or opened < closed) else None
     return Line(row["person"], start, end if start is not None else None, work, frozenset(values | set(marks)), months, room)
@@ -147,19 +151,22 @@ def conditions(blocks, table, today):
             out += measured(block, table, until)
         elif group not in done:
             done.add(group)
-            if parts := [c for b in groups[group] for c in measured(b, table, until)]:
-                out.append(either(parts))
+            found = [measured(b, table, until) for b in groups[group]]
+            if parts := [c for each in found for c in each]:
+                out.append(either(parts, all(found)))
     return out
 
 
-def either(parts):
-    people = {}
+def either(parts, complete):
+    """"또는"으로 묶인 조건을 하나로. complete는 묶인 블록을 모두 이력으로 잴 수 있었는지."""
+    people, windowed = {}, all(p.windowed for p in parts)
     for part in parts:
         for person, works in part.people.items():
             mine = people.setdefault(person, {})
             for work, spans in works.items():
                 mine.setdefault(work, []).extend(spans)
-    return Condition(" 또는 ".join(dict.fromkeys(p.label for p in parts)), people, any(p.windowed for p in parts))
+    return Condition(" 또는 ".join(dict.fromkeys(p.label for p in parts)), people, windowed,
+                     mixed=not complete or (not windowed and any(p.windowed for p in parts)))
 
 
 def measured(block, table, until):
@@ -211,7 +218,7 @@ def within(period, ids, table, until):
         if period["kind"] == "filter" and line.room and PRE_HIRE not in line.values:
             # 화면 기간 탭은 프로젝트 날짜를 먼저 본다. 참여 날짜를 몰라도 프로젝트가 겹치면 맞는다
             return line.room[0] < window[1] and (line.room[1] or until) > window[0]
-        return line.start is not None
+        return line.start is not None or END_ONLY in line.values
     return {i for i in ids if fits(lines[i])}, window
 
 

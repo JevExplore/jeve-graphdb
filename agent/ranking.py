@@ -41,6 +41,7 @@ class Condition(NamedTuple):
     label: str
     people: dict  # 사람 → {같은 일 번호: [Span]}
     windowed: bool = False  # 질문이나 화면에서 고른 기간 안만 셌는지
+    mixed: bool = False  # "또는"으로 묶인 것 중 기간이 다르거나 이력으로 못 재는 것이 있는지. 마지막 날짜와 약한 점을 말할 수 없다
 
 
 class Settings(NamedTuple):
@@ -107,6 +108,8 @@ class Table:
 
 def merged(spans):
     """겹친 기간을 합친다. 날짜를 모르는 기간은 언제 겹쳤는지 알 수 없어, 같은 범위끼리 일한 비율만 더한다."""
+    if len(spans) == 1:
+        return spans
     out, loose = [], defaultdict(float)
     for span in sorted(spans):
         if span.part < 1:
@@ -155,15 +158,19 @@ class Score(NamedTuple):
 class Ranking:
     def __init__(self, conditions, until, config=None):
         self.conditions, self.until, self.config = conditions, until, config or settings()
-        self.amounts = [{p: self.amount(flat(works)) for p, works in c.people.items()} for c in conditions]
+        self.spans = [{p: merged(flat(works)) for p, works in c.people.items()} for c in conditions]  # 사람마다 겹친 기간을 합친 것
+        if self.config.by == "count":
+            self.amounts = [{p: len(flat(works)) for p, works in c.people.items()} for c in conditions]
+        else:
+            self.amounts = [{p: self.amount(spans) for p, spans in found.items()} for found in self.spans]
         self.usual = [median(a.values()) if a else 1.0 for a in self.amounts]
 
     def amount(self, spans):
-        return len(spans) if self.config.by == "count" else experience(spans, self.until, self.config.recent_years)
+        return experience(spans, self.until, self.config.recent_years)
 
     def score(self, person):
         mine = [c.people.get(person) or {} for c in self.conditions]
-        last = max((s.end for works in mine for s in flat(works)), default=0)
+        last = max((s.end for found in self.spans for s in found.get(person, ())), default=0)
         works = len({work for found in mine for work in found})
         if self.config.by == "count":
             return Score(person, sum(a.get(person, 0) for a in self.amounts), [], [], works, last)
