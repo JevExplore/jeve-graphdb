@@ -290,7 +290,7 @@ def get_person_projects(
 
 @app.post("/graph/people/{person_id}/similar")
 def post_similar(person_id: str, body: SimilarTo, x_internal_token: str | None = Header(None)):
-    """경력이 비슷한 사람 5명 (#224). 메모리에 읽어 둔 이력으로 계산해서 그래프를 조회하지 않는다. 이력을 아직 못 읽었으면 빈 목록이다."""
+    """경력이 비슷한 사람 5명 (#224). 메모리에 읽어 둔 이력으로 계산해서 그래프를 조회하지 않는다. 이력을 아직 못 읽었으면 502다."""
     def work():
         if (found := similar.similar(person_id, body.result_people, base_date())) is None:
             raise graph.NotFound(person_id)

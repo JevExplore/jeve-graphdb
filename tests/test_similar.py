@@ -83,8 +83,6 @@ def test_nothing_to_compare(monkeypatch, team):
     hold(monkeypatch, spent("V1", [JAVA]))
     assert similar.similar("V2", [], TODAY) == []  # 이력이 없는 사람
     assert similar.similar("V9", [], TODAY) is None
-    monkeypatch.setattr(history, "_held", None)
-    assert similar.similar("V1", [], TODAY) == []
 
 
 def test_endpoint(monkeypatch, team):
@@ -100,5 +98,7 @@ def test_endpoint(monkeypatch, team):
     status, got = post("V1")
     assert status == 200 and [p["person_id"] for p in got["people"]] == ["V4", "V2", "V3"]
     assert post("V9") == (404, {"error": "NOT_FOUND"})
+    monkeypatch.setattr(history, "_held", None)  # 이력을 아직 못 읽음. 없는 것과 구분해서 다시 시도하게 한다
+    assert post("V1") == (502, {"error": "UPSTREAM_FAILED"})
     with pytest.raises(ValidationError):
         server.SimilarTo(result_people=["C0001"], user_id="u1")

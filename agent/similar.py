@@ -43,10 +43,10 @@ def unit_vectors(known, kind, until):
 
 
 def similar(person, result_people, today):
-    """비슷한 사람 [{"person_id", "name", "in_result", "busy", "overlap"}]. 이력을 아직 못 읽었거나 비교할 이력이 없으면 빈 목록.
+    """비슷한 사람 [{"person_id", "name", "in_result", "busy", "overlap"}]. 비교할 이력이 없으면 빈 목록.
     result_people(지금 검색 결과)에 있는 사람을 먼저 둔다. 질문 조건도 맞는 사람이라서다. 없는 사람이면 None."""
-    if not (known := history.current()):
-        return []
+    if not (known := history.current()):  # 비슷한 사람이 없는 것과 구분한다. 잠시 뒤 다시 하면 된다
+        raise RuntimeError("이력을 아직 못 읽음")
     if person not in known.people:
         return None
     found = vectors(known, as_date(today).toordinal() + 1)
