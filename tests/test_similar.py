@@ -1,0 +1,104 @@
+"""경력이 비슷한 사람 (#224)."""
+import random
+
+import pytest
+from pydantic import ValidationError
+
+from agent import history, server, similar
+from tests.test_agent import call
+from tests.test_order import JAVA, KAFKA, KT, PL, PM, PROJECTS, SKT, person, worked
+
+TODAY = "2026-12-01"
+NAMES = [{"label": label, "id": code, "name": code} for label, codes in (
+    ("Role", (PM, PL)), ("Skill", (JAVA, KAFKA, "S3")), ("Client", (SKT, KT)), ("Domain", ("D1",))) for code in codes]
+
+
+def hold(monkeypatch, *lines, extra=()):
+    people = [person(code, name) for code, name in zip(("V1", "V2", "V3", "V4", "V5"), "가나다라마")]
+    monkeypatch.setattr(history, "_held", ("판", history.history([*people, *extra], PROJECTS, list(lines), [], NAMES)))
+
+
+def spent(who, tech=(), role=(), where="P1", start="2024-01-01", end="2024-12-31"):
+    return worked(who, where, start, end, role=role, tech=tech)
+
+
+@pytest.fixture
+def team(monkeypatch):
+    """가는 SKT에서 PM으로 Java. 나는 똑같고, 다는 기술만, 라는 고객사만 같고, 마는 겹치는 것이 없다."""
+    hold(monkeypatch, spent("V1", [JAVA], [PM]), spent("V2", [JAVA], [PM]), spent("V3", [JAVA], [PL], "P2"), spent("V4", [KAFKA], [PL]),
+         spent("V5", ["S3"], [], "P2"))
+
+
+def names(who="V1", people=(), today=TODAY):
+    return "".join(p["name"] for p in similar.similar(who, people, today))
+
+
+def test_closest_first(team):
+    """모두 하는 도메인(D1)은 무게가 없어서, 그것만 같은 마는 나오지 않는다."""
+    assert names() == "나다라"
+    assert similar.similar("V1", [], TODAY)[0] == {
+        "person_id": "V2", "name": "나", "in_result": False, "busy": None,
+        "overlap": [{"kind": "role", "names": [PM]}, {"kind": "tech", "names": [JAVA]}, {"kind": "client", "names": [SKT]}]}
+
+
+def test_people_in_result_come_first(team):
+    got = similar.similar("V1", ["V1", "V4", "V5"], TODAY)
+    assert [(p["name"], p["in_result"]) for p in got] == [("라", True), ("나", False), ("다", False)]
+
+
+def test_rare_value_counts_more(monkeypatch):
+    """여럿이 쓰는 Java보다 둘만 쓰는 Kafka가 같은 사람이 더 비슷하다."""
+    hold(monkeypatch, spent("V1", [JAVA, KAFKA]), spent("V2", [JAVA, "S3"]), spent("V3", [KAFKA, "S3"]), spent("V4", [JAVA]), spent("V5", ["S3"]))
+    order = names()
+    assert order.index("다") < order.index("나")
+
+
+def test_recent_work_counts_more(monkeypatch):
+    """Java를 최근에, Kafka를 예전에 한 사람은 Java를 한 사람과 더 비슷하다."""
+    hold(monkeypatch, spent("V1", [JAVA]), spent("V1", [KAFKA], start="2015-01-01", end="2015-12-31"), spent("V2", [KAFKA]), spent("V3", [JAVA]),
+         spent("V4", ["S3"]))
+    assert names() == "다나"
+
+
+def test_order_does_not_depend_on_codes_or_rows(monkeypatch):
+    """한 일을 여러 줄로 나눠 적거나 사번이 바뀌어도 같은 순서다."""
+    rng = random.Random(224)
+    lines = [(who, [rng.choice([JAVA, KAFKA, "S3"])], [rng.choice([PM, PL])], rng.choice(["P1", "P2"])) for who in ("V1", "V2", "V3", "V4", "V5") * 3]
+    hold(monkeypatch, *(spent(*line) for line in lines))
+    before = names()
+    hold(monkeypatch, *(spent(*line, start=s, end=e) for line in lines for s, e in (("2024-01-01", "2024-05-31"), ("2024-06-01", "2024-12-31"))))
+    assert names() == before
+
+
+def test_new_history_or_day_is_counted_again(monkeypatch, team):
+    assert names() == "나다라"
+    hold(monkeypatch, spent("V1", [JAVA]), spent("V5", [JAVA]), spent("V2", [KAFKA]))
+    assert names() == "마"
+    made = similar._made
+    assert names() and similar._made is made  # 같은 날에는 다시 만들지 않는다
+    assert names(today="2026-12-02") and similar._made is not made
+
+
+def test_nothing_to_compare(monkeypatch, team):
+    hold(monkeypatch, spent("V1", [JAVA]))
+    assert similar.similar("V2", [], TODAY) == []  # 이력이 없는 사람
+    assert similar.similar("V9", [], TODAY) is None
+    monkeypatch.setattr(history, "_held", None)
+    assert similar.similar("V1", [], TODAY) == []
+
+
+def test_endpoint(monkeypatch, team):
+    for key in server.GRAPH_REQUIRED:
+        monkeypatch.setenv(key, "x")
+    monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
+    monkeypatch.setattr(server, "base_date", lambda: TODAY)
+
+    def post(person_id):
+        return call(lambda body, x_internal_token: server.post_similar(person_id, body, x_internal_token),
+                    server.SimilarTo(result_people=["V4"], user_id="u1"))
+
+    status, got = post("V1")
+    assert status == 200 and [p["person_id"] for p in got["people"]] == ["V4", "V2", "V3"]
+    assert post("V9") == (404, {"error": "NOT_FOUND"})
+    with pytest.raises(ValidationError):
+        server.SimilarTo(result_people=["C0001"], user_id="u1")

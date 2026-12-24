@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from neo4j.exceptions import ClientError, DriverError, Neo4jError
 from pydantic import BaseModel, Field, model_validator
 
-from agent import examples, facets, graph, history, ranking
+from agent import examples, facets, graph, history, ranking, similar
 from agent.order import arrange, of_cypher
 from agent.period_filter import filterable, presets, with_period
 from agent.response import End, Ready
@@ -118,6 +118,11 @@ class GraphQuery(BaseModel):
     question: str = Field(max_length=500)
     result_people: list[PersonCode] = Field(default_factory=list, max_length=500)
     excluded: list[PersonCode] = Field(default_factory=list, max_length=500)
+    user_id: str = Field(max_length=128)
+
+
+class SimilarTo(BaseModel):
+    result_people: list[PersonCode] = Field(default_factory=list, max_length=500, description="지금 검색 결과의 사람. 이 중 비슷한 사람을 먼저 보여 준다")
     user_id: str = Field(max_length=128)
 
 
@@ -281,6 +286,16 @@ def get_person_projects(
         return graph.person_projects(person_id, program_code=program_code)
 
     return dispatch(work, x_internal_token, required=required)
+
+
+@app.post("/graph/people/{person_id}/similar")
+def post_similar(person_id: str, body: SimilarTo, x_internal_token: str | None = Header(None)):
+    """경력이 비슷한 사람 5명 (#224). 메모리에 읽어 둔 이력으로 계산해서 그래프를 조회하지 않는다. 이력을 아직 못 읽었으면 빈 목록이다."""
+    def work():
+        if (found := similar.similar(person_id, body.result_people, base_date())) is None:
+            raise graph.NotFound(person_id)
+        return {"people": found}
+    return dispatch(work, x_internal_token, required=GRAPH_REQUIRED)
 
 
 def picked(body, sessions):
