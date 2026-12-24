@@ -63,6 +63,8 @@ JevE는 엔티티 정규화 Agent와 관계형 인재 지식 그래프를 결정
 
 사람 찾기 결과는 조건에 맞는 일을 얼마나 오래, 최근에, 같은 프로젝트에서 함께 해 봤는지로 정렬하고, 사람마다 이유를 붙입니다. 많이 했는지는 정해 둔 개월 수가 아니라 같은 일을 해 본 사람들의 중앙값과 비교합니다. LLM이나 추가 조회 없이 메모리에 읽어 둔 이력으로 계산합니다. 계산 방법, 설정(`RANK_*`), 새 데이터를 받았을 때 돌리는 점검 스크립트는 [추천순](docs/ranking.md)에 있습니다.
 
+결과에는 바로 누를 수 있는 버튼이 같이 옵니다. 정렬 기준 바꾸기(`orders`), 결과가 많을 때 조건 더하기(`suggestions`), 5명 미만일 때 조건 빼기와 넓히기(`conditions`)이고, 조건이 하나만 안 맞는 사람(`near`)도 붙습니다. 누르면 `/search/refine`이 LLM 없이 조건 블록만 바꿔 다시 검색합니다. 버튼을 고르는 기준은 [추천순](docs/ranking.md#버튼)에 있습니다.
+
 ### 같은 질문
 
 LLM에 보낼 요청(프롬프트, 질문, 앞 질문과 앞 조건, 날짜)이 앞에서 보낸 것과 똑같으면 LLM을 부르지 않고 그때 받은 답을 씁니다. 검색해서 결과가 나온 답만 Redis에 하루(`LLM_ANSWER_TTL_SECONDS`, 0이면 끔) 둡니다. 0명이면 잘못 나눈 답일 수 있어 저장하지 않습니다. 조회는 매번 새로 해서 그래프가 바뀌면 결과도 바뀝니다. 모델을 재는 평가 요청은 저장한 답을 쓰지 않습니다.
@@ -178,7 +180,8 @@ LLM_MODE=recorded DATA_DIR=/tmp/jeve-synthetic/n_data uvicorn agent.server:app -
 | API | 내용 |
 |:---:|:---:|
 | `POST /search/questions` | 새 질문, 이어 묻기 |
-| `POST /search/refine` | 0명일 때 받은 조건 하나를 빼고 다시 검색 (LLM 안 부름) |
+| `POST /search/refine` | 조건 하나를 빼거나 더하거나, 정렬 기준을 바꿔 다시 검색 (LLM 안 부름) |
+| `GET /search/examples` | 그래프에 있는 이름으로 만든 예시 질문 |
 | `POST /search/replay` | 저장된 조회 쿼리로 지난 결과 다시 만들기 |
 | `GET /graph/nodes/{node_id}/neighbors` | 노드 이웃 펼치기 |
 | `POST /graph/query` | 결과 안에서 필터 조회 |
