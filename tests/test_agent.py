@@ -255,7 +255,7 @@ def test_eval_timings_only_when_asked(agent):
     plain_status, plain = question("SKT 프로젝트 한 사람")
     assert status == plain_status == 200 and "timings" not in plain
     assert without_session(timed) == without_session(plain)
-    assert set(timings) == {"prepare", "decompose", "normalize", "query", "rank", "evidence", "total", "decompose_calls"}
+    assert set(timings) == {"prepare", "decompose", "normalize", "query", "rank", "periods", "evidence", "total", "decompose_calls"}
     assert timings["decompose_calls"] == 1 and all(v >= 0 for v in timings.values())
     assert timings["decompose"] + timings["query"] <= timings["total"] + 0.002  # 단계마다 따로 반올림
 
@@ -295,7 +295,7 @@ def test_eval_stage_times(agent, monkeypatch):
     monkeypatch.setattr(server, "details", lambda *args: step(5, details(*args)))
     status, body, timings = timed_question("아무 질문")
     assert status == 200 and body["status"] == "ready"
-    assert timings == {"prepare": 1, "decompose": 4, "normalize": 6, "query": 4, "rank": 8, "evidence": 5, "total": 28,
+    assert timings == {"prepare": 1, "decompose": 4, "normalize": 6, "query": 4, "rank": 8, "periods": 0, "evidence": 5, "total": 28,
                        "decompose_calls": 2}
 
     # total은 실행기 대기(7초)를 넣고 세션 저장(11초)은 뺀다

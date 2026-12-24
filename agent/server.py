@@ -35,6 +35,7 @@ from agent.result import details, related
 from cypher_conversion.build import build_cypher, check_block, check_query
 from cypher_conversion.graph_format import as_date
 from cypher_conversion.run import run, run_cypher
+from query_normalization import cache as llm_answers
 from query_normalization import data, pipeline, recorded, timing
 from query_normalization.data import ROOT
 from query_normalization.matching import FIELDS
@@ -73,6 +74,7 @@ PersonCode = Annotated[str, Field(pattern=r"^V[0-9]{1,10}$")]
 
 load_dotenv(ROOT / ".env")
 ranking.settings()  # RANK_* 값이 잘못됐으면 여기서 멈춘다. 놔두면 조용히 이름순이 된다
+llm_answers.ttl()  # 잘못 적은 값이면 여기서 멈춘다. 놔두면 검색할 때마다 실패한다
 log = logging.getLogger(__name__)
 if recorded.enabled():
     log.warning("LLM_MODE=recorded: OpenAI, Jev를 부르지 않고 미리 적어 둔 정답으로만 답함")
@@ -223,18 +225,22 @@ def post_graph_query(
         if not prior or "question" not in prior:
             raise Rejected("SESSION_NOT_FOUND")
         today = base_date(dictionary=True)
-        return graph.query_graph(
-            body.session_id,
-            body.question,
-            prior,
-            body.result_people,
-            body.excluded,
-            today=today,
-            ask=lambda *args: noted(pipeline.ask(*args, today), body.user_id),
-            run_query=run,
-            fallback_answer=answer,
-            build_evidence=related,
-        )
+        with llm_answers.using(store()):
+            found = graph.query_graph(
+                body.session_id,
+                body.question,
+                prior,
+                body.result_people,
+                body.excluded,
+                today=today,
+                ask=lambda *args: noted(pipeline.ask(*args, today), body.user_id),
+                run_query=run,
+                fallback_answer=answered,
+                build_evidence=related,
+            )
+            if found["items"]:  # 비어 있어도 사람을 숨겼거나 인원만 묻는 질문일 수 있어, 저장해 둔 답은 지우지 않는다
+                llm_answers.settle(True)
+            return found
 
     got = dispatch(work, x_internal_token, required=REQUIRED)
     if not isinstance(got, JSONResponse):
@@ -290,10 +296,10 @@ def dispatch(work, token, required=REQUIRED):
 
 def handle(prepare, user_id, token, timed=False, required=REQUIRED):
     """prepare는 (pipeline 호출, Redis에서 꺼낸 세션). 55초 안에 끝까지 성공했을 때만 세션을 저장한다.
-    timed(평가 요청)면 단계별 소요 시간을 응답 timings에 붙인다. 검색 동작은 같다."""
+    timed(평가 요청)면 단계별 소요 시간을 응답 timings에 붙인다. 검색 동작은 같고, 모델을 재는 것이라 저장한 LLM 답을 쓰지 않는다 (#217)."""
     def work():
         started = monotonic()
-        with timing.collect(timed) as timings:
+        with llm_answers.using(None if timed else store()), timing.collect(timed) as timings:
             with timing.measure("prepare"):
                 call, sessions = prepare()
                 loaded = set(sessions)
@@ -326,10 +332,25 @@ def authorized(token):
 
 
 def noted(got, user_id):
-    """지시를 바꾸려는 질문이면 누가 보냈는지만 남긴다. 질문 원문은 로그에 남기지 않는다 (#211)."""
+    """질문을 해석한 결과에서 남길 것. 검색할 수 없게 끝났으면 쓴 LLM 답을 버린다 (#217). 저장은 검색해서 결과가 나온 뒤에 한다.
+    지시를 바꾸려는 질문이면 누가 보냈는지만 남긴다. 질문 원문은 로그에 남기지 않는다 (#211)."""
+    if got["status"] != "ready":
+        llm_answers.settle(False)
     if got.get("reason") == "blocked":
         log.warning("처리하지 않은 질문: reason=blocked user_id=%s", user_id)
     return got
+
+
+def answered(result, today):
+    """Text2Cypher 검색. 답이 나왔을 때만 질문 해석과 조회문을 저장한다 (#217)."""
+    found = answer(result, today)
+    llm_answers.settle(found["status"] == "ok" and somebody(found["rows"]))
+    return found
+
+
+def somebody(rows):
+    """맞는 사람이 있는 답인지. 사람 목록이나 항목별 세기는 줄이 있으면, 인원과 평균은 센 사람이 0이 아니면 있다."""
+    return bool(rows) and not (len(rows) == 1 and 0 in (rows[0].get("count"), rows[0].get("people")))
 
 
 def shown(got, sessions, today, deadline=None):
@@ -343,7 +364,7 @@ def shown(got, sessions, today, deadline=None):
     deadline = monotonic() + PERIOD_SECONDS if deadline is None else deadline
     if result["fallback"]:
         with timing.measure("query"):
-            found = answer(result, today)
+            found = answered(result, today)
         if found["status"] != "ok":
             sessions.pop(sid)
             return {"status": "end", "reason": END_REASONS.get(found["reason"], "too_complex"), "guide": found["message"], "not_found": []}
@@ -362,6 +383,7 @@ def shown(got, sessions, today, deadline=None):
         with timing.measure("query"):
             cypher, params = build_cypher(result, today)
             rows = run_cypher(cypher, params)
+        llm_answers.settle(somebody(rows))
         with timing.measure("rank"):
             rows, order = arrange(rows, result, today)
         searched = {"shape": result["answer_shape"], "rows": rows[:SHOW_ROWS], "total": len(rows)}
