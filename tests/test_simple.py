@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from query_normalization import pipeline, recorded, simple
+from query_normalization import matching, pipeline, recorded, simple
 
 TODAY = "2026-12-01"
 CASES = {c["id"]: c for name in recorded.CASE_FILES
@@ -50,6 +50,9 @@ def blocks(question):
     ("SKT 프로젝트에서 PM으로 했던 사람", [part(client=any_of("SKT"), role=any_of("PM"))]),
     ("금융 도메인에서 Kafka 쓴 사람", [part(domain=any_of("금융"), tech=tech())]),
     ("최근 3년 안에 Kafka를 쓴 사람", [part(tech=tech(), period={"kind": "recent_years", "value": 3})]),
+    ("SKT 프로젝트에서 PM 한 사람", [part(client=any_of("SKT"), role=any_of("PM"))]),
+    ("PM을 한 사람", [PM]),
+    ("자바 해 본 사람", [part(tech=tech("자바"))]),
     ("최근 5년간 SKT 프로젝트에서 PM 한 사람", [part(client=any_of("SKT"), role=any_of("PM"), period={"kind": "recent_years", "value": 5})]),
     ("Kafka 최소 5년 이상 쓴 사람", [part(tech=tech(), min_years=5)]),
     ("SKT 프로젝트 2년 넘게 한 사람", [part(client=any_of("SKT"), min_years=2)]),
@@ -89,6 +92,8 @@ def test_count():
     # 목록에 없거나, 풀어 적거나, 차수를 떼야 하는 말
     "없는회사 프로젝트 한 사람", "없는사람이랑 같이 일한 사람", "백엔드 해 본 사람", "보안 해 본 사람", "보안 엔지니어 해 본 사람", "SKT 앱 프로젝트 한 사람",
     "KEPLA 4차 한 사람", "22년 KEPLA 사업에 참여한 사람", "Java 8 써 본 사람",
+    # "한"이 했다는 말인지 한 명이라는 말인지, "몇 명"이 세어 달라는 말인지 모름
+    "PM 한 사람 찾아줘", "PM 한 분 추천해 주세요", "SKT 프로젝트에서 PM 한 분", "PM 한 사람 중에 Kafka 써 본 사람", "PM 해 본 사람 몇 명 알려줘",
     # 짝이 안 맞는 말
     "PM 프로젝트 한 사람", "Kafka 프로젝트 한 사람", "SKT 사업에 참여한 사람", "SKT 할 줄 아는 사람", "PM 써 본 사람", "이서연 해 본 사람", "Kafka 이력 보여줘",
     # 사람을 찾는 질문이 아님
@@ -96,6 +101,40 @@ def test_count():
 ])
 def test_everything_else_goes_to_llm(question):
     assert simple.decompose(question) is None
+
+
+TECHS = [{"id": "S1", "name": "UI/UX 화면설계", "category": "UX/UI"}, {"id": "S2", "name": "인프라 모니터링", "category": "TA_Infrastructure"},
+         {"id": "S3", "name": "서버 모니터링", "category": "서버_관리(On-Prem)"}, {"id": "S4", "name": "장애관리 프로세스 운영", "category": "QE_테스트, 장애관리"},
+         {"id": "S5", "name": "Java", "category": "백엔드 개발_프로그래밍 언어"}, {"id": "S6", "name": "JavaScript", "category": "프론트엔드 개발_웹 언어"}]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("UI/UX", True), ("ux/ui", True), ("모니터링", True), ("장애관리", True), ("장애 관리", True), ("서버", True),
+    ("자바", False), ("인프라 모니터링", False), ("화면설계", False),
+])
+def test_broad_words(monkeypatch, text, expected):
+    """분야를 가리키는 말은 LLM이 기술 목록으로 풀어야 한다. 기술 하나로 좁히면 그 분야 사람 대부분이 빠진다."""
+    monkeypatch.setattr(simple, "master", lambda kind: TECHS)
+    assert simple.broad(text) == expected
+
+
+@pytest.mark.usefixtures("fixed_names")
+def test_broad_alias_goes_to_llm(monkeypatch):
+    """사전에 별칭으로 있어도 넓은 말이면 넘긴다. master에 그대로 있는 이름은 넓게 쓰여도 그 기술이다."""
+    assert simple.kind_of("자바") == simple.kind_of("Java") == "tech"
+    monkeypatch.setattr(simple, "broad", lambda text: True)
+    assert simple.kind_of("자바") is None and simple.kind_of("Java") == "tech"
+
+
+@pytest.mark.parametrize("text, expected", [("금융", True), ("금융권", True), ("제조", True), ("유통", True), ("공공", True),
+                                            ("서비스", False), ("대외", False), ("Tech", False), ("물류", False)])
+def test_domain_words(monkeypatch, text, expected):
+    names = ["제1금융", "제2금융", "제조 대외", "제조 대내 Hi-Tech", "유통/물류/서비스", "공공"]
+    domains = [{"id": f"D{i}", "name": name} for i, name in enumerate(names)]
+    monkeypatch.setattr(simple, "master", lambda kind: domains)
+    monkeypatch.setattr(simple, "resolve", lambda kind, text: ("D5", "name") if text == "공공" else (None, None))
+    monkeypatch.setattr(matching, "master", lambda kind: domains)
+    assert simple.is_domain(text) == expected
 
 
 @pytest.mark.usefixtures("fixed_names")
@@ -124,7 +163,7 @@ def every_name(monkeypatch):
     names = {text: kind for text, kind in found.items()}
     monkeypatch.setattr(simple, "find_name", lambda kind, text: {"X"} if names.get(text) == kind else {})
     monkeypatch.setattr(simple, "resolve", lambda kind, text: ("X", "name") if names.get(text) == kind else (None, None))
-    monkeypatch.setattr(simple, "term_value", lambda kind, text: {"codes": ["X"] if names.get(text) == kind else []})
+    monkeypatch.setattr(simple, "is_domain", lambda text: names.get(text) == "domain")
 
 
 def test_never_wrong_on_evaluation_questions(every_name):

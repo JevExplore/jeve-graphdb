@@ -7,7 +7,8 @@
 import os
 import re
 
-from query_normalization.matching import find_name, resolve, term_value
+from query_normalization.data import master
+from query_normalization.matching import DOMAIN_SUFFIX, domain_group, find_name, lookup_key, resolve
 
 LONGEST = 80  # 틀이 둘 붙은 질문도 이보다 짧다. 긴 글에서 나눌 자리를 다 찾느라 느려지지 않게
 NAME = r"(?P<{}>\S(?:.*?\S)?)"  # 짧은 쪽부터 맞춰서 조사를 이름에 넣지 않는다
@@ -27,8 +28,8 @@ PROJECT = r" (?P<noun>프로젝트|사업)"
 
 RECENT = re.compile(r"최근 (?P<recent>\d{1,2})년 ?(?:간|동안|안에|이내에?|사이에?)? (?P<rest>.+)")
 ASK = r"(?: 좀)? (?:찾아|보여|알려|추천해) ?(?:줘|주세요|줄래)"
-PEOPLE = re.compile(rf"(?P<core>.+) (?:사람|직원|분)들?(?:(?:을|를|은|이)?(?:{ASK})?| ?(?:있어|있나|있나요|있을까)|(?:은|이)? 누구(?:야|예요|인가요|지)?"
-                    r"|(?P<count>(?:은|이)? 몇 ?명(?:이야|이에요|인가요|이지|있어)?(?: 알려 ?줘)?))")
+PEOPLE = re.compile(rf"(?P<core>.+) (?P<noun>사람|직원|분)들?(?:(?:을|를|은|이)?(?:{ASK})?| ?(?:있어|있나|있나요|있을까)|(?:은|이)? 누구(?:야|예요|인가요|지)?"
+                    r"|(?P<count>(?:은|이)? 몇 ?명(?:이야|이에요|인가요|이지|있어)?))")  # "몇 명 알려줘"는 몇 사람만 알려 달라는 말일 수 있어 뺀다
 PROFILE = re.compile(rf"{WHAT}(?:님|씨)? (?:이력|프로필)(?:을|를)?{ASK}")
 AMONG = re.compile(r" (?:사람|직원|분)들? 중(?:에서|에)?,? ")
 
@@ -39,15 +40,17 @@ def enabled():
 
 def decompose(question):
     """규칙으로 나눈 결과. 틀에 안 맞으면 None. 이어지는 질문은 앞 질문을 고치는 말일 수 있어 부르는 쪽(pipeline.ask)이 넘기지 않는다."""
-    text = re.sub(r"[\s?.!~]+$", "", re.sub(r"\s+", " ", question).strip())
-    if len(text) > LONGEST:
+    if len(question) > LONGEST:
         return None
+    text = re.sub(r"[\s?.!~]+$", "", re.sub(r"\s+", " ", question).strip())
     text = re.sub(r"(?<=프로젝트|. 사업) 참여자", "에 참여한 사람", text)
     if (found := PROFILE.fullmatch(text)) and kind_of(found["what"]) == "person":
         return result([{"type": "person", "negate": False, "person": found["what"]}])
     if not (asked := PEOPLE.fullmatch(text)):
         return None
     core, period = asked["core"], None
+    if asked["noun"] == "분" and core.endswith(" 한"):  # "PM 한 분"은 한 명이라는 말로 더 많이 쓴다
+        return None
     if recent := RECENT.fullmatch(core):
         core, period = recent["rest"], {"kind": "recent_years", "value": int(recent["recent"])}
     parsed = [blocks for blocks in readings(core) if period is None or dated(blocks, period)]
@@ -86,7 +89,7 @@ def readings(core):
 def clause(text, last):
     """조건 하나 → 블록. last면 "사람" 앞에서 끝나는 말, 아니면 다음 조건으로 잇는 말."""
     def said(pattern, verbs):
-        return re.fullmatch(rf"{pattern} ?(?:{verbs[0 if last else 1]})", text, re.IGNORECASE)
+        return re.fullmatch(rf"{pattern} ?(?P<verb>{verbs[0 if last else 1]})", text, re.IGNORECASE)
 
     # SKT 프로젝트에서 PM 해 본, SKT 프로젝트에서 Kafka 쓴
     for verbs, kinds in ((DID, ("role", "tech")), (USED, ("tech",))):
@@ -98,7 +101,9 @@ def clause(text, last):
         if (m := said(pattern, verbs)) and (place := work(m)):
             return participation(**place, **years(m))
     # PM 해 본, 자바 5년 이상 한, SKT 해 본
-    if (m := said(rf"{WHAT}(?:을|를|도)?(?:{YEARS})?", DID)) and kind_of(m["what"]) not in (None, "person"):
+    if (m := said(rf"{WHAT}(?P<josa>을|를|도)?(?:{YEARS})?", DID)) and kind_of(m["what"]) not in (None, "person"):
+        if m["verb"] == "한" and not m["josa"] and not m["years"]:  # "PM 한 사람"은 PM 한 명이라는 말일 수 있다
+            return None
         return participation(**named(m["what"]), **years(m))
     if (m := said(rf"{WHAT}(?:을|를|도)?(?:{YEARS})?", USED)) and kind_of(m["what"]) == "tech":
         return participation(**named(m["what"]), **years(m))
@@ -137,13 +142,33 @@ def named(text):
 
 def kind_of(text):
     """글자 그대로 들어 있는 목록의 칸. 없거나 두 목록에 있으면 None.
-    역할은 master 이름만 본다. 사전의 "백엔드", "보안 엔지니어"는 LLM이 기술 목록으로 풀어 적는 넓은 말이다.
+    역할은 master 이름만 본다. 사전의 "백엔드", "보안 엔지니어"는 LLM이 기술 목록으로 풀어 적는 넓은 말이다. 기술 사전의 넓은 말도 뺀다.
     사업·프로젝트에 숫자가 있으면 차수나 연도를 따로 떼야 해서 넘긴다."""
     kinds = {kind for kind in ("person", "client") if find_name(kind, text)}
     if find_name("program", text) or find_name("project", text):
         kinds.add("project")
-    kinds |= {kind for kind, methods in (("tech", ("name", "dictionary")), ("role", ("name",))) if resolve(kind, text)[1] in methods}
-    if term_value("domain", text)["codes"]:
+    if resolve("role", text)[1] == "name":
+        kinds.add("role")
+    if (method := resolve("tech", text)[1]) == "name" or (method == "dictionary" and not broad(text)):
+        kinds.add("tech")
+    if is_domain(text):
         kinds.add("domain")
     kind = kinds.pop() if len(kinds) == 1 else None
     return None if kind == "project" and re.search(r"\d", text) else kind
+
+
+def broad(text):
+    """기술 하나가 아니라 분야를 가리킬 수 있는 말. 기술 이름 둘 이상에 들어 있거나("모니터링") 분류 이름에 있는 말("UI/UX", "장애관리")이다."""
+    key, techs = lookup_key(text), master("tech")
+    fields = {frozenset(word.split("/")) for t in techs for word in re.split(r"[_,()\s]+", (t.get("category") or "").casefold())}
+    return frozenset(key.split("/")) in fields or sum(key in lookup_key(t["name"]) for t in techs) > 1
+
+
+def is_domain(text):
+    """업종 이름이거나 그 앞부분("금융" → 제1금융, "제조" → 제조 대외). 가운데 말("유통/물류/서비스"의 "서비스")은 업종으로 말한 것인지 모른다."""
+    if resolve("domain", text)[0]:
+        return True
+    names = {d["id"]: lookup_key(d["name"]) for d in master("domain")}
+    key = DOMAIN_SUFFIX.sub("", lookup_key(text))
+    found = domain_group(text)
+    return bool(found) and all(re.match(rf"(제\d)?{re.escape(key)}", names[code]) for code in found)
