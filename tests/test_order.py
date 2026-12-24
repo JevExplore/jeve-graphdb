@@ -363,7 +363,7 @@ def test_first_search_waits_a_little(monkeypatch):
 
 def test_base_date_starts_reading(monkeypatch):
     seen = []
-    monkeypatch.setattr(history, "refresh", seen.append)
+    monkeypatch.setattr(history, "refresh", lambda version, then: seen.append(version))
     monkeypatch.setattr(server, "run_cypher", lambda *_: [{"loaded_at": "a", "patched_at": None}])
     token = data.version.set(None)
     try:

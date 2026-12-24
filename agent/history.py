@@ -112,17 +112,18 @@ _reading = None  # 읽는 중인 (작업, 시작 시각)
 _failed = None  # 마지막으로 실패한 시각
 
 
-def refresh(version):
-    """그래프 판(적재 시각)이 바뀌었으면 뒤에서 새로 읽는다. 기다리지 않는다."""
+def refresh(version, then=lambda known: None):
+    """그래프 판(적재 시각)이 바뀌었으면 뒤에서 새로 읽는다. 기다리지 않는다. then은 새로 읽은 뒤 이어서 뒤에서 할 일이다."""
     global _reading
     with _lock:
         resting = _failed is not None and monotonic() - _failed < RETRY_SECONDS
         if _reading is None and not resting and (_held is None or _held[0] != version):
-            _reading = _reader.submit(_load, version), monotonic()
+            _reading = _reader.submit(_load, version, then), monotonic()
 
 
-def _load(version):
+def _load(version, then):
     global _held, _reading, _failed
+    got = None
     try:
         got = read()
         with _lock:
@@ -134,6 +135,11 @@ def _load(version):
     finally:
         with _lock:
             _reading = None
+    try:
+        if got:
+            then(got)
+    except Exception as e:  # 필요할 때 다시 만든다
+        log.warning("이력으로 미리 만들지 못함: %s", type(e).__name__)
 
 
 def current():
