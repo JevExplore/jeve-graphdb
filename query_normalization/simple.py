@@ -10,6 +10,8 @@ import re
 from query_normalization.data import master
 from query_normalization.matching import DOMAIN_SUFFIX, domain_group, find_name, lookup_key, resolve
 
+# 사전에는 기술 하나의 별칭인데 분야를 가리키는 말로도 쓰는 것. 분류 이름이 영어라 broad가 못 거른다
+FIELD_WORDS = ("인프라 설계", "화면 설계", "제안")
 LONGEST = 80  # 틀이 둘 붙은 질문도 이보다 짧다. 긴 글에서 나눌 자리를 다 찾느라 느려지지 않게
 NAME = r"(?P<{}>\S(?:.*?\S)?)"  # 짧은 쪽부터 맞춰서 조사를 이름에 넣지 않는다
 WORK, WHAT = NAME.format("work"), NAME.format("what")
@@ -160,6 +162,8 @@ def kind_of(text):
 def broad(text):
     """기술 하나가 아니라 분야를 가리킬 수 있는 말. 기술 이름 둘 이상에 들어 있거나("모니터링") 분류 이름에 있는 말("UI/UX", "장애관리")이다."""
     key, techs = lookup_key(text), master("tech")
+    if key in map(lookup_key, FIELD_WORDS):
+        return True
     fields = {frozenset(word.split("/")) for t in techs for word in re.split(r"[_,()\s]+", (t.get("category") or "").casefold())}
     return frozenset(key.split("/")) in fields or sum(key in lookup_key(t["name"]) for t in techs) > 1
 

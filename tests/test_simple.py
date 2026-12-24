@@ -109,8 +109,8 @@ TECHS = [{"id": "S1", "name": "UI/UX 화면설계", "category": "UX/UI"}, {"id":
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("UI/UX", True), ("ux/ui", True), ("모니터링", True), ("장애관리", True), ("장애 관리", True), ("서버", True),
-    ("자바", False), ("인프라 모니터링", False), ("화면설계", False),
+    ("UI/UX", True), ("ux/ui", True), ("모니터링", True), ("장애관리", True), ("장애 관리", True), ("서버", True), ("인프라 설계", True), ("화면설계", True), ("제안", True),
+    ("자바", False), ("인프라 모니터링", False), ("화면", False),
 ])
 def test_broad_words(monkeypatch, text, expected):
     """분야를 가리키는 말은 LLM이 기술 목록으로 풀어야 한다. 기술 하나로 좁히면 그 분야 사람 대부분이 빠진다."""
