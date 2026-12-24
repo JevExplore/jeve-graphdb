@@ -11,7 +11,8 @@ from agent import history
 from agent.history import FACETS
 from cypher_conversion.build import and_blocks
 from cypher_conversion.graph_format import as_date
-from query_normalization.matching import value_objects
+from query_normalization import conditions
+from query_normalization.matching import match, value_objects
 
 log = logging.getLogger(__name__)
 
@@ -90,14 +91,22 @@ def suggestions(ids, found, known, free):
     """더할 조건 [{"key", "label", "total"}]. total은 더했을 때 남는 인원. 종류마다 하나씩만."""
     if len(ids) < FEW:
         return []
-    out = [{"key": ":".join(value), "label": QUESTIONS[value[0]].format(known.names[value]), "total": n} for value, n in found]
+    out = [{"key": ":".join(value), "label": QUESTIONS[value[0]].format(known.names[value]), "total": n}
+           for value, n in found if named_once(value, known.names)]
     return out + ([{"key": FREE, "label": FREE_ONLY, "total": free}] if free else [])
+
+
+def named_once(value, names):
+    """이름으로 다시 찾아도 그 코드 하나인지. 이름이 같은 마스터가 또 있으면 둘 다 찾아져서 센 인원과 달라지고, 버튼으로도 구별이 안 된다."""
+    kind, code = value
+    found = match({"blocks": [condition(":".join(value), names)[1]]})["blocks"][0].get(kind)
+    return bool(found) and [v["codes"] for v in found["values"]] == [[code]]
 
 
 def condition(key, names):
     """더할 조건의 (화면에 보여 줄 말, 분해 결과 모양의 블록). 모르는 key면 None."""
     if key == FREE:
-        return FREE_ONLY, {"type": "participation", "negate": True, "period": {"kind": "current"}}
+        return FREE_ONLY, conditions.FREE
     if not (value := value_of(key, names)):
         return None
     kind, name = value[0], names[value]

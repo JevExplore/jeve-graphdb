@@ -214,16 +214,21 @@ def refine(session_id, key, sessions):
         return None
     label, broader, result = change["label"], change["broader"], change["result"]
     return changed(session_id, f"{label} 대신 {broader} 전체로 보기" if broader else f"{label} 조건 빼기", result,
-                   {"decomposed": change["decomposed"], "decided": change["decided"], "removed": True}, sessions)
+                   {"decomposed": change["decomposed"], "decided": change["decided"], "removed": True}, sessions, **chosen_sort(sessions[session_id]))
 
 
 def add(session_id, label, block, sessions):
     """세션에 조건 블록 하나를 더한다 (#222). 앞 조건은 정해 둔 코드를 그대로 써서 다시 판정하지 않는다. block은 분해 결과 모양이다."""
     prior = sessions[session_id]
     decomposed, result = prior["decomposed"], prior["result"]
-    added = match({"blocks": [copy.deepcopy(block)]})["blocks"]
+    block, added = copy.deepcopy(block), match({"blocks": [copy.deepcopy(block)]})["blocks"]
     return changed(session_id, f"{label}만 보기", {**result, "blocks": [*result["blocks"], *added], "notes": [], "names": []},
-                   {"decomposed": {**decomposed, "blocks": [*decomposed["blocks"], block]}, "decided": prior["decided"]}, sessions)
+                   {"decomposed": {**decomposed, "blocks": [*decomposed["blocks"], block]}, "decided": prior["decided"]}, sessions, **chosen_sort(prior))
+
+
+def chosen_sort(prior):
+    """버튼으로 고른 정렬 기준. 버튼으로 조건을 바꿀 때는 이어 가고, 새로 물으면 기본 순서로 돌아간다."""
+    return {"sort": key} if (key := prior["result"].get("sort")) else {}
 
 
 def sort(session_id, key, question, sessions):

@@ -456,6 +456,8 @@ def relaxed(searched, session, today, deadline):
     if found is None or found >= (facets.FEW if finding else 1):
         return {"conditions": [], "near": []}
 
+    kept = set(person_ids(searched["rows"]))
+
     def one(change):
         if monotonic() > deadline:
             return None
@@ -475,6 +477,9 @@ def relaxed(searched, session, today, deadline):
                 if (searched_again := running.result()) is None:
                     continue
                 query, rows = searched_again
+                # 프로젝트의 도메인이 고객사의 도메인과 다르면 넓혀도 지금 결과가 빠진다. "전체로 보기"가 아니라서 안 보여 준다
+                if change["broader"] and not kept <= set(person_ids(rows)):
+                    continue
                 # 풀어도 그대로면 고를 까닭이 없다. 0명일 때 빼기만은 남긴다. 하나를 빼고 나서 더 뺄 수 있다
                 if headcount(query["answer_shape"], rows) > found or not (found or change["broader"]):
                     got.append((change, query, rows))
@@ -482,7 +487,7 @@ def relaxed(searched, session, today, deadline):
         log.warning("조건별 인원을 세지 못함: %s", type(e).__name__)
     return {"conditions": [{"key": c["key"], "label": c["label"], "broader": c["broader"], "total": headcount(query["answer_shape"], rows)}
                            for c, query, rows in got],
-            "near": nearby(got, person_ids(searched["rows"]), today) if finding else []}
+            "near": nearby(got, kept, today) if finding else []}
 
 
 def nearby(got, found, today):

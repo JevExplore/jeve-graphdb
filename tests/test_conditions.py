@@ -107,6 +107,8 @@ def test_partner_goes_with_the_whole_block():
 @pytest.mark.parametrize("block, label", [
     ({"type": "participation", "period": {"kind": "current"}}, "지금 참여 중"),
     ({"type": "participation", "negate": True}, "프로젝트 이력 제외"),
+    ({"type": "participation", "negate": True, "period": {"kind": "current"}}, "지금 투입 가능"),
+    ({"type": "participation", "negate": True, "client": texts("SKT"), "period": {"kind": "current"}}, "SKT · 지금 참여 중 제외"),
     ({"type": "participation", "project": {"text": "KEPLA 2차", "conditions": "2차"}}, "KEPLA 2차"),
     ({"type": "participation", "project": {"text": "KEPLA", "conditions": "22년"},
       "period": {"kind": "range", "from": "2022-01-01", "to": "2022-12-31"}}, "KEPLA 22년"),

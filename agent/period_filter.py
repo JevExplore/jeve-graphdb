@@ -26,9 +26,10 @@ def targets(blocks):
 
 
 def asked(blocks):
-    """질문에 기간이 있는 블록이 있는지. 입사 시기(hire_period)의 기간은 이력 기간이 아니라 안 본다."""
+    """질문에 기간이 있는 블록이 있는지. 입사 시기(hire_period)의 기간은 이력 기간이 아니라 안 본다.
+    "지금 투입 중이 아닌"은 지금만 보는 조건이라, 다른 이력을 어느 기간에서 찾을지는 정하지 않는다."""
     for b in blocks:
-        if b.get("type") == "hire_period":
+        if b.get("type") == "hire_period" or (b.get("negate") and (b.get("period") or {}).get("kind") == "current"):
             continue
         if b.get("period"):
             return True
