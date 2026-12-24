@@ -825,9 +825,13 @@ def test_add_and_sort_keep_conditions(model, judge):
     assert more["result"]["blocks"][-1]["tech"]["values"][0]["method"] == "name"
     by_name = pipeline.sort(more["session"], "name", "이름순으로 보기", pipeline.SESSIONS)
     assert by_name["result"]["blocks"] == more["result"]["blocks"] and by_name["result"]["sort"] == "name"
-    assert "sort" not in pipeline.add(by_name["session"], "Java 써 본 사람", java, pipeline.SESSIONS)["result"]
+    # 고른 순서는 버튼으로 조건을 더하거나 뺄 때 이어 가고, 새로 물으면 기본 순서로 돌아간다
+    assert pipeline.add(by_name["session"], "Java 써 본 사람", java, pipeline.SESSIONS)["result"]["sort"] == "name"
+    assert pipeline.refine(by_name["session"], "1", pipeline.SESSIONS)["result"]["sort"] == "name"
+    assert "sort" not in pipeline.refine(more["session"], "1", pipeline.SESSIONS)["result"]
     assert len(calls) == 1 and len(judged) == asked
-    pipeline.ask("그중 SKT만", previous_id=by_name["session"])  # 순서만 바꾼 것은 앞 질문으로 넘기지 않는다
+    again = pipeline.ask("그중 SKT만", previous_id=by_name["session"])  # 순서만 바꾼 것은 앞 질문으로 넘기지 않는다
+    assert "sort" not in again["result"]
     question, before = calls[1][1]
     assert question == "Java 써 본 사람만 보기" and [sorted(b) for b in before["blocks"]][-1] == ["negate", "tech", "type"]
 
