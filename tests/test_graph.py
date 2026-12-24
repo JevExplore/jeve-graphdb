@@ -544,7 +544,7 @@ def test_graph_query_all_scope_excludes_hidden_from_items_and_evidence():
         }
 
     def fake_ev(result, ids, today, excluded=()):
-        assert ids == ["V0071", "V0200"]
+        assert ids == ["V0200", "V0071"]  # 이력이 없으면 이름순
         assert set(excluded) == {"V0090"}
         return ({
             "nodes": [
@@ -581,10 +581,10 @@ def test_graph_query_all_scope_excludes_hidden_from_items_and_evidence():
         build_evidence=fake_ev,
     )
     assert got["scope"] == "all"
-    assert [i["person_id"] for i in got["items"]] == ["V0071", "V0200"]
-    assert [i["in_result"] for i in got["items"]] == [True, False]
-    assert got["items"][0]["label"] == "이성진 — 김민수와 협업"
-    assert got["items"][0]["edge_ids"] == ["V0067-WORKED_WITH-V0071"]
+    assert [i["person_id"] for i in got["items"]] == ["V0200", "V0071"]
+    assert [i["in_result"] for i in got["items"]] == [False, True]
+    assert got["items"][1]["label"] == "이성진 — 김민수와 협업"
+    assert got["items"][1]["edge_ids"] == ["V0067-WORKED_WITH-V0071"]
     assert "V0090" not in {n["id"] for n in got["evidence"]["nodes"]}
     assert all("V0090" not in (e["source"], e["target"]) for e in got["evidence"]["edges"])
     assert result_mod.TRUNCATED in got["notes"]
