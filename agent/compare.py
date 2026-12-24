@@ -70,7 +70,7 @@ def dated(lines, until):
 
 
 def rows(known, kind, people, levels, until):
-    """{"total", "rows"}. 여럿이 한 것, 많이 한 것부터. 사람마다 가장 많이 한 것은 혼자 한 것이라도 넣는다."""
+    """{"total", "rows"}. 여럿이 한 것, 많이 한 것부터(최근 경험을 더 쳐 준다). 사람마다 개월 수가 가장 많은 것은 혼자 한 것이라도 넣는다."""
     recent, table, cells, amount = settings().recent_years, known.table, {}, {}
     mine = set().union(*(table.of.get(p, ()) for p in people))
     for code in {code for i in mine for k, code in table.lines[i].values if k == kind} | {code for _, code in levels}:
@@ -87,7 +87,7 @@ def rows(known, kind, people, levels, until):
     def rank(code):
         return -len(amount[code]), -sum(amount[code].values()), known.names[kind, code], code
     order = sorted(amount, key=rank)
-    best = [min((c for c in order if p in amount[c]), key=lambda c: (-amount[c][p], rank(c)), default=None) for p in people]
+    best = [min((c for c in order if p in amount[c]), key=lambda c: (-(cells[c, p]["months"] or 0), rank(c)), default=None) for p in people]
     kept = set([c for c in dict.fromkeys(best + order) if c is not None][:ROWS])
     return {"total": len(order), "rows": [{"name": known.names[kind, c], "cells": [cells.get((c, p)) for p in people]} for c in order if c in kept]}
 

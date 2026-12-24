@@ -97,6 +97,32 @@ def test_long_list_keeps_everyones_best(monkeypatch):
     assert [r["name"] for r in tech["rows"]][-1] == KAFKA
 
 
+def test_long_past_work_is_not_cut(monkeypatch):
+    """화면에는 개월 수가 보이니, 예전 일이라 무게가 작아도 가장 오래 한 것이 빠지면 안 된다."""
+    codes = [f"S{i}" for i in range(10, 22)]
+    hold(monkeypatch, worked("V1", "P1", "2000-01-01", "2009-12-31", tech=[KAFKA]), worked("V1", "P1", "2026-01-01", "2026-06-30", tech=codes),
+         worked("V2", "P2", "2026-01-01", "2026-06-30", tech=codes), names=[*NAMES, *({"label": "Skill", "id": c, "name": c} for c in codes)])
+    got = table(compared("V1", "V2"), "tech")
+    assert got[KAFKA][0]["months"] == 120 and len(got) == compare.ROWS
+
+
+def test_shared_rows_first(monkeypatch):
+    hold(monkeypatch, worked("V1", "P1", "2016-01-01", "2026-06-30", tech=[JAVA]), *(worked(p, "P2", "2026-01-01", "2026-03-31", tech=[KAFKA]) for p in ("V1", "V2")))
+    assert list(table(compared("V1", "V2"), "tech")) == [KAFKA, JAVA]
+
+
+def test_together_stops_today(monkeypatch):
+    hold(monkeypatch, *(worked(p, "P1", "2026-09-01", "2028-12-31") for p in ("V1", "V2")))
+    assert compared("V1", "V2")["together"][0]["months"] == 3
+
+
+def test_level_only_for_skills(monkeypatch):
+    """기술과 역할의 코드가 같아도 숙련도가 다른 표로 새지 않는다."""
+    hold(monkeypatch, worked("V1", "P1", "2024-01-01", "2024-12-31", [PM]))
+    assert table(compared("V1", "V2", skills=[("V2", PM, "상")]), "role")[PM] == [
+        {"months": 12, "ongoing": False, "last": "2024-12", "level": None}, None]
+
+
 def test_cells_follow_people(monkeypatch):
     """누구를 먼저 골라도 줄은 같고 칸만 따라 움직인다."""
     rng = random.Random(226)
