@@ -6,6 +6,7 @@
 """
 import json
 
+from query_normalization import cache
 from query_normalization.decompose import MODEL, default_client
 from text2cypher.period import expand
 from text2cypher.prompt import SYSTEM_PROMPT
@@ -27,12 +28,16 @@ def client():
 def generate_cypher(message, llm=None, model=MODEL):
     """(Cypher 문장, 사용량). llm은 테스트에서 가짜 클라이언트를 넣을 때 쓴다.
     기간 필터 표시(PERIOD_OK)는 여기서 식으로 바꿔서, 서비스와 평가가 같은 Cypher를 실행하고 저장한다 (#185)."""
-    response = (llm or client()).responses.create(
-        model=model,
-        instructions=SYSTEM_PROMPT,
-        input=message,
-        text=TEXT_FORMAT,
-        store=False,
-        service_tier="priority",
-    )
-    return expand(json.loads(response.output_text)["cypher"]), response.usage
+    def call():
+        response = (llm or client()).responses.create(
+            model=model,
+            instructions=SYSTEM_PROMPT,
+            input=message,
+            text=TEXT_FORMAT,
+            store=False,
+            service_tier="priority",
+        )
+        return response.output_text, response.usage
+
+    text, usage = cache.answer(call, model, SYSTEM_PROMPT, TEXT_FORMAT, message)
+    return expand(json.loads(text)["cypher"]), usage

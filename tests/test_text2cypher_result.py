@@ -1,7 +1,7 @@
 """Text2Cypher 결과 모양 (이슈 #28). Neo4j 없이 돈다."""
 import pytest
 
-from text2cypher.result import SHOW_ROWS, BadShape, no_answer, shaped
+from text2cypher.result import SHOW_ROWS, BadShape, asked_order, in_order, no_answer, shaped
 
 FIND = {"type": "find"}
 
@@ -25,6 +25,32 @@ def test_client_table():
 def test_rows_cut_for_screen():
     out = shaped(people(SHOW_ROWS + 20), FIND, total=SHOW_ROWS + 20)
     assert len(out["rows"]) == SHOW_ROWS and out["total"] == SHOW_ROWS + 20
+
+
+FOUND = "MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name"
+
+
+@pytest.mark.parametrize("cypher, asked", [
+    (FOUND, False),
+    (f"{FOUND} ORDER BY person_id", False),
+    (f"{FOUND}\nORDER BY p.id ASC LIMIT 5;", False),
+    (f"{FOUND}, 1 AS days order by days DESC, person_id", True),
+    (f"{FOUND} ORDER BY person_id DESC", True),
+    # 가운데 정렬이나 서브쿼리 안의 정렬은 결과 순서가 아니다
+    ("MATCH (p)-[r]->() WITH p, r ORDER BY r.start RETURN p.id AS person_id, p.name AS person_name ORDER BY person_id", False),
+    ("MATCH (p) RETURN p.id AS person_id, p.name AS person_name, COLLECT { MATCH (p)-[r]->(j) RETURN j.name ORDER BY r.start } AS projects", False),
+])
+def test_asked_order(cypher, asked):
+    assert asked_order(cypher) == asked
+
+
+def test_people_in_name_order_unless_asked():
+    """질문에 순서가 없으면 사람 코드순 대신 이름순 (#215). 사람 표가 아니면 그대로."""
+    rows = [{"person_id": "V1", "person_name": "하늘"}, {"person_id": "V2", "person_name": "가람"}, {"person_id": "V3", "person_name": None}]
+    assert [r["person_id"] for r in in_order(rows, f"{FOUND} ORDER BY person_id")] == ["V3", "V2", "V1"]
+    assert in_order(rows, f"{FOUND} ORDER BY person_name DESC") == rows
+    clients = [{"client_id": "C2", "client_name": "나"}, {"client_id": "C1", "client_name": "가"}]
+    assert in_order(clients, "RETURN c.id AS client_id") == clients and in_order([], FOUND) == []
 
 
 def test_count_value():
