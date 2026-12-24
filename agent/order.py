@@ -1,9 +1,11 @@
 """검색 결과의 순서를 정한다 (#215). 처음 검색, 기간 탭, 기록 다시 열기, 그래프에서 다시 묻기가 모두 arrange를 쓴다.
+화면에서 정렬 기준을 고르면(#222) result의 sort에 그 key가 있다 (agent/facets.py).
 
 - recommended: 이력으로 잴 조건이 있는 사람 찾기. 사람마다 이유(reasons)와 약한 점(weak)을 붙인다
 - hire, career: 잴 조건 없이 입사일이나 경력으로 찾은 결과. 조건을 더 넉넉히 채운 사람부터
 - question: 질문이 순서를 정한 결과 (순위, 정렬을 물은 Text2Cypher)
-- name: 나머지. 추천 계산이 실패하거나 이력을 아직 못 읽었을 때도 이름순이다
+- experience: 화면에서 고른 기술, 역할 등의 경험순. 추천순과 같은 식이고 조건이 그 하나다
+- name: 나머지와 이름순을 고른 결과. 추천 계산이 실패하거나 이력을 아직 못 읽었을 때도 이름순이다
 """
 import logging
 from datetime import date
@@ -11,7 +13,8 @@ from statistics import median
 from typing import NamedTuple
 
 from agent import history
-from agent.ranking import Ranking, flat, months
+from agent.facets import FREE, NAME, value_of
+from agent.ranking import Condition, Ranking, flat, months
 from cypher_conversion.build import and_blocks
 from cypher_conversion.graph_format import as_date
 from text2cypher.result import SHOW_ROWS, asked_order, by_name, is_people
@@ -25,11 +28,17 @@ def arrange(rows, result, today):
     if shape != "find":
         return rows, "question" if shape == "top_n" else None
     try:
-        if known := history.current():
+        if (known := history.current()) and (sort := result.get("sort")) != NAME:
+            until = as_date(today).toordinal() + 1
+            if sort and (value := value_of(sort, known.names)):
+                chosen = Condition(known.names[value], known.table.people(known.table.by.get(value, ()), until))
+                return recommended(rows, [chosen], until), "experience"
+            # 투입 가능한 사람 먼저: 그 안의 순서는 그대로 둔다
+            later = (lambda person: history.busy_until(known.table, person, until) is not None) if sort == FREE else (lambda _: False)
             if found := history.conditions(result["blocks"], known.table, today):
-                return recommended(rows, found, as_date(today).toordinal() + 1), "recommended"
-            if dated := by_date(rows, result["blocks"], known):
-                return dated
+                return recommended(rows, found, until, later), "recommended"
+            rows, order = by_date(rows, result["blocks"], known) or (by_name(rows), "name")
+            return sorted(rows, key=lambda r: later(r["person_id"])), order
     except Exception as e:  # 순서 때문에 이미 찾은 결과를 버리지 않는다
         log.warning("추천순을 계산하지 못함: %s", type(e).__name__)
     return by_name(rows), "name"
@@ -56,11 +65,12 @@ def by_date(rows, blocks, known):
     return sorted(by_name(rows), key=key), basis
 
 
-def recommended(rows, found, until):
+def recommended(rows, found, until, later=lambda _: False):
+    """추천순으로 세우고 이유를 붙인 줄. later가 참인 사람은 뒤로 보낸다."""
     by_id = {r["person_id"]: r for r in rows}
     names = {i: r.get("person_name") or "" for i, r in by_id.items()}
     ranking = Ranking(found, until)
-    scores = ranking.order(by_id, name=names.get)
+    scores = sorted(ranking.order(by_id, name=names.get), key=lambda s: later(s.person))
     usual = [usually(c, spans) for c, spans in zip(found, ranking.spans)]
     shown = [{**by_id[s.person], **explain(s, ranking, usual)} for s in scores[:SHOW_ROWS]]  # 이유는 화면에 보일 사람만
     return shown + [by_id[s.person] for s in scores[SHOW_ROWS:]]

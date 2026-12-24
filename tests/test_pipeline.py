@@ -760,7 +760,8 @@ def test_continue_ignores_words_in_earlier_name(model):
 
 
 def removals(session):
-    return {c["key"]: c["label"] for c in pipeline.removable(pipeline.SESSIONS[session])}
+    """빼기만. 고객사 넓히기는 test_refine_widens_client에서 본다."""
+    return {c["key"]: c["label"] for c in pipeline.removable(pipeline.SESSIONS[session]) if not c["broader"]}
 
 
 def test_refine_drops_one_condition(model):
@@ -794,6 +795,45 @@ def test_only_condition_is_not_removable(model):
     _, outputs = model
     outputs.append(output(SKT, shape={"type": "count"}))
     assert removals(pipeline.ask("SKT 프로젝트 한 사람 몇 명")["session"]) == {}
+
+
+def test_refine_widens_client(model):
+    """고객사를 그 도메인으로 넓힌다 (#222). 이어지는 질문도 넓힌 조건에서 이어진다."""
+    _, outputs = model
+    outputs.append(output({**SKT, "role": {"match": "any", "texts": ["PM"]}}))
+    first = pipeline.ask("SKT PM")["session"]
+    [wide] = [c for c in pipeline.removable(pipeline.SESSIONS[first]) if c["broader"]]
+    assert (wide["key"], wide["label"], wide["broader"]) == ("0.wider", "SKT", "통신")
+    got = pipeline.refine(first, "0.wider", pipeline.SESSIONS)
+    [block] = got["result"]["blocks"]
+    assert got["result"]["question"] == "SKT 대신 통신 전체로 보기" and "client" not in block and block["role"]["values"][0]["text"] == "PM"
+    assert block["domain"]["values"][0]["codes"] == ["D0001"]
+    assert pipeline.SESSIONS[got["session"]]["decomposed"]["blocks"][0]["domain"] == {"match": "any", "texts": ["통신"]}
+
+
+def test_add_and_sort_keep_conditions(model, judge):
+    """조건을 더하거나 순서만 바꿔도 앞 조건의 코드는 그대로고 LLM, Jev를 부르지 않는다 (#222)."""
+    calls, outputs = model
+    judged, answers = judge
+    outputs += [output({**SKT, "project": {"text": "KEPLA"}}), output(SKT, mode="continue")]
+    answers.append({"noul": 0.9})
+    first = pipeline.ask("SKT의 KEPLA 한 사람")
+    asked = len(judged)
+    java = {"type": "participation", "negate": False, "tech": {"match": "all", "texts": ["Java"]}}
+    more = pipeline.add(first["session"], "Java 써 본 사람", java, pipeline.SESSIONS)
+    assert more["result"]["blocks"][:-1] == first["result"]["blocks"] and more["result"]["question"] == "Java 써 본 사람만 보기"
+    assert more["result"]["blocks"][-1]["tech"]["values"][0]["method"] == "name"
+    by_name = pipeline.sort(more["session"], "name", "이름순으로 보기", pipeline.SESSIONS)
+    assert by_name["result"]["blocks"] == more["result"]["blocks"] and by_name["result"]["sort"] == "name"
+    # 고른 순서는 버튼으로 조건을 더하거나 뺄 때 이어 가고, 새로 물으면 기본 순서로 돌아간다
+    assert pipeline.add(by_name["session"], "Java 써 본 사람", java, pipeline.SESSIONS)["result"]["sort"] == "name"
+    assert pipeline.refine(by_name["session"], "1", pipeline.SESSIONS)["result"]["sort"] == "name"
+    assert "sort" not in pipeline.refine(more["session"], "1", pipeline.SESSIONS)["result"]
+    assert len(calls) == 1 and len(judged) == asked
+    again = pipeline.ask("그중 SKT만", previous_id=by_name["session"])  # 순서만 바꾼 것은 앞 질문으로 넘기지 않는다
+    assert "sort" not in again["result"]
+    question, before = calls[1][1]
+    assert question == "Java 써 본 사람만 보기" and [sorted(b) for b in before["blocks"]][-1] == ["negate", "tech", "type"]
 
 
 def test_removed_name_asked_again_must_be_kept(model):

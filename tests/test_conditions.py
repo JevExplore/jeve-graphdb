@@ -40,6 +40,26 @@ def test_limit_goes_alone_or_with_its_only_name():
     assert [c["blocks"] for c in removals([java])] == [[{"type": "participation", "tech": texts("자바", match="all")}], []]
 
 
+def test_client_widens_to_its_domain():
+    """넓힐 수 있는 고객사 조건만. 나머지 칸은 그대로 둔다 (#222)."""
+    def wide(block):
+        return [(c["key"], c["label"], c["broader"], c["blocks"]) for c in removals([block], {"SKT": "통신", "KT": "통신", "NH": "금융"}.get) if c["broader"]]
+
+    assert wide(SKT_PM) == [("0.wider", "SKT", "통신", [{"type": "participation", "negate": False, "role": texts("PM"), "domain": texts("통신")}])]
+    either = {"type": "participation", "client": texts("SKT", "KT", "NH")}
+    assert wide(either) == [("0.wider", "SKT 또는 KT 또는 NH", "통신 또는 금융", [{"type": "participation", "domain": texts("통신", "금융")}])]
+    for block in ({**SKT_PM, "domain": texts("금융")}, {**SKT_PM, "project": {"text": "KEPLA"}}, {**SKT_PM, "client": texts("SKT", "KT", match="all")},
+                  {**SKT_PM, "client": texts("모르는 회사")}, {**SKT_PM, "negate": True}, {**SKT_PM, "client": None}):
+        assert wide({k: v for k, v in block.items() if v is not None}) == []
+
+
+def test_softer_conditions_go_first():
+    """기간 → 횟수 → 고객사 넓히기 → 이름 조건 차례로 풀어 본다 (#222)."""
+    block = {**SKT_PM, "min_count": 3, "period": {"kind": "recent_years", "value": 3}}
+    found = removals([block, {"type": "hire_period", "min_years": 5}], lambda _: "통신")
+    assert [c["key"] for c in sorted(found, key=lambda c: c["step"])] == ["0.period", "0.count", "1", "0.wider", "0.client", "0.role"]
+
+
 def test_or_group_and_negated_block_go_whole():
     """"또는"의 한쪽이나 부정 조건의 일부만 빼면 사람이 오히려 줄어든다."""
     either = [{"type": "participation", "or_group": 1, "role": texts("PM")}, {"type": "has_skill", "or_group": 1, "tech": texts("자바")}]
@@ -87,6 +107,8 @@ def test_partner_goes_with_the_whole_block():
 @pytest.mark.parametrize("block, label", [
     ({"type": "participation", "period": {"kind": "current"}}, "지금 참여 중"),
     ({"type": "participation", "negate": True}, "프로젝트 이력 제외"),
+    ({"type": "participation", "negate": True, "period": {"kind": "current"}}, "지금 투입 가능"),
+    ({"type": "participation", "negate": True, "client": texts("SKT"), "period": {"kind": "current"}}, "SKT · 지금 참여 중 제외"),
     ({"type": "participation", "project": {"text": "KEPLA 2차", "conditions": "2차"}}, "KEPLA 2차"),
     ({"type": "participation", "project": {"text": "KEPLA", "conditions": "22년"},
       "period": {"kind": "range", "from": "2022-01-01", "to": "2022-12-31"}}, "KEPLA 22년"),

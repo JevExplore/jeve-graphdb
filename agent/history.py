@@ -6,6 +6,7 @@
 조건에 맞는 사람은 검색이 이미 찾았다. 여기서는 그 사람들이 조건에 맞는 일을 언제 얼마나 했는지만 센다.
 """
 import logging
+import math
 from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -28,6 +29,9 @@ PRE_HIRE = ("stage", "pre_hire")  # 입사 전 이력 줄에 붙는 값
 END_ONLY = ("stage", "end_only")  # 끝난 날만 아는 줄에 붙는 값
 SHOWN = 3  # 값이 여럿인 조건("백엔드"는 기술 16개)에서 이름을 보여 줄 개수
 
+FACETS = ("role", "tech", "client", "domain")  # 결과를 나누는 기준으로 쓰는 종류 (agent/facets.py). 프로젝트와 사업은 이름이 길고 고객사와 겹쳐 뺀다
+LABELS = {"Role": "role", "Skill": "tech", "Client": "client", "Domain": "domain"}
+
 PEOPLE = "MATCH (p:Person) RETURN p.id AS id, p.name AS name, p.ax_start_year AS hire, p.start_year AS career"
 PROJECTS = """MATCH (j:Project)
 RETURN j.id AS id, j.start AS start, j.end AS end, [(j)-[:FOR_CLIENT]->(c:Client) | c.id] AS client,
@@ -36,6 +40,8 @@ LINE = """p.id AS person, r.participation_id AS id, r.start AS start, r.end AS e
        r.role_ids AS role, r.tech_ids AS tech"""
 IN_HOUSE = f"MATCH (p:Person)-[r:PARTICIPATED_IN]->(j:Project) RETURN {LINE}, j.id AS project"
 BEFORE = f"MATCH (p:Person)-[r:PRE_HIRE_SERVED]->(c:Client) RETURN {LINE}, c.id AS client, r.domain_id AS domain"
+
+NAMES = "MATCH (n) WHERE n:Role OR n:Skill OR n:Client OR n:Domain RETURN labels(n)[0] AS label, n.id AS id, coalesce(n.official_name, n.name) AS name"
 
 log = logging.getLogger(__name__)
 
@@ -49,15 +55,17 @@ class Person(NamedTuple):
 class History(NamedTuple):
     people: dict  # 사람 코드 → Person
     table: Table
+    names: dict = {}  # (종류, 코드) → 화면에 보여 줄 이름
+    has: dict = {}  # 사람 코드 → 사내 이력에 나온 (종류, 코드). 참여 조건 하나를 더했을 때 남을 사람을 세는 데 쓴다
 
 
 # ---------------------------------------------------------------- 읽기
 
 def read():
-    return history(*(run_cypher(cypher, {}, timeout=READ_TIMEOUT_SECONDS) for cypher in (PEOPLE, PROJECTS, IN_HOUSE, BEFORE)))
+    return history(*(run_cypher(cypher, {}, timeout=READ_TIMEOUT_SECONDS) for cypher in (PEOPLE, PROJECTS, IN_HOUSE, BEFORE, NAMES)))
 
 
-def history(people, projects, in_house, before):
+def history(people, projects, in_house, before, names=()):
     """그래프에서 읽은 줄 → History. 고객사, 도메인, 사업은 검색과 같게 프로젝트 것을 본다."""
     people = {r["id"]: Person(r["name"] or "", *(r[k] and as_date(r[k]) for k in ("hire", "career"))) for r in people}
     places = {r["id"]: r for r in projects}
@@ -66,11 +74,14 @@ def history(people, projects, in_house, before):
         place = places[r["project"]]
         at = {"project": [r["project"]], **{kind: place[kind] for kind in ("program", "client", "domain")}}
         lines.append(line(r, r["project"], at, day(place["start"]), day(place["end"], 1)))
+    has = {}
+    for one in lines:  # 아직 사내 이력뿐이다
+        has.setdefault(one.person, set()).update(value for value in one.values if value[0] in FACETS)
     for r in before:
         known = people.get(r["person"]) or Person("", None, None)
         at = {"client": [r["client"]], "domain": [r["domain"]]}
         lines.append(line(r, r["id"], at, day(known.career), day(known.hire), PRE_HIRE))
-    return History(people, Table(lines))
+    return History(people, Table(lines), {(LABELS[r["label"]], r["id"]): r["name"] for r in names if r["name"]}, has)
 
 
 def line(row, work, at, opened, closed, *marks):
@@ -139,6 +150,26 @@ def current():
     return held and held[1]
 
 
+# ---------------------------------------------------------------- 지금 하는 일
+
+def busy_until(table, person, until):
+    """지금 하는 사내 일이 끝나는 날의 다음 날. 끝을 모르면 math.inf, 지금 하는 일이 없으면 None. 기준은 검색의 "지금 참여 중"과 같다."""
+    mine = (table.lines[i] for i in table.of.get(person, ()))
+    return max((line.end or math.inf for line in mine if ongoing(line, until)), default=None)
+
+
+def ongoing(line, until):
+    return PRE_HIRE not in line.values and line.start is not None and line.start < until and (line.end is None or line.end > until)
+
+
+def busy(person, today):
+    """화면에 보여 줄 말 ("2027-03까지 투입 예정"). 지금 하는 일이 없거나 이력을 아직 못 읽었으면 None."""
+    if not (known := current()):
+        return None
+    end = busy_until(known.table, person, as_date(today).toordinal() + 1)
+    return None if end is None else "투입 중" if end == math.inf else f"{date.fromordinal(end - 1):%Y-%m}까지 투입 예정"
+
+
 # ---------------------------------------------------------------- 조건 블록 → 맞는 이력
 
 def conditions(blocks, table, today):
@@ -169,17 +200,25 @@ def either(parts, complete):
                      mixed=not complete or (not windowed and any(p.windowed for p in parts)))
 
 
+def measurable(block):
+    """이력으로 잴 수 있는 조건인지. 사람을 거르기만 하는 조건(제외, 이하, 입사일, 사람 지정)은 아니다."""
+    if block.get("negate") or any(block.get(k) is not None for k in UPPER):
+        return False
+    kind = block["type"]
+    if kind == "compare":
+        return measurable({**block["left"], "type": "participation"})
+    return kind == "worked_with" or (kind in ("participation", "pre_hire", "has_skill", "program_all_stages") and any(block.get(k) for k in KINDS))
+
+
 def measured(block, table, until):
     """블록 하나에서 잴 조건들. 없으면 빈 목록."""
-    if block.get("negate") or any(block.get(k) is not None for k in UPPER):
+    if not measurable(block):
         return []
     kind = block["type"]
     if kind == "compare":  # 더 길어야 하는 쪽을 잰다
         return measured({**block["left"], "type": "participation"}, table, until)
     if kind == "worked_with":
         return [Condition(f"{text(block['person'])}님과 같이", together(block, table, until))]
-    if not any(block.get(k) for k in KINDS) or kind not in ("participation", "pre_hire", "has_skill", "program_all_stages"):
-        return []
     if kind == "has_skill" and block["tech"].get("match") == "all":  # 둘 다 할 줄 알면 되고, 한 프로젝트에서 같이 썼을 필요는 없다
         return [Condition(text(v), table.people(matching({"tech": v}, table), until)) for v in block["tech"]["values"]]
     ids = matching(block, table)
@@ -207,8 +246,7 @@ def within(period, ids, table, until):
         return ids, None
     lines = table.lines
     if period["kind"] == "current":  # 지금 하는 일은 시작부터 센다
-        return {i for i in ids if PRE_HIRE not in lines[i].values and lines[i].start is not None and lines[i].start < until
-                and (lines[i].end is None or lines[i].end > until)}, None
+        return {i for i in ids if ongoing(lines[i], until)}, None
     if period["kind"] == "recent_years":
         window = months_before(date.fromordinal(until - 1), to_months(period["value"])).toordinal(), until
     else:

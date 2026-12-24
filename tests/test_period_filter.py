@@ -133,6 +133,12 @@ def test_filterable():
     assert filterable(query(block("has_skill", tech=any_of(v("S0036"))))) == "no_history"
     assert filterable(query({**part(client=any_of(v(SHINHAN))), "negate": True})) == "no_history"
     assert filterable(query(part(client=any_of(v(SHINHAN)), period={"kind": "range", "from": "2018-01-01"}))) == "asked_period"
+    # "지금 투입 중이 아닌"은 다른 이력을 언제에서 찾을지 정하지 않는다
+    busy = {"type": "participation", "negate": True, "period": {"kind": "current"}}
+    assert filterable(query(part(client=any_of(v(SHINHAN))), busy)) is None
+    assert filterable(query(busy)) == "no_history"
+    assert filterable(query(part(client=any_of(v(SHINHAN))), {**busy, "period": {"kind": "range", "from": "2018-01-01"}})) == "asked_period"
+    assert filterable(query(part(client=any_of(v(SHINHAN)), period={"kind": "current"}))) == "asked_period"
     # 입사 시기의 기간은 질문 이력 기간이 아니다
     assert filterable(query(part(client=any_of(v(SHINHAN))),
                             block("hire_period", period={"kind": "range", "from": "2020-01-01"}))) is None
