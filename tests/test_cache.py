@@ -92,7 +92,9 @@ def test_only_answers_that_led_to_a_search_are_kept(searching):
 @pytest.mark.usefixtures("fixed_names")
 @pytest.mark.parametrize("shape, found, saved", [
     ({"type": "find"}, [], 0), ({"type": "count"}, [{"count": 0}], 0), ({"type": "count"}, [{"count": 3}], 1),
-    ({"type": "group_count", "by": "role"}, [], 1),  # 인원이 답이 아닌 질문은 결과가 비어도 잘못 나눈 것으로 보지 않는다
+    ({"type": "group_count", "by": "role"}, [], 0), ({"type": "group_count", "by": "role"}, [{"id": "R1", "name": "PM", "count": 2}], 1),
+    ({"type": "aggregate", "func": "avg", "field": "days"}, [{"value": None, "people": 0}], 0),
+    ({"type": "aggregate", "func": "avg", "field": "days"}, [{"value": 30.0, "people": 4}], 1),
 ])
 def test_nobody_found_is_not_kept(searching, monkeypatch, shape, found, saved):
     """0명이면 잘못 나눈 탓일 수 있다. 저장하면 다음 사람도 하루 동안 0명을 본다."""
@@ -155,11 +157,12 @@ CYPHER = "MATCH (p:Person) RETURN p.id AS person_id, p.name AS person_name ORDER
 
 
 @pytest.mark.usefixtures("fixed_names")
-@pytest.mark.parametrize("rows, calls, saved", [([{"person_id": "V0001", "person_name": "이름"}], 2, 2), ([], 4, 0)])
+@pytest.mark.parametrize("rows, calls, saved", [([{"person_id": "V0001", "person_name": "이름"}], 2, 2), ([], 4, 0), ([{"count": 0}], 4, 0)])
 def test_text2cypher_question(searching, monkeypatch, rows, calls, saved):
     """질문 해석과 조회문 둘 다 다시 쓴다. 답이 안 나온 질문은 둘 다 저장하지 않는다. 조회문을 못 만든 게 해석 탓일 수 있어서."""
     store, model = searching
-    ordered = output(SKT, fallback={"reason": "ORDER"})
+    counting = rows == [{"count": 0}]
+    ordered = {**output(SKT, fallback={"reason": "ORDER"}), "answer_shape": {"type": "count" if counting else "find"}}
     model.outputs[:] = [ordered, {"cypher": CYPHER}, ordered, {"cypher": CYPHER}]
     monkeypatch.setattr("text2cypher.llm.client", lambda: model)
     ran = []

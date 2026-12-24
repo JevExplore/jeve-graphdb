@@ -236,7 +236,8 @@ def post_graph_query(
                 fallback_answer=answered,
                 build_evidence=related,
             )
-            llm_answers.settle(bool(found["items"]))
+            if found["items"]:  # 비어 있어도 사람을 숨겼거나 인원만 묻는 질문일 수 있어, 저장해 둔 답은 지우지 않는다
+                llm_answers.settle(True)
             return found
 
     got = dispatch(work, x_internal_token, required=REQUIRED)
@@ -341,8 +342,13 @@ def noted(got, user_id):
 def answered(result, today):
     """Text2Cypher 검색. 답이 나왔을 때만 질문 해석과 조회문을 저장한다 (#217)."""
     found = answer(result, today)
-    llm_answers.settle(found["status"] == "ok")
+    llm_answers.settle(found["status"] == "ok" and somebody(found["rows"]))
     return found
+
+
+def somebody(rows):
+    """맞는 사람이 있는 답인지. 사람 목록이나 항목별 세기는 줄이 있으면, 인원과 평균은 센 사람이 0이 아니면 있다."""
+    return bool(rows) and not (len(rows) == 1 and 0 in (rows[0].get("count"), rows[0].get("people")))
 
 
 def shown(got, sessions, today, deadline=None):
@@ -374,7 +380,7 @@ def shown(got, sessions, today, deadline=None):
         with timing.measure("query"):
             cypher, params = build_cypher(result, today)
             rows = run_cypher(cypher, params)
-        llm_answers.settle(headcount(result["answer_shape"], rows) != 0)
+        llm_answers.settle(somebody(rows))
         searched = {"shape": result["answer_shape"], "rows": rows[:SHOW_ROWS], "total": len(rows)}
         unavailable = filterable(result)
         periods = None
