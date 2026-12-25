@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from neo4j.exceptions import ClientError, DriverError, Neo4jError
 from pydantic import BaseModel, Field, model_validator
 
-from agent import examples, facets, graph, history, ranking, similar
+from agent import compare, examples, facets, graph, history, ranking, similar
 from agent.order import arrange, of_cypher
 from agent.period_filter import filterable, presets, with_period
 from agent.response import End, Ready
@@ -124,6 +124,17 @@ class GraphQuery(BaseModel):
 class SimilarTo(BaseModel):
     result_people: list[PersonCode] = Field(default_factory=list, max_length=500, description="지금 검색 결과의 사람. 이 중 비슷한 사람을 먼저 보여 준다")
     user_id: str = Field(max_length=128)
+
+
+class Comparison(BaseModel):
+    people: list[PersonCode] = Field(min_length=2, max_length=5, description="비교할 사람. 표의 칸이 이 순서로 온다")
+    user_id: str = Field(max_length=128)
+
+    @model_validator(mode="after")
+    def different(self):
+        if len(set(self.people)) < len(self.people):
+            raise ValueError("같은 사람이 두 번 들어 있다")
+        return self
 
 
 class Refine(BaseModel):
@@ -296,6 +307,12 @@ def post_similar(person_id: str, body: SimilarTo, x_internal_token: str | None =
             raise graph.NotFound(person_id)
         return {"people": found}
     return dispatch(work, x_internal_token, required=GRAPH_REQUIRED)
+
+
+@app.post("/graph/people/compare")
+def post_compare(body: Comparison, x_internal_token: str | None = Header(None)):
+    """고른 사람 2~5명 비교 (#226). 이력을 아직 못 읽었으면 502다."""
+    return dispatch(lambda: compare.compare(body.people, base_date()), x_internal_token, required=GRAPH_REQUIRED)
 
 
 def picked(body, sessions):
