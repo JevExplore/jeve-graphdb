@@ -47,7 +47,7 @@ def test_reopened_step_can_branch_on_graph(search, known):  # noqa: F811
     assert ids(branch) == ids(ask(search, LONGER, first["session_id"])) < ids(first)
     assert not ids(branch) <= ids(second)  # 제2금융 조건이 따라오지 않았다
 
-    again = ask(search, FINANCE, reopen(opened)["session_id"])  # 다시 연 결과의 기록도 똑같이 열린다
+    again = ask(search, FINANCE, reopen(first)["session_id"])  # 같은 기록을 한 번 더 열어도 앞에서 갈라 물은 게 남지 않는다
     assert ids(again) == ids(second)
 
 
