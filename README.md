@@ -198,13 +198,13 @@ PR마다, 그리고 `main`에 머지된 뒤에 CI가 ruff와 `pytest tests`를 �
 
 | 위치 | 내용 |
 |:---:|:---:|
-| `agent/` | FastAPI 서버, 세션, 응답 조립, 기간 필터 |
+| `agent/` | FastAPI 서버, 세션, 응답 조립, 기간 필터, 추천순과 버튼, 비슷한 인재, 비교 |
 | `query_normalization/` | 질문 분해, 코드 매칭, 프로젝트 후보, Jev 호출 |
 | `cypher_conversion/` | 조건 블록 → Cypher, 근거 그래프 |
 | `text2cypher/` | 블록 밖 질문의 Cypher 생성과 검사 |
 | `graph_load/` | RDS → Neo4j 적재, outbox 처리, 임베딩 |
 | `prompts/`, `schemas/` | 질문 분해·Text2Cypher 프롬프트, 분해 출력 스키마 |
-| `scripts/` | 질문 분해, 프로젝트 매칭, Text2Cypher 평가 |
+| `scripts/` | 질문 분해, 프로젝트 매칭, Text2Cypher 평가, 추천순 점검 |
 | `k8s/` | Neo4j StatefulSet, 에이전트, 전용 Redis, 재적재 CronJob과 수동 Job |
 
 </div>
