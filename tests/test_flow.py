@@ -5,7 +5,7 @@ import json
 import pytest
 
 from agent import history, server
-from tests.test_agent import call
+from tests.test_agent import call, refine
 from tests.test_recorded import CASES, mode, n_data, search  # noqa: F401  mode는 자동으로 걸리고 n_data는 mode가 쓴다
 
 JAVA, FINANCE, LONGER = (CASES[case_id]["question"] for case_id in ("R01", "R29", "R30"))  # R29, R30은 둘 다 R01에 이어 묻는 질문
@@ -35,20 +35,20 @@ def known(search, monkeypatch):  # noqa: F811
     monkeypatch.setattr(history, "_held", ("판", history.read()))
 
 
-def test_reopened_step_can_branch_on_graph(search, known):  # noqa: F811
-    """꼬리질문까지 한 뒤 첫 결과를 다시 열어 다른 꼬리질문을 하면, 마지막 결과가 아니라 다시 연 결과에서 이어진다."""
+def test_reopened_step_goes_on_from_its_own_conditions_on_graph(search, known):  # noqa: F811
+    """다시 연 결과는 그때의 조건에서 이어진다. 녹화 모드의 꼬리질문은 앞 질문의 글자만 봐서, 세션에 든 조건은 조건 빼기로 확인한다."""
     first = ask(search, JAVA)
     second = ask(search, FINANCE, first["session_id"])
-    opened = reopen(first)
-    assert opened["session_id"] != first["session_id"]
-    assert (ids(opened), opened["total"], opened["order"]) == (ids(first), first["total"], first["order"])
+    opened = reopen(second)
+    assert opened["session_id"] != second["session_id"]
+    assert (ids(opened), opened["total"], opened["order"]) == (ids(second), second["total"], "recommended")
 
-    branch = ask(search, LONGER, opened["session_id"])
-    assert ids(branch) == ids(ask(search, LONGER, first["session_id"])) < ids(first)
-    assert not ids(branch) <= ids(second)  # 제2금융 조건이 따라오지 않았다
+    status, less = refine(opened["session_id"], "1")  # 둘째 블록이 제2금융이다
+    assert status == 200 and less["question"] == "제2금융 조건 빼기"
+    assert ids(less) == ids(first) > ids(second)
 
-    again = ask(search, FINANCE, reopen(first)["session_id"])  # 같은 기록을 한 번 더 열어도 앞에서 갈라 물은 게 남지 않는다
-    assert ids(again) == ids(second)
+    branch = ask(search, LONGER, reopen(first)["session_id"])  # 꼬리질문을 한 뒤에도 첫 결과로 돌아가 다른 질문을 할 수 있다
+    assert ids(branch) < ids(first)
 
 
 def test_result_people_can_be_compared_on_graph(search, known):  # noqa: F811
@@ -56,7 +56,7 @@ def test_result_people_can_be_compared_on_graph(search, known):  # noqa: F811
     got = ask(search, JAVA)
     people, person = sorted(ids(got)), got["people"][0]["person_id"]
     detail = server.get_person_projects(person, "u1", session_id=got["session_id"], program_code=None, x_internal_token=None)
-    assert isinstance(detail, dict) and detail["person_id"] == person
+    assert isinstance(detail, dict) and detail["person_id"] == person and detail["history"]
 
     status, found = call(lambda body, **token: server.post_similar(person, body, **token), server.SimilarTo(result_people=people, user_id="u1"))
     assert status == 200 and len(found["people"]) == 5
