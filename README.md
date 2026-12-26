@@ -237,7 +237,7 @@ LLM_MODE=recorded DATA_DIR=/tmp/jeve-synthetic/n_data uvicorn agent.server:app -
 | `POST /search/replay` | 저장된 조회 쿼리로 지난 결과 다시 만들기 |
 | `GET /graph/nodes/{node_id}/neighbors` | 노드 이웃 펼치기 |
 | `POST /graph/query` | 결과 안에서 필터 조회 |
-| `GET /graph/people/{person_id}/projects` | 인물 참여 이력 |
+| `GET /graph/people/{person_id}/projects` | 인물 참여 이력과 지금 투입 상태 |
 | `POST /graph/people/{person_id}/similar` | 경력이 비슷한 사람 5명 |
 | `POST /graph/people/compare` | 고른 사람 2~5명 비교 |
 | `GET /health`, `GET /ready` | 상태 확인 |

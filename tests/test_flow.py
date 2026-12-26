@@ -57,6 +57,8 @@ def test_result_people_can_be_compared_on_graph(search, known):  # noqa: F811
     people, person = sorted(ids(got)), got["people"][0]["person_id"]
     detail = server.get_person_projects(person, "u1", session_id=got["session_id"], program_code=None, x_internal_token=None)
     assert isinstance(detail, dict) and detail["person_id"] == person and detail["history"]
+    card = next(p for p in got["people"] if p["person_id"] == person)
+    assert detail["busy"] == card["busy"] and bool(detail["current_projects"]) == bool(card["busy"])
 
     status, found = call(lambda body, **token: server.post_similar(person, body, **token), server.SimilarTo(result_people=people, user_id="u1"))
     assert status == 200 and len(found["people"]) == 5

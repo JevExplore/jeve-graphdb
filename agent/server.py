@@ -294,7 +294,16 @@ def get_person_projects(
     def work():
         if session_id is not None and not load(session_id, user_id):
             raise Rejected("SESSION_NOT_FOUND")
-        return graph.person_projects(person_id, program_code=program_code)
+        got = graph.person_projects(person_id, program_code=program_code)
+        try:
+            now = history.work(person_id, base_date())
+        except UPSTREAM as e:  # 곁들이는 정보라 상세를 막지 않는다
+            log.warning("투입 상태를 못 읽음: %s", type(e).__name__)
+            now = None
+        if now is None:
+            return got
+        names = [h["name"] for h in got["history"] if h["code"] in now["projects"] and h["name"]]
+        return {**got, "busy": now["busy"], "current_projects": names, "next_start": now["next_start"]}
 
     return dispatch(work, x_internal_token, required=required)
 
