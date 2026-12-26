@@ -261,6 +261,8 @@ PR마다, 그리고 `main`에 머지된 뒤에 CI가 ruff와 `pytest tests`를 �
 
 </div>
 
+지금까지 만든 것과 다음에 할 일은 [인수인계 문서](https://github.com/JevExplore/jeve-server/blob/main/docs/handover.md)에 정리했습니다.
+
 ## 팀
 
 <div align="center">
