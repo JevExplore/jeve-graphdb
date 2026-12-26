@@ -142,9 +142,9 @@ def test_not_read_yet(monkeypatch):
 
 def test_busy():
     assert [history.busy(p["id"], TODAY) for p in PEOPLE] == ["2027-03까지 투입 예정", None, None, None, None, "투입 중"]
-    assert [history.current_projects(p["id"], TODAY) is None for p in PEOPLE] == [False] * len(PEOPLE)
-    assert [bool(history.current_projects(p["id"], TODAY)) for p in PEOPLE] == [bool(history.busy(p["id"], TODAY)) for p in PEOPLE]
-    assert history.current_projects("V1", "2027-03-31") == set() and history.current_projects("없는 사람", TODAY) is None
+    now = {p["id"]: history.work(p["id"], TODAY) for p in PEOPLE}
+    assert all(got["busy"] == history.busy(person, TODAY) and bool(got["projects"]) == bool(got["busy"]) for person, got in now.items())
+    assert history.work("V1", "2027-03-31")["projects"] == set() and history.work("없는 사람", TODAY) is None
     assert history.busy("V1", "2027-03-30") and history.busy("V1", "2027-03-31") is None  # 검색의 "지금 참여 중"과 같게 끝나는 날은 뺀다
 
 

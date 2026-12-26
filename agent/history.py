@@ -172,17 +172,26 @@ def busy(person, today):
     """화면에 보여 줄 말 ("2027-03까지 투입 예정"). 지금 하는 일이 없거나 이력을 아직 못 읽었으면 None."""
     if not (known := current()):
         return None
-    end = busy_until(known.table, person, as_date(today).toordinal() + 1)
+    return busy_text(busy_until(known.table, person, as_date(today).toordinal() + 1))
+
+
+def busy_text(end):
     return None if end is None else "투입 중" if end == math.inf else f"{date.fromordinal(end - 1):%Y-%m}까지 투입 예정"
 
 
-def current_projects(person, today):
-    """지금 하는 사내 프로젝트 코드 {"P0001"}. 기준은 busy()와 같다. 이력을 아직 못 읽었거나 거기 없는 사람이면 None (하는 일이 없는 것과 다르다)."""
+def work(person, today):
+    """상세 창에 보여 줄 지금 상태 {"busy", "projects": 지금 하는 프로젝트 코드, "next_start": 다음 일이 시작하는 달}. 기준은 busy()와 같다.
+    이력을 아직 못 읽었거나 거기 없는 사람이면 None (하는 일이 없는 것과 다르다)."""
     if not (known := current()) or person not in known.people:
         return None
     until = as_date(today).toordinal() + 1
-    mine = (known.table.lines[i] for i in known.table.of.get(person, ()))
-    return {code for one in mine if ongoing(one, until) for kind, code in one.values if kind == "project"}
+    mine = [known.table.lines[i] for i in known.table.of.get(person, ())]
+    later = min((one.start for one in mine if PRE_HIRE not in one.values and one.start is not None and one.start >= until), default=None)
+    return {
+        "busy": busy_text(busy_until(known.table, person, until)),
+        "projects": {code for one in mine if ongoing(one, until) for kind, code in one.values if kind == "project"},
+        "next_start": later and f"{date.fromordinal(later):%Y-%m}",
+    }
 
 
 # ---------------------------------------------------------------- 조건 블록 → 맞는 이력

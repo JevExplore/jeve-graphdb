@@ -878,17 +878,22 @@ def test_person_projects_tells_current_work(env, monkeypatch):
     """지금 투입 상태는 결과 카드와 같은 이력으로 정한다. 이력을 아직 못 읽었으면 칸을 빼서 투입 중이 아닌 것과 구분한다."""
     items = [{"code": code, "name": f"가상 사업 {code}"} for code in ("P1", "P2", None)]
     monkeypatch.setattr(graph, "person_projects", lambda pid, program_code=None: {"person_id": pid, "history": items})
-    assert not {"busy", "current_projects"} & call_result(server.get_person_projects("V1", user_id="u1"))[1].keys()
+    assert not {"busy", "current_projects", "next_start"} & call_result(server.get_person_projects("V1", user_id="u1"))[1].keys()
 
-    def row(person, project, end):
-        return {"person": person, "id": f"{person}-{project}", "start": "2026-01-01", "end": end, "months": None, "role": [], "tech": [], "project": project}
+    def row(person, project, end, start="2026-01-01"):
+        return {"person": person, "id": f"{person}-{project}", "start": start, "end": end, "months": None, "role": [], "tech": [], "project": project}
 
     people = [{"id": p, "name": p, "hire": None, "career": None} for p in ("V1", "V2")]
     projects = [{"id": p, "start": None, "end": None, "client": [], "domain": [], "program": []} for p in ("P1", "P2")]
-    lines = [row("V1", "P1", "2027-03-31"), row("V1", "P2", "2026-12-01"), row("V2", "P2", "2026-12-01")]
+    lines = [row("V1", "P1", "2027-03-31"), row("V1", "P2", "2026-12-01"), row("V2", "P2", "2026-12-01"), row("V2", "P1", None, "2027-01-15")]
     monkeypatch.setattr(history, "_held", ("판", history.history(people, projects, lines, [])))
     got = [call_result(server.get_person_projects(p, user_id="u1"))[1] for p in ("V1", "V2")]
-    assert [(g["busy"], g["current_projects"]) for g in got] == [("2027-03까지 투입 예정", ["가상 사업 P1"]), (None, [])]  # 오늘 끝나는 일은 뺀다
+    assert [(g["busy"], g["current_projects"], g["next_start"]) for g in got] == [
+        ("2027-03까지 투입 예정", ["가상 사업 P1"], None), (None, [], "2027-01")]  # 오늘 끝나는 일은 뺀다
+
+    monkeypatch.setattr(server, "base_date", lambda: (_ for _ in ()).throw(ServiceUnavailable("끊김")))
+    status, detail = call_result(server.get_person_projects("V1", user_id="u1"))  # 투입 상태를 못 읽어도 상세는 나온다
+    assert status == 200 and "busy" not in detail and detail["history"] == items
 
 
 # ---------------------------------------------------------------- 4. Neo4j 실연결 정렬·절단 검증 (읽기 전용)
