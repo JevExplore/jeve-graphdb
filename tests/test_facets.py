@@ -137,7 +137,7 @@ def test_not_read_yet(monkeypatch):
     assert facets.choices(ALL, HIRED, TODAY) == {"orders": [], "suggestions": []}
     monkeypatch.setattr(history, "_held", None)
     assert facets.choices(ALL, HIRED, TODAY) == {"orders": [], "suggestions": []}
-    assert history.busy("V1", TODAY) is None and examples.questions(TODAY) == []
+    assert history.status("V1", TODAY) == {} and examples.questions(TODAY) == []
 
 
 def test_busy():
@@ -145,6 +145,8 @@ def test_busy():
     now = {p["id"]: history.work(p["id"], TODAY) for p in PEOPLE}
     assert all(got["busy"] == history.busy(person, TODAY) and bool(got["projects"]) == bool(got["busy"]) for person, got in now.items())
     assert history.work("V1", "2027-03-31")["projects"] == set() and history.work("없는 사람", TODAY) is None
+    # 하는 일이 없는 사람과 이력에 없는 사람(다시 적재한 직후 새로 들어온 사람)은 다르다
+    assert history.status("V2", TODAY) == {"busy": None} and history.status("없는 사람", TODAY) == {}
     assert history.busy("V1", "2027-03-30") and history.busy("V1", "2027-03-31") is None  # 검색의 "지금 참여 중"과 같게 끝나는 날은 뺀다
 
 

@@ -1,7 +1,7 @@
 """ready 응답에 붙는 context, people, evidence (#77). 칸 뜻은 jeve-server docs/search-agent-api.md 2절."""
 from neo4j.exceptions import ClientError
 
-from agent.history import busy
+from agent.history import status
 from cypher_conversion.build import Params, and_blocks, codes, months, shared_matches
 from cypher_conversion.evidence import empty, graph
 from cypher_conversion.graph_format import as_date, nodes, ym
@@ -28,7 +28,7 @@ def details(result, ids, today):
     evidence, notes = related(result, ids, today) if ids else (empty(), [])
     del evidence["truncated"]
     together = partners(result, found["program"]) if ids else []  # 카드에 사람이 없으면 상대를 읽지 않는다
-    cards = [{**card, "busy": busy(card["person_id"], today)} for card in people(ids, evidence, found["program"], together)]
+    cards = [{**card, **status(card["person_id"], today)} for card in people(ids, evidence, found["program"], together)]
     return {"context": found, "people": cards, "evidence": evidence}, notes
 
 
