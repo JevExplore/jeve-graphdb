@@ -517,14 +517,14 @@ def relaxed(searched, session, today, deadline):
 
 
 def nearby(got, found, today):
-    """조건이 하나만 안 맞는 사람 [{"person_id", "person_name", "missing", "reasons"?, "weak"?, "busy"}]. missing은 conditions의 key.
+    """조건이 하나만 안 맞는 사람 [{"person_id", "person_name", "missing", "reasons"?, "weak"?, "busy"?}]. missing은 conditions의 key.
     기간, 횟수, 고객사 넓히기, 나머지 조건 차례로 풀어 보고, 조건마다 추천순 앞사람부터 담는다."""
     out, seen = [], set(found)
     for change, query, rows in sorted(got, key=lambda g: g[0]["step"]):
         rows, _ = arrange([r for r in rows if r["person_id"] not in seen], query, today)
         for row in rows[:NEAR_EACH]:
             seen.add(row["person_id"])
-            out.append({**row, "missing": change["key"], "busy": history.busy(row["person_id"], today)})
+            out.append({**row, "missing": change["key"], **history.status(row["person_id"], today)})
     return out[:NEAR]
 
 

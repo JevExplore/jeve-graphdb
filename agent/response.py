@@ -30,7 +30,7 @@ class Person(BaseModel):
     skills: list[str]
     project_count: int
     colleague_count: int
-    busy: str | None = Field(description="지금 하는 일 (\"2027-03까지 투입 예정\"). 없거나 아직 모르면 null")
+    busy: str | None = Field(None, description="지금 하는 일 (\"2027-03까지 투입 예정\"). 없으면 null, 아직 모르면 칸이 빠진다")
 
 
 class Node(BaseModel):
@@ -85,7 +85,7 @@ class Near(BaseModel):
     missing: str = Field(description="안 맞는 조건. conditions의 key")
     reasons: list[str] = Field(default_factory=list, description="나머지 조건으로 추천순을 매긴 이유")
     weak: str | None = None
-    busy: str | None
+    busy: str | None = Field(None, description="people의 busy와 같다")
 
 
 class Sort(BaseModel):

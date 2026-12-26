@@ -170,9 +170,14 @@ def ongoing(line, until):
 
 def busy(person, today):
     """화면에 보여 줄 말 ("2027-03까지 투입 예정"). 지금 하는 일이 없거나 이력을 아직 못 읽었으면 None."""
-    if not (known := current()):
-        return None
-    return busy_text(busy_until(known.table, person, as_date(today).toordinal() + 1))
+    return status(person, today).get("busy")
+
+
+def status(person, today):
+    """검색 결과의 사람에 붙일 {"busy"}. 이력을 아직 못 읽었거나 거기 없는 사람이면 빈 dict (하는 일이 없는 것과 다르다)."""
+    if not (known := current()) or person not in known.people:
+        return {}
+    return {"busy": busy_text(busy_until(known.table, person, as_date(today).toordinal() + 1))}
 
 
 def busy_text(end):
