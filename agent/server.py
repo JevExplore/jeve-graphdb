@@ -294,7 +294,11 @@ def get_person_projects(
     def work():
         if session_id is not None and not load(session_id, user_id):
             raise Rejected("SESSION_NOT_FOUND")
-        return graph.person_projects(person_id, program_code=program_code)
+        got, today = graph.person_projects(person_id, program_code=program_code), base_date()
+        if (now := history.current_projects(person_id, today)) is None:
+            return got
+        names = [h["name"] for h in got["history"] if h["code"] in now]
+        return {**got, "busy": history.busy(person_id, today), "current_projects": names}
 
     return dispatch(work, x_internal_token, required=required)
 

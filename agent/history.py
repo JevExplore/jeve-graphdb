@@ -176,6 +176,15 @@ def busy(person, today):
     return None if end is None else "투입 중" if end == math.inf else f"{date.fromordinal(end - 1):%Y-%m}까지 투입 예정"
 
 
+def current_projects(person, today):
+    """지금 하는 사내 프로젝트 코드 {"P0001"}. 기준은 busy()와 같다. 이력을 아직 못 읽었거나 거기 없는 사람이면 None (하는 일이 없는 것과 다르다)."""
+    if not (known := current()) or person not in known.people:
+        return None
+    until = as_date(today).toordinal() + 1
+    mine = (known.table.lines[i] for i in known.table.of.get(person, ()))
+    return {code for one in mine if ongoing(one, until) for kind, code in one.values if kind == "project"}
+
+
 # ---------------------------------------------------------------- 조건 블록 → 맞는 이력
 
 def conditions(blocks, table, today):
